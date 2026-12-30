@@ -107,6 +107,16 @@ pub trait ForgeAdapter: Send + Sync {
         path: &str,
     ) -> Result<RepoOverview, ForgeError>;
 
+    /// Fetch metadata for a single repository (used by tracked repositories
+    /// that are not part of the account's own repository list).
+    async fn repo_details(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Repo, ForgeError>;
+
     /// Load a single file from a repository for the in-app file reader.
     async fn repo_file(
         &self,

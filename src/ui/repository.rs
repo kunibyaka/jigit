@@ -420,6 +420,67 @@ impl JigitApp {
         self.repository_view.browser.file_error = None;
     }
 
+    /// Open a link from rendered Markdown that points at a file or directory in
+    /// the current repository.
+    pub fn open_markdown_repo_link(
+        &mut self,
+        branch: &str,
+        path: &str,
+        kind: super::markdown::RepoLinkKind,
+    ) {
+        let path = path.trim_matches('/');
+        let branch = branch.trim();
+        let branch_changed = !branch.is_empty() && self.repository_view.browser.branch != branch;
+        if branch_changed {
+            self.repository_view.browser.branch = branch.to_owned();
+            self.repository_view.browser.path.clear();
+            self.repository_view.browser.overview = None;
+            self.repository_view.browser.error = None;
+            self.repository_view.browser.loading = false;
+            self.clear_repo_file();
+        }
+        self.repository_view.commit_detail = None;
+        self.repository_view.page_tab = RepoPageTab::Code;
+        let is_directory = match kind {
+            super::markdown::RepoLinkKind::Directory => true,
+            super::markdown::RepoLinkKind::File => false,
+            super::markdown::RepoLinkKind::Auto => path.is_empty() || !looks_like_file_path(path),
+        };
+        if is_directory {
+            self.open_repo_path(path.to_owned());
+            return;
+        }
+        let parent = path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
+        if self.repository_view.browser.path != parent || branch_changed {
+            self.repository_view.browser.path = parent.to_owned();
+            self.repository_view.browser.overview = None;
+            self.repository_view.browser.error = None;
+            self.repository_view.browser.loading = false;
+        }
+        self.repository_view.browser.file_path = Some(path.to_owned());
+        self.repository_view.browser.file = None;
+        self.repository_view.browser.file_loading = false;
+        self.repository_view.browser.file_error = None;
+    }
+
+    fn markdown_link_context(&self, base_dir: &str) -> Option<super::markdown::RepoLinkContext> {
+        let selection = self.repository_view.selection.as_ref()?;
+        let account = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)?;
+        Some(super::markdown::RepoLinkContext {
+            full_name: selection.full_name.clone(),
+            branch: self.repository_view.browser.branch.clone(),
+            web_base: account.web_base(),
+            forge: account.forge.clone(),
+            base_dir: base_dir.to_owned(),
+        })
+    }
+
     fn ensure_repo_file(&mut self) {
         let Some(selection) = self.repository_view.selection.clone() else {
             return;
@@ -2127,6 +2188,30 @@ fn browser_overview(
     }
 }
 
+fn looks_like_file_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    if name.contains('.') {
+        return true;
+    }
+    matches!(
+        name.as_str(),
+        "license"
+            | "licence"
+            | "readme"
+            | "makefile"
+            | "dockerfile"
+            | "codeowners"
+            | "changelog"
+            | "authors"
+            | "notice"
+            | "copying"
+            | "gemfile"
+            | "rakefile"
+            | "procfile"
+            | "justfile"
+    )
+}
+
 fn format_size(size: u64) -> String {
     if size >= 1024 * 1024 {
         format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
@@ -2251,6 +2336,39 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
     });
     ui.add_space(6.0);
 
+    let is_markdown = file.path.rsplit_once('.').is_some_and(|(_, extension)| {
+        matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "md" | "markdown" | "mdown" | "mkd"
+        )
+    });
+    let parent_dir = file
+        .path
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or("");
+    let branch = app.repository_view.browser.branch.clone();
+    let markdown_link_context = if is_markdown {
+        app.markdown_link_context(parent_dir)
+            .map(|context| super::markdown::RepoLinkContext {
+                branch: branch.clone(),
+                ..context
+            })
+    } else {
+        None
+    };
+    let markdown_raw_base = if is_markdown {
+        raw_base_for(app, &branch).map(|base| {
+            if parent_dir.is_empty() {
+                base
+            } else {
+                format!("{}/{}", base.trim_end_matches('/'), parent_dir)
+            }
+        })
+    } else {
+        None
+    };
+
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         let Some(content) = file.content.as_deref() else {
@@ -2264,6 +2382,17 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         };
         if content.is_empty() {
             ui.label(RichText::new("This file is empty.").color(p.muted));
+            return;
+        }
+        if is_markdown {
+            super::markdown::render_markdown_with_repo(
+                app,
+                ui,
+                p,
+                content,
+                markdown_raw_base.as_deref(),
+                markdown_link_context.as_ref(),
+            );
             return;
         }
         const MAX_PREVIEW_LINES: usize = 1500;
@@ -2323,6 +2452,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         .map(|selection| app.forge_for(&selection.account_id))
         .unwrap_or_else(|| ForgeKind::GITHUB.into());
     let raw_base = raw_base_for(app, &overview.branch);
+    let readme_link_context =
+        app.markdown_link_context("")
+            .map(|context| super::markdown::RepoLinkContext {
+                branch: overview.branch.clone(),
+                ..context
+            });
     let current_branch = overview.branch.clone();
     ui.horizontal(|ui| {
         let mut selected = current_branch.clone();
@@ -2568,12 +2703,13 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             });
             ui.separator();
             ui.add_space(6.0);
-            super::markdown::render_markdown_with_base(
+            super::markdown::render_markdown_with_repo(
                 app,
                 ui,
                 p,
                 &readme.content,
                 raw_base.as_deref(),
+                readme_link_context.as_ref(),
             );
         });
     } else if overview.path.is_empty() {

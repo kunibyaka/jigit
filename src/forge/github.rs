@@ -500,6 +500,20 @@ impl ForgeAdapter for GithubAdapter {
         })
     }
 
+    async fn repo_details(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Repo, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, repo_url.clone(), token)).await?;
+        let raw: GhRepo = response.json().await?;
+        Ok(merge_repo(raw, account))
+    }
+
     async fn repo_file(
         &self,
         http: &Client,

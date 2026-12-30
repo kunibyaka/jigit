@@ -36,6 +36,8 @@ struct UpdateRow {
     private: bool,
     upstream: Option<RepoUpstream>,
     updated_at: Option<DateTime<Utc>>,
+    loading: bool,
+    error: Option<String>,
     stars: u64,
     forks: u64,
     open_issues: u64,
@@ -72,6 +74,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         return;
     }
 
+    app.ensure_tracked_repo_details();
     let accounts = app.all_accounts();
     let mut rows: Vec<UpdateRow> = tracked
         .iter()
@@ -79,7 +82,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             let account = accounts
                 .iter()
                 .find(|account| account.id == tracked.account_id);
-            let repo = app.find_repo(&tracked.account_id, &tracked.full_name);
+            let cache_key = super::tracked_repo_key(&tracked.account_id, &tracked.full_name);
+            let repo = app
+                .find_repo(&tracked.account_id, &tracked.full_name)
+                .or_else(|| app.tracked_repo_cache.get(&cache_key).cloned());
+            let loading = repo.is_none() && app.tracked_repo_loading.contains(&cache_key);
+            let error = if repo.is_none() {
+                app.tracked_repo_errors.get(&cache_key).cloned()
+            } else {
+                None
+            };
             UpdateRow {
                 account_id: tracked.account_id.clone(),
                 repo: tracked.full_name.clone(),
@@ -95,6 +107,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 private: repo.as_ref().is_some_and(|repo| repo.private),
                 upstream: repo.as_ref().and_then(|repo| repo.upstream.clone()),
                 updated_at: repo.as_ref().and_then(|repo| repo.updated_at),
+                loading,
+                error,
                 stars: repo.as_ref().map(|repo| repo.stars).unwrap_or(0),
                 forks: repo.as_ref().map(|repo| repo.forks).unwrap_or(0),
                 open_issues: repo.as_ref().map(|repo| repo.open_issues).unwrap_or(0),
@@ -105,12 +119,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         })
         .collect();
 
+    let has_errors = rows.iter().any(|row| row.error.is_some());
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!("{} tracked repositories", rows.len()))
                 .small()
                 .color(p.muted),
         );
+        if has_errors && ui.add(subtle_button(p, "Retry failed")).clicked() {
+            app.retry_tracked_repo_details();
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut selected = app.updates_sort;
             egui::ComboBox::new(
@@ -204,10 +222,24 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                     .color(p.muted),
                             )
                             .on_hover_text(updated.format("%Y-%m-%d %H:%M UTC").to_string());
+                        } else if row.loading {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new("Loading metadata...").small().color(p.muted),
+                                );
+                            });
+                        } else if let Some(error) = &row.error {
+                            ui.label(
+                                RichText::new("Could not load metadata")
+                                    .small()
+                                    .color(p.danger),
+                            )
+                            .on_hover_text(error);
                         } else if row.synced {
                             ui.label(RichText::new("No timestamp").small().color(p.muted));
                         } else {
-                            ui.label(RichText::new("Waiting for sync...").small().color(p.gold));
+                            ui.label(RichText::new("Metadata unavailable").small().color(p.muted));
                         }
                     });
                     ui.horizontal(|ui| {

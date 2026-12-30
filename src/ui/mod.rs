@@ -30,6 +30,10 @@ use std::time::{Duration, Instant};
 /// Background refresh interval for connected (non-demo) accounts.
 pub const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
+    format!("{account_id}::{full_name}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Dashboard,
@@ -112,6 +116,9 @@ pub struct JigitApp {
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
+    pub tracked_repo_cache: HashMap<String, Repo>,
+    pub tracked_repo_loading: Vec<String>,
+    pub tracked_repo_errors: HashMap<String, String>,
     pub dashboard_profile: users::ProfileSlot,
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
     pub settings: settings::SettingsState,
@@ -161,6 +168,9 @@ impl JigitApp {
             notification_filter,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
+            tracked_repo_cache: HashMap::new(),
+            tracked_repo_loading: Vec::new(),
+            tracked_repo_errors: HashMap::new(),
             dashboard_profile: users::ProfileSlot::default(),
             dashboard_overviews: HashMap::new(),
             settings: settings::SettingsState::default(),
@@ -264,6 +274,10 @@ impl JigitApp {
             })
         {
             self.config.ui.tracked_repos.remove(index);
+            let key = tracked_repo_key(account_id, full_name);
+            self.tracked_repo_cache.remove(&key);
+            self.tracked_repo_loading.retain(|entry| entry != &key);
+            self.tracked_repo_errors.remove(&key);
             self.set_status(format!("Stopped tracking {full_name}."), false);
         } else {
             self.config.ui.tracked_repos.push(TrackedRepo {
@@ -356,6 +370,68 @@ impl JigitApp {
     pub fn combined_notifications_shared(&mut self) -> Arc<Vec<Notification>> {
         self.ensure_combined_cache();
         Arc::clone(&self.combined_notifications_cache)
+    }
+
+    /// Load metadata for tracked repositories that are not part of the
+    /// current account workspace (for example repositories tracked from
+    /// public forge search).
+    pub fn ensure_tracked_repo_details(&mut self) {
+        let tracked = self.tracked_repos_visible();
+        for tracked_repo in tracked {
+            let key = tracked_repo_key(&tracked_repo.account_id, &tracked_repo.full_name);
+            if self
+                .find_repo(&tracked_repo.account_id, &tracked_repo.full_name)
+                .is_some()
+                || self.tracked_repo_cache.contains_key(&key)
+                || self.tracked_repo_loading.contains(&key)
+                || self.tracked_repo_errors.contains_key(&key)
+            {
+                continue;
+            }
+            let Some(account) = self
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == tracked_repo.account_id)
+            else {
+                continue;
+            };
+            if self.is_demo(&account.id) {
+                continue;
+            }
+            self.tracked_repo_loading.push(key);
+            self.worker.send(Command::LoadRepoDetails {
+                account,
+                repo: tracked_repo.full_name,
+            });
+        }
+    }
+
+    pub fn retry_tracked_repo_details(&mut self) {
+        let tracked = self.tracked_repos_visible();
+        for tracked_repo in tracked {
+            let key = tracked_repo_key(&tracked_repo.account_id, &tracked_repo.full_name);
+            self.tracked_repo_errors.remove(&key);
+            self.tracked_repo_loading.retain(|entry| entry != &key);
+        }
+    }
+
+    pub fn apply_repo_details(
+        &mut self,
+        account_id: String,
+        repo: String,
+        result: Result<Repo, String>,
+    ) {
+        let key = tracked_repo_key(&account_id, &repo);
+        self.tracked_repo_loading.retain(|entry| entry != &key);
+        match result {
+            Ok(repo) => {
+                self.tracked_repo_errors.remove(&key);
+                self.tracked_repo_cache.insert(key, repo);
+            }
+            Err(err) => {
+                self.tracked_repo_errors.insert(key, err);
+            }
+        }
     }
 
     /// Count unread notifications without cloning every workspace list.
@@ -583,6 +659,13 @@ impl JigitApp {
         self.loading.retain(|id| id != account_id);
         self.repository_view.clear_caches();
         self.dashboard_overviews.clear();
+        let key_prefix = format!("{account_id}::");
+        self.tracked_repo_cache
+            .retain(|key, _| !key.starts_with(&key_prefix));
+        self.tracked_repo_loading
+            .retain(|key| !key.starts_with(&key_prefix));
+        self.tracked_repo_errors
+            .retain(|key, _| !key.starts_with(&key_prefix));
         self.invalidate_combined_cache();
         self.save_config();
         self.worker.send(Command::DeleteAccount {
@@ -907,6 +990,13 @@ impl JigitApp {
                 }
                 Event::RepoLanguagesLoaded { key, result } => {
                     self.apply_repo_languages(key, result);
+                }
+                Event::RepoDetailsLoaded {
+                    account_id,
+                    repo,
+                    result,
+                } => {
+                    self.apply_repo_details(account_id, repo, result);
                 }
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);

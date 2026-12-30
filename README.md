@@ -48,8 +48,11 @@ palettes (see [DESIGN.md](DESIGN.md)).
   pill, underline and pointer cursor on hover so links are obvious before
   clicking. Bios, descriptions, and READMEs render Markdown (headings, links,
   wrapped rich text, inline code chips, nested lists, tables, task lists,
-  quotes, code blocks, remote raster images, and SVG badges), and loading
-  states use skeletons, spinners, and an animated top progress bar.
+  quotes, code blocks, remote raster images, and SVG badges). Markdown files
+  opened from the repository render as rich text too, and relative or
+  same-repository links (including GitHub/Codeberg file and directory URLs)
+  navigate to the file or folder inside Jigit instead of opening a browser.
+  Loading states use skeletons, spinners, and an animated top progress bar.
 - **Settings: themes and keybindings.** Open **Settings** in the sidebar
   (**Ctrl+,**) to switch between Fjord Light, Fjord Dark, Midnight, Nord, and
   Orchid. Each theme ships a full palette (surfaces, accent, borders, status
@@ -89,7 +92,9 @@ palettes (see [DESIGN.md](DESIGN.md)).
   remains available inside the viewer. Forks show an **Upstream** button that
   opens the parent repository in Jigit, plus an external link. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
-  **Last updates** (sortable by update time, name, stars, or forks). Inside
+  **Last updates** (sortable by update time, name, stars, or forks; metadata
+  for tracked repositories outside your own account list is fetched from the
+  forge API and cached, with loading/error states instead of waiting forever). Inside
   items you can read and post comments, edit title/body, toggle labels, assign
   users and a milestone, close or reopen, submit reviews (approve, request
   changes, or comment with inline file/line comments), and merge pull requests.

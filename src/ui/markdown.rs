@@ -6,6 +6,7 @@
 //! regular rich-text document instead of separating every token into widgets.
 
 use super::JigitApp;
+use crate::model::ForgeKind;
 use crate::theme::Palette;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Ui};
@@ -13,6 +14,54 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
 const BODY_SIZE: f32 = 14.0;
+
+/// Repository context used to turn links to files in the same repository into
+/// in-app navigation instead of opening a browser tab.
+#[derive(Clone)]
+pub struct RepoLinkContext {
+    pub full_name: String,
+    pub branch: String,
+    pub web_base: String,
+    pub forge: ForgeKind,
+    /// Directory containing the rendered Markdown file (empty at repo root).
+    pub base_dir: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepoLinkKind {
+    Auto,
+    File,
+    Directory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LinkTarget {
+    External(String),
+    Repo {
+        branch: String,
+        path: String,
+        kind: RepoLinkKind,
+    },
+    None,
+}
+
+impl LinkTarget {
+    fn tooltip(&self) -> Option<String> {
+        match self {
+            Self::External(url) => Some(url.clone()),
+            Self::Repo { path, kind, .. } => {
+                if path.is_empty() {
+                    Some("Open repository files in Jigit".to_owned())
+                } else if matches!(kind, RepoLinkKind::Directory) {
+                    Some(format!("Open directory {path} in Jigit"))
+                } else {
+                    Some(format!("Open {path} in Jigit"))
+                }
+            }
+            Self::None => None,
+        }
+    }
+}
 
 /// Render Markdown into egui widgets using the active palette.
 pub fn render_markdown(app: &mut JigitApp, ui: &mut Ui, p: &Palette, markdown: &str) {
@@ -27,6 +76,19 @@ pub fn render_markdown_with_base(
     markdown: &str,
     base_url: Option<&str>,
 ) {
+    render_markdown_with_repo(app, ui, p, markdown, base_url, None);
+}
+
+/// Like [`render_markdown_with_base`], but relative and same-repository links
+/// open in Jigit's file/directory viewer instead of a browser tab.
+pub fn render_markdown_with_repo(
+    app: &mut JigitApp,
+    ui: &mut Ui,
+    p: &Palette,
+    markdown: &str,
+    base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
+) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let events: Vec<Event<'_>> = Parser::new_ext(markdown, options).collect();
@@ -39,6 +101,7 @@ pub fn render_markdown_with_base(
         0,
         None,
         base_url,
+        repo,
         false,
     );
 }
@@ -79,6 +142,156 @@ fn resolve_url(dest: &str, base_url: Option<&str>) -> String {
     }
 }
 
+fn strip_query_and_fragment(dest: &str) -> &str {
+    let dest = dest.split('#').next().unwrap_or(dest);
+    dest.split('?').next().unwrap_or(dest)
+}
+
+fn normalize_repo_path(dest: &str) -> Option<String> {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in dest.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            other => segments.push(other),
+        }
+    }
+    Some(segments.join("/"))
+}
+
+fn split_branch_and_path(tail: &str, current_branch: &str) -> Option<(String, String)> {
+    let tail = tail.trim_matches('/');
+    if tail == current_branch {
+        return Some((current_branch.to_owned(), String::new()));
+    }
+    let prefix = format!("{current_branch}/");
+    if let Some(path) = tail.strip_prefix(&prefix) {
+        return Some((current_branch.to_owned(), path.to_owned()));
+    }
+    let (branch, path) = tail.split_once('/')?;
+    Some((branch.to_owned(), path.to_owned()))
+}
+
+fn parse_absolute_repo_link(dest: &str, repo: &RepoLinkContext) -> Option<LinkTarget> {
+    let clean = strip_query_and_fragment(dest);
+    let base = repo.web_base.trim_end_matches('/');
+    let repo_prefix = format!("{base}/{}/", repo.full_name);
+    if let Some(after) = clean.strip_prefix(&repo_prefix) {
+        let after = after.trim_start_matches('/');
+        let (branch, path, kind) = if repo.forge == ForgeKind::GITHUB {
+            let (mode, tail) = after.split_once('/')?;
+            let (branch, path) = split_branch_and_path(tail, &repo.branch)?;
+            let kind = match mode {
+                "blob" | "raw" => RepoLinkKind::File,
+                "tree" => RepoLinkKind::Directory,
+                _ => return None,
+            };
+            (branch, path, kind)
+        } else {
+            let mut parts = after.splitn(4, '/');
+            let mode = parts.next()?;
+            if !matches!(mode, "src" | "raw") || parts.next()? != "branch" {
+                return None;
+            }
+            let tail = parts.next()?;
+            if let Some(path) = parts.next() {
+                let candidate = format!("{tail}/{path}");
+                let (branch, path) = split_branch_and_path(&candidate, &repo.branch)?;
+                let kind = if mode == "raw" {
+                    RepoLinkKind::File
+                } else {
+                    RepoLinkKind::Auto
+                };
+                (branch, path, kind)
+            } else {
+                let (branch, path) = split_branch_and_path(tail, &repo.branch)?;
+                let kind = if mode == "raw" {
+                    RepoLinkKind::File
+                } else {
+                    RepoLinkKind::Auto
+                };
+                (branch, path, kind)
+            }
+        };
+        let path = normalize_repo_path(&path).unwrap_or_default();
+        return Some(LinkTarget::Repo { branch, path, kind });
+    }
+    if let Some(rest) = clean.strip_prefix("https://raw.githubusercontent.com/") {
+        let prefix = format!("{}/", repo.full_name);
+        if let Some(after) = rest.strip_prefix(&prefix) {
+            let (branch, path) = split_branch_and_path(after, &repo.branch)?;
+            let path = normalize_repo_path(&path).unwrap_or_default();
+            return Some(LinkTarget::Repo {
+                branch,
+                path,
+                kind: RepoLinkKind::File,
+            });
+        }
+    }
+    None
+}
+
+fn resolve_link_target(
+    dest: &str,
+    base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
+) -> LinkTarget {
+    let dest = dest.trim();
+    if dest.is_empty() || dest.starts_with('#') {
+        return LinkTarget::None;
+    }
+    if let Some(repo) = repo {
+        if let Some(target) = parse_absolute_repo_link(dest, repo) {
+            return target;
+        }
+        let schemes = ["http://", "https://", "mailto:", "data:", "//"];
+        if !schemes.iter().any(|scheme| dest.starts_with(scheme)) {
+            let clean = strip_query_and_fragment(dest);
+            let is_directory_hint = clean.ends_with('/');
+            let relative = if let Some(rooted) = clean.strip_prefix('/') {
+                rooted.to_owned()
+            } else if repo.base_dir.is_empty() {
+                clean.to_owned()
+            } else {
+                format!("{}/{}", repo.base_dir.trim_matches('/'), clean)
+            };
+            if let Some(path) = normalize_repo_path(&relative) {
+                return LinkTarget::Repo {
+                    branch: repo.branch.clone(),
+                    path,
+                    kind: if is_directory_hint {
+                        RepoLinkKind::Directory
+                    } else {
+                        RepoLinkKind::Auto
+                    },
+                };
+            }
+        }
+    }
+    let schemes = ["http://", "https://", "mailto:", "data:", "ftp://"];
+    if schemes.iter().any(|scheme| dest.starts_with(scheme)) {
+        LinkTarget::External(dest.to_owned())
+    } else if let Some(url) = base_url {
+        LinkTarget::External(resolve_url(dest, Some(url)))
+    } else {
+        LinkTarget::External(dest.to_owned())
+    }
+}
+
+fn open_link_target(app: &mut JigitApp, target: &LinkTarget) {
+    match target {
+        LinkTarget::External(url) => {
+            let _ = open::that(url);
+        }
+        LinkTarget::Repo { branch, path, kind } => {
+            app.open_markdown_repo_link(branch, path, *kind);
+        }
+        LinkTarget::None => {}
+    }
+}
+
 #[derive(Clone)]
 struct InlineStyle {
     size: f32,
@@ -86,7 +299,7 @@ struct InlineStyle {
     bold: usize,
     italic: usize,
     strike: usize,
-    link: Option<String>,
+    link: Option<LinkTarget>,
 }
 
 impl InlineStyle {
@@ -104,12 +317,12 @@ impl InlineStyle {
 
 struct LinkHit {
     chars: Range<usize>,
-    url: String,
+    target: LinkTarget,
 }
 
 struct InlineImage {
     url: String,
-    target: String,
+    target: LinkTarget,
     alt: String,
 }
 
@@ -164,7 +377,7 @@ fn append_text(
     char_count: &mut usize,
     text: &str,
     format: TextFormat,
-    link: Option<&str>,
+    link: Option<&LinkTarget>,
 ) {
     if text.is_empty() {
         return;
@@ -172,16 +385,18 @@ fn append_text(
     let start = *char_count;
     job.append(text, 0.0, format);
     *char_count += text.chars().count();
-    if let Some(url) = link {
+    if let Some(target) = link
+        && !matches!(target, LinkTarget::None)
+    {
         if let Some(last) = links.last_mut()
-            && last.url == url
+            && &last.target == target
             && last.chars.end == start
         {
             last.chars.end = *char_count;
         } else {
             links.push(LinkHit {
                 chars: start..*char_count,
-                url: url.to_owned(),
+                target: target.clone(),
             });
         }
     }
@@ -194,6 +409,7 @@ fn collect_inline(
     style: &InlineStyle,
     p: &Palette,
     base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
     job: &mut LayoutJob,
     links: &mut Vec<LinkHit>,
     images: &mut Vec<InlineImage>,
@@ -212,6 +428,7 @@ fn collect_inline(
                     &nested,
                     p,
                     base_url,
+                    repo,
                     job,
                     links,
                     images,
@@ -229,6 +446,7 @@ fn collect_inline(
                     &nested,
                     p,
                     base_url,
+                    repo,
                     job,
                     links,
                     images,
@@ -246,6 +464,7 @@ fn collect_inline(
                     &nested,
                     p,
                     base_url,
+                    repo,
                     job,
                     links,
                     images,
@@ -256,13 +475,14 @@ fn collect_inline(
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let end = matching_end(events, index);
                 let mut nested = style.clone();
-                nested.link = Some(resolve_url(dest_url.as_ref(), base_url));
+                nested.link = Some(resolve_link_target(dest_url.as_ref(), base_url, repo));
                 collect_inline(
                     events,
                     index + 1..end,
                     &nested,
                     p,
                     base_url,
+                    repo,
                     job,
                     links,
                     images,
@@ -279,7 +499,10 @@ fn collect_inline(
                     }
                 }
                 let url = resolve_url(dest_url.as_ref(), base_url);
-                let target = style.link.clone().unwrap_or_else(|| url.clone());
+                let target = style
+                    .link
+                    .clone()
+                    .unwrap_or_else(|| LinkTarget::External(url.clone()));
                 images.push(InlineImage {
                     url,
                     target,
@@ -295,6 +518,7 @@ fn collect_inline(
                     style,
                     p,
                     base_url,
+                    repo,
                     job,
                     links,
                     images,
@@ -311,7 +535,7 @@ fn collect_inline(
                     char_count,
                     &text,
                     inline_format(p, style, false),
-                    style.link.as_deref(),
+                    style.link.as_ref(),
                 );
                 index += 1;
             }
@@ -322,7 +546,7 @@ fn collect_inline(
                     char_count,
                     code.as_ref(),
                     inline_format(p, style, true),
-                    style.link.as_deref(),
+                    style.link.as_ref(),
                 );
                 index += 1;
             }
@@ -333,7 +557,7 @@ fn collect_inline(
                     char_count,
                     " ",
                     inline_format(p, style, false),
-                    style.link.as_deref(),
+                    style.link.as_ref(),
                 );
                 index += 1;
             }
@@ -367,7 +591,7 @@ fn collect_inline(
                     char_count,
                     text.as_ref(),
                     inline_format(p, style, true),
-                    style.link.as_deref(),
+                    style.link.as_ref(),
                 );
                 index += 1;
             }
@@ -406,13 +630,13 @@ fn link_at(
     links: &[LinkHit],
     rect: egui::Rect,
     pos: egui::Pos2,
-) -> Option<String> {
+) -> Option<LinkTarget> {
     let cursor = galley.cursor_from_pos(pos - rect.min);
     let index = cursor.index.0;
     links
         .iter()
         .find(|hit| hit.chars.contains(&index))
-        .map(|hit| hit.url.clone())
+        .map(|hit| hit.target.clone())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -425,6 +649,7 @@ fn render_inline_job(
     base_bold: usize,
     wrap_width: f32,
     base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
 ) {
     let heading = base_size.is_some();
     let style = InlineStyle::new(base_size.unwrap_or(BODY_SIZE), heading, base_bold);
@@ -440,6 +665,7 @@ fn render_inline_job(
         &style,
         p,
         base_url,
+        repo,
         &mut job,
         &mut links,
         &mut images,
@@ -454,7 +680,7 @@ fn render_inline_job(
             Sense::click()
         };
         let (rect, response) = ui.allocate_exact_size(galley.size(), sense);
-        let hovered_url = if links.is_empty() {
+        let hovered_target = if links.is_empty() {
             None
         } else {
             response
@@ -462,12 +688,14 @@ fn render_inline_job(
                 .and_then(|pos| link_at(&galley, &links, rect, pos))
         };
         let clicked = response.clicked();
-        if let Some(url) = &hovered_url {
+        if let Some(target) = &hovered_target {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            let _ = response.on_hover_text(url.clone());
+            if let Some(tooltip) = target.tooltip() {
+                let _ = response.on_hover_text(tooltip);
+            }
         }
-        if clicked && let Some(url) = hovered_url {
-            let _ = open::that(url);
+        if clicked && let Some(target) = hovered_target {
+            open_link_target(app, &target);
         }
         if heading || base_bold > 0 {
             // The bundled UI font has no bold face, so fake a slightly heavier
@@ -490,6 +718,7 @@ fn render_inline_job(
 
 fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImage) {
     let InlineImage { url, target, alt } = image;
+    let target_hint = target.tooltip().unwrap_or_else(|| url.clone());
     app.ensure_image(Some(url));
     if let Some(texture) = app.image_texture(Some(url)) {
         let natural = texture.resolution_vec2();
@@ -505,12 +734,12 @@ fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImag
                 .sense(Sense::click()),
         );
         let response = if alt.is_empty() {
-            response.on_hover_text(target.clone())
+            response.on_hover_text(target_hint)
         } else {
-            response.on_hover_text(format!("{alt}\n{target}"))
+            response.on_hover_text(format!("{alt}\n{target_hint}"))
         };
         if response.clicked() {
-            let _ = open::that(target);
+            open_link_target(app, target);
         }
     } else {
         let loading = app.image_loading(url);
@@ -526,10 +755,10 @@ fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImag
                     .fill(p.brand_soft)
                     .corner_radius(4.0),
             )
-            .on_hover_text(target.clone())
+            .on_hover_text(target_hint)
             .clicked()
         {
-            let _ = open::that(target);
+            open_link_target(app, target);
         }
     }
 }
@@ -586,6 +815,7 @@ fn render_range(
     quote_depth: usize,
     base_size: Option<f32>,
     base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
     compact: bool,
 ) {
     let mut index = range.start;
@@ -616,6 +846,7 @@ fn render_range(
                     0,
                     width,
                     base_url,
+                    repo,
                 );
                 index = end;
                 continue;
@@ -637,6 +868,7 @@ fn render_range(
                     0,
                     width,
                     base_url,
+                    repo,
                 );
                 index = end + 1;
             }
@@ -665,6 +897,7 @@ fn render_range(
                     0,
                     width,
                     base_url,
+                    repo,
                 );
                 if matches!(level, HeadingLevel::H1 | HeadingLevel::H2) {
                     ui.add_space(4.0);
@@ -714,6 +947,7 @@ fn render_range(
                     *start,
                     quote_depth,
                     base_url,
+                    repo,
                 );
                 ui.add_space(2.0);
                 index = end + 1;
@@ -735,6 +969,7 @@ fn render_range(
                             quote_depth + 1,
                             base_size,
                             base_url,
+                            repo,
                             compact,
                         );
                     });
@@ -742,7 +977,7 @@ fn render_range(
             }
             Event::Start(Tag::Table(_)) => {
                 let end = matching_end(events, index);
-                render_table(app, ui, p, events, index + 1..end, base_url);
+                render_table(app, ui, p, events, index + 1..end, base_url, repo);
                 index = end + 1;
             }
             Event::Rule => {
@@ -762,6 +997,7 @@ fn render_range(
                     quote_depth,
                     base_size,
                     base_url,
+                    repo,
                     compact,
                 );
                 index = end + 1;
@@ -778,6 +1014,7 @@ fn render_range(
                     0,
                     width,
                     base_url,
+                    repo,
                 );
                 index += 1;
             }
@@ -819,6 +1056,7 @@ fn render_table(
     events: &[Event<'_>],
     range: Range<usize>,
     base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
 ) {
     let rows = collect_table_rows(events, range);
     if rows.is_empty() {
@@ -859,6 +1097,7 @@ fn render_table(
                                             usize::from(row_index == 0),
                                             cell_width,
                                             base_url,
+                                            repo,
                                         );
                                     } else {
                                         ui.label(" ");
@@ -883,6 +1122,7 @@ fn render_list(
     start: Option<u64>,
     quote_depth: usize,
     base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
 ) {
     let mut index = range.start;
     let mut number = start.unwrap_or(1);
@@ -922,6 +1162,7 @@ fn render_list(
                         quote_depth,
                         None,
                         base_url,
+                        repo,
                         true,
                     );
                 });
@@ -930,5 +1171,120 @@ fn render_list(
         } else {
             index += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_context() -> RepoLinkContext {
+        RepoLinkContext {
+            full_name: "acme/relay".into(),
+            branch: "main".into(),
+            web_base: "https://github.com".into(),
+            forge: ForgeKind::GITHUB.into(),
+            base_dir: String::new(),
+        }
+    }
+
+    #[test]
+    fn resolves_relative_and_same_repo_links() {
+        let repo = repo_context();
+        let link = resolve_link_target("docs/guide.md#install", None, Some(&repo));
+        assert_eq!(
+            link,
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "docs/guide.md".into(),
+                kind: RepoLinkKind::Auto,
+            }
+        );
+        let link = resolve_link_target(
+            "https://github.com/acme/relay/blob/main/src/main.rs#L10",
+            None,
+            Some(&repo),
+        );
+        assert_eq!(
+            link,
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "src/main.rs".into(),
+                kind: RepoLinkKind::File,
+            }
+        );
+        let link = resolve_link_target(
+            "https://github.com/acme/relay/tree/main/docs",
+            None,
+            Some(&repo),
+        );
+        assert_eq!(
+            link,
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "docs".into(),
+                kind: RepoLinkKind::Directory,
+            }
+        );
+        let link = resolve_link_target("https://example.com/page", None, Some(&repo));
+        assert_eq!(
+            link,
+            LinkTarget::External("https://example.com/page".into())
+        );
+        assert_eq!(
+            resolve_link_target("#section", None, Some(&repo)),
+            LinkTarget::None
+        );
+    }
+
+    #[test]
+    fn resolves_nested_markdown_and_codeberg_links() {
+        let repo = RepoLinkContext {
+            full_name: "acme/relay".into(),
+            branch: "main".into(),
+            web_base: "https://codeberg.org".into(),
+            forge: ForgeKind::CODEBERG.into(),
+            base_dir: "docs".into(),
+        };
+        assert_eq!(
+            resolve_link_target("guide.md", None, Some(&repo)),
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "docs/guide.md".into(),
+                kind: RepoLinkKind::Auto,
+            }
+        );
+        assert_eq!(
+            resolve_link_target("../src/lib.rs", None, Some(&repo)),
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "src/lib.rs".into(),
+                kind: RepoLinkKind::Auto,
+            }
+        );
+        assert_eq!(
+            resolve_link_target(
+                "https://codeberg.org/acme/relay/src/branch/main/src/lib.rs",
+                None,
+                Some(&repo)
+            ),
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "src/lib.rs".into(),
+                kind: RepoLinkKind::Auto,
+            }
+        );
+        assert_eq!(
+            resolve_link_target(
+                "https://raw.githubusercontent.com/acme/relay/main/LICENSE",
+                None,
+                Some(&repo_context())
+            ),
+            LinkTarget::Repo {
+                branch: "main".into(),
+                path: "LICENSE".into(),
+                kind: RepoLinkKind::File,
+            }
+        );
     }
 }

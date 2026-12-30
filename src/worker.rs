@@ -148,6 +148,10 @@ pub enum Command {
         branch: String,
         path: String,
     },
+    LoadRepoDetails {
+        account: Account,
+        repo: String,
+    },
     LoadRepoFile {
         account: Account,
         repo: String,
@@ -296,6 +300,11 @@ pub enum Event {
         branch: String,
         path: String,
         result: Result<RepoFile, String>,
+    },
+    RepoDetailsLoaded {
+        account_id: String,
+        repo: String,
+        result: Result<Repo, String>,
     },
     CommitDetailLoaded {
         key: String,
@@ -963,6 +972,19 @@ async fn handle_command(
                 key,
                 branch,
                 path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoDetails { account, repo } => {
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.repo_details(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::RepoDetailsLoaded {
+                account_id: account.id,
+                repo,
                 result: result.map_err(|e| e.to_string()),
             }
         }

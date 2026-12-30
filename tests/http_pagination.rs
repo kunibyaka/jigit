@@ -1688,3 +1688,45 @@ async fn forgejo_commit_detail_parses_diff_history_and_languages() {
     assert_eq!(languages[1].name, "Shell");
     assert_eq!(languages[1].bytes, 30);
 }
+
+#[tokio::test]
+async fn github_and_forgejo_repo_details_load_standalone_repository() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/other/project") {
+            json_response(
+                r#"{"full_name":"other/project","description":"External repo","private":true,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":9,"forks_count":2,"open_issues_count":1,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://github.com/other/project"}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/other/project") {
+            json_response(
+                r#"{"full_name":"other/project","description":"External repo","private":true,"fork":false,"default_branch":"main","language":"Rust","stars_count":9,"forks_count":2,"open_issues_count":1,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://codeberg.org/other/project"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let gh_account = local_account(ForgeKind::GITHUB, &base, "gh-details");
+    let gh = jigit::forge::github::GithubAdapter::new();
+    let repo = gh
+        .repo_details(&http, &gh_account, "token", "other/project")
+        .await
+        .unwrap();
+    assert_eq!(repo.full_name, "other/project");
+    assert!(repo.private);
+    assert_eq!(repo.stars, 9);
+    assert_eq!(repo.account_id, "gh-details");
+
+    let cb_account = local_account(ForgeKind::CODEBERG, &base, "cb-details");
+    let cb = jigit::forge::codeberg::CodebergAdapter::new();
+    let repo = cb
+        .repo_details(&http, &cb_account, "token", "other/project")
+        .await
+        .unwrap();
+    assert_eq!(repo.full_name, "other/project");
+    assert!(repo.private);
+    assert_eq!(repo.stars, 9);
+    assert_eq!(repo.account_id, "cb-details");
+}
