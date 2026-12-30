@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use reqwest::{Client, header};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -35,6 +35,8 @@ pub enum ForgeError {
     Http(#[from] reqwest::Error),
     #[error("forge returned {status}: {message}")]
     Api { status: u16, message: String },
+    #[error("invalid JSON from forge: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 /// The contract every backend fulfills. Adapters translate between their
@@ -236,7 +238,8 @@ fn response_is_retryable(
 pub async fn send_with_retry(
     build: impl Fn() -> reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, ForgeError> {
-    send_with_retry_policy(build, true).await
+    let response = send_raw_with_retry(build, true).await?;
+    check_response(response).await
 }
 
 /// Like [`send_with_retry`], but never retries a 5xx response for a
@@ -246,10 +249,13 @@ pub async fn send_with_retry(
 pub async fn send_mutation_with_retry(
     build: impl Fn() -> reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, ForgeError> {
-    send_with_retry_policy(build, false).await
+    let response = send_raw_with_retry(build, false).await?;
+    check_response(response).await
 }
 
-async fn send_with_retry_policy(
+/// Retry loop shared by all request helpers. Returns the final response
+/// whatever its status, leaving status handling to the caller.
+async fn send_raw_with_retry(
     build: impl Fn() -> reqwest::RequestBuilder,
     retry_server_errors: bool,
 ) -> Result<reqwest::Response, ForgeError> {
@@ -261,7 +267,7 @@ async fn send_with_retry_policy(
                 let retryable =
                     response_is_retryable(status, response.headers(), retry_server_errors);
                 if status.is_success() || !retryable || attempt >= MAX_RETRIES {
-                    return check_response(response).await;
+                    return Ok(response);
                 }
                 let delay = retry_delay(response.headers(), attempt);
                 drop(response);
@@ -281,6 +287,149 @@ async fn send_with_retry_policy(
         }
         attempt += 1;
     }
+}
+
+#[derive(Clone)]
+struct CachedPage {
+    etag: String,
+    body: Vec<u8>,
+    link: Option<String>,
+    total: Option<usize>,
+}
+
+/// In-memory conditional-GET cache keyed by full request URL.
+///
+/// Adapters keep one instance per forge. A cached page is revalidated with
+/// `If-None-Match`; a `304 Not Modified` answer reuses the stored body and
+/// pagination headers instead of consuming the rate limit. Any successful
+/// write clears the cache.
+#[derive(Default)]
+pub struct ResponseCache {
+    entries: Mutex<HashMap<String, CachedPage>>,
+}
+
+impl ResponseCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lookup(&self, url: &str) -> Option<CachedPage> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(url)
+            .cloned()
+    }
+
+    fn store(&self, url: &str, page: CachedPage) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(url.to_owned(), page);
+    }
+
+    /// Drop every cached page. Called after any write so stale lists are not
+    /// served on the next refresh.
+    pub fn clear(&self) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    /// Number of cached pages; used by tests.
+    pub fn len(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn header_str(headers: &header::HeaderMap, name: impl header::AsHeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// Fetch one JSON page through the conditional-GET cache.
+///
+/// `build` receives the stored `ETag` (if any) so it can attach
+/// `If-None-Match`. Returns the raw body along with the `Link` and
+/// `X-Total-Count` headers that pagination needs.
+async fn fetch_page_cached(
+    cache: &ResponseCache,
+    url: &str,
+    build: impl Fn(Option<&str>) -> reqwest::RequestBuilder,
+) -> Result<CachedPage, ForgeError> {
+    let cached = cache.lookup(url);
+    let etag = cached.as_ref().map(|page| page.etag.clone());
+    let response = send_raw_with_retry(|| build(etag.as_deref()), true).await?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return cached.ok_or_else(|| ForgeError::Api {
+            status: 304,
+            message: "server returned 304 Not Modified without a cached copy".to_owned(),
+        });
+    }
+    let response = check_response(response).await?;
+    let headers = response.headers().clone();
+    let body = response.bytes().await?.to_vec();
+    let page = CachedPage {
+        etag: header_str(&headers, header::ETAG).unwrap_or_default(),
+        body,
+        link: header_str(&headers, header::LINK),
+        total: header_str(&headers, "x-total-count").and_then(|raw| raw.parse::<usize>().ok()),
+    };
+    if !page.etag.is_empty() {
+        cache.store(url, page.clone());
+    }
+    Ok(page)
+}
+
+/// Walk GitHub's `Link: rel="next"` chain with conditional requests.
+pub async fn collect_linked_pages_cached<T: DeserializeOwned>(
+    cache: &ResponseCache,
+    first_url: String,
+    build: impl Fn(String, Option<&str>) -> reqwest::RequestBuilder,
+) -> Result<Vec<T>, ForgeError> {
+    let mut all = Vec::new();
+    let mut url = Some(first_url);
+    for _ in 0..MAX_PAGES {
+        let Some(current) = url.take() else {
+            break;
+        };
+        let page = fetch_page_cached(cache, &current, |etag| build(current.clone(), etag)).await?;
+        let chunk: Vec<T> = serde_json::from_slice(&page.body)?;
+        all.extend(chunk);
+        url = next_link(page.link.as_deref());
+    }
+    Ok(all)
+}
+
+/// Walk Forgejo/Gitea's numbered `page`/`limit` endpoints with conditional requests.
+pub async fn collect_offset_pages_cached<T: DeserializeOwned>(
+    cache: &ResponseCache,
+    base_url: &str,
+    limit: usize,
+    build: impl Fn(String, Option<&str>) -> reqwest::RequestBuilder,
+) -> Result<Vec<T>, ForgeError> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let url = page_url(base_url, page, limit);
+        let fetched = fetch_page_cached(cache, &url, |etag| build(url.clone(), etag)).await?;
+        let chunk: Vec<T> = serde_json::from_slice(&fetched.body)?;
+        let count = chunk.len();
+        all.extend(chunk);
+        if count < limit || fetched.total.is_some_and(|total| all.len() >= total) {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 /// Extract the `rel="next"` URL from an RFC 5988 `Link` header.

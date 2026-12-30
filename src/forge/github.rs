@@ -1,8 +1,8 @@
 //! GitHub REST API v3 adapter.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, collect_linked_pages, normalize_host, send_mutation_with_retry,
-    send_with_retry, split_repo, with_auth,
+    ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, normalize_host,
+    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
@@ -17,11 +17,29 @@ use serde_json::json;
 const ACCEPT: &str = "application/vnd.github+json";
 const API_VERSION: &str = "2022-11-28";
 
-pub struct GithubAdapter;
+pub struct GithubAdapter {
+    cache: ResponseCache,
+}
 
 impl GithubAdapter {
     pub fn new() -> Self {
-        Self
+        Self {
+            cache: ResponseCache::new(),
+        }
+    }
+
+    fn cached_get(
+        &self,
+        http: &Client,
+        url: String,
+        token: &str,
+        etag: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        let request = self.request(http, Method::GET, url, token);
+        match etag {
+            Some(tag) => request.header(header::IF_NONE_MATCH, tag),
+            None => request,
+        }
     }
 
     fn request(
@@ -117,8 +135,10 @@ impl ForgeAdapter for GithubAdapter {
             "{}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
             self.api_base(&account.host)
         );
-        let raw: Vec<GhRepo> =
-            collect_linked_pages(url, |url| self.request(http, Method::GET, url, token)).await?;
+        let raw: Vec<GhRepo> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
         Ok(raw
             .into_iter()
             .map(|r| Repo {
@@ -151,7 +171,10 @@ impl ForgeAdapter for GithubAdapter {
             self.api_base(&account.host)
         );
         let raw: Vec<GhNotification> =
-            collect_linked_pages(url, |url| self.request(http, Method::GET, url, token)).await?;
+            collect_linked_pages_cached(&self.cache, url, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
         Ok(raw
             .into_iter()
             .map(|n| {
@@ -207,6 +230,7 @@ impl ForgeAdapter for GithubAdapter {
         })
         .await?;
         let raw: GhIssue = response.json().await?;
+        self.cache.clear();
         Ok(merge_issue(raw, account.id.clone(), repo_full_name))
     }
 
@@ -236,6 +260,7 @@ impl ForgeAdapter for GithubAdapter {
         })
         .await?;
         let raw: GhPull = response.json().await?;
+        self.cache.clear();
         Ok(PullRequest {
             id: raw.html_url.clone(),
             account_id: account.id.clone(),
@@ -272,6 +297,7 @@ impl ForgeAdapter for GithubAdapter {
             self.api_base(&account.host)
         );
         send_with_retry(|| self.request(http, Method::PATCH, url.clone(), token)).await?;
+        self.cache.clear();
         Ok(())
     }
 }

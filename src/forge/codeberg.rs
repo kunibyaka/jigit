@@ -5,8 +5,8 @@
 //! notification status semantics.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, collect_offset_pages, normalize_host, send_mutation_with_retry,
-    send_with_retry, split_repo, with_auth,
+    ForgeAdapter, ForgeError, ResponseCache, collect_offset_pages_cached, normalize_host,
+    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
@@ -18,11 +18,29 @@ use reqwest::{Client, Method, header};
 use serde::Deserialize;
 use serde_json::json;
 
-pub struct CodebergAdapter;
+pub struct CodebergAdapter {
+    cache: ResponseCache,
+}
 
 impl CodebergAdapter {
     pub fn new() -> Self {
-        Self
+        Self {
+            cache: ResponseCache::new(),
+        }
+    }
+
+    fn cached_get(
+        &self,
+        http: &Client,
+        url: String,
+        token: &str,
+        etag: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        let request = self.request(http, Method::GET, url, token);
+        match etag {
+            Some(tag) => request.header(header::IF_NONE_MATCH, tag),
+            None => request,
+        }
     }
 
     fn request(
@@ -113,9 +131,10 @@ impl ForgeAdapter for CodebergAdapter {
         token: &str,
     ) -> Result<Vec<Repo>, ForgeError> {
         let url = format!("{}/user/repos", self.api_base(&account.host));
-        let raw: Vec<CbRepo> =
-            collect_offset_pages(&url, 50, |url| self.request(http, Method::GET, url, token))
-                .await?;
+        let raw: Vec<CbRepo> = collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
         Ok(raw
             .into_iter()
             .map(|r| Repo {
@@ -145,8 +164,10 @@ impl ForgeAdapter for CodebergAdapter {
     ) -> Result<Vec<Notification>, ForgeError> {
         let url = format!("{}/notifications", self.api_base(&account.host));
         let raw: Vec<CbNotification> =
-            collect_offset_pages(&url, 50, |url| self.request(http, Method::GET, url, token))
-                .await?;
+            collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
         Ok(raw
             .into_iter()
             .map(|n| {
@@ -208,6 +229,7 @@ impl ForgeAdapter for CodebergAdapter {
         })
         .await?;
         let raw: CbIssue = response.json().await?;
+        self.cache.clear();
         Ok(Issue {
             id: raw.html_url.clone(),
             account_id: account.id.clone(),
@@ -254,6 +276,7 @@ impl ForgeAdapter for CodebergAdapter {
         })
         .await?;
         let raw: CbPull = response.json().await?;
+        self.cache.clear();
         Ok(PullRequest {
             id: raw.html_url.clone(),
             account_id: account.id.clone(),
@@ -290,6 +313,7 @@ impl ForgeAdapter for CodebergAdapter {
             self.api_base(&account.host)
         );
         send_with_retry(|| self.request(http, Method::PATCH, url.clone(), token)).await?;
+        self.cache.clear();
         Ok(())
     }
 }

@@ -21,8 +21,7 @@ async fn serve(handler: impl Fn(String) -> String + Send + Sync + 'static) -> St
                 let mut buf = vec![0u8; 8192];
                 let n = stream.read(&mut buf).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                let first_line = request.lines().next().unwrap_or_default().to_owned();
-                let response = handler(first_line);
+                let response = handler(request);
                 let _ = stream.write_all(response.as_bytes()).await;
             });
         }
@@ -234,4 +233,63 @@ async fn mutation_does_not_retry_server_error() {
         jigit::forge::ForgeError::Api { status: 502, .. }
     ));
     assert_eq!(*attempts.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn conditional_requests_reuse_cache_until_a_write_clears_it() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let requests_for_handler = Arc::clone(&requests);
+    let base = serve(move |request| {
+        requests_for_handler.lock().unwrap().push(request.clone());
+        let lower = request.to_ascii_lowercase();
+        if lower.starts_with("patch ") {
+            return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_string();
+        }
+        if lower.contains("if-none-match: \"v1\"") {
+            return "HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n\r\n".to_string();
+        }
+        json_response(
+            r#"[{"name":"demo","full_name":"alice/demo","private":false,"html_url":"https://example.test/alice/demo","default_branch":"main","stargazers_count":3}]"#,
+            "ETag: \"v1\"\r\n",
+        )
+    })
+    .await;
+
+    let host = base.trim_start_matches("http://").to_string();
+    let account = Account {
+        id: "gh-cache".into(),
+        forge: ForgeKind::GITHUB.into(),
+        host,
+        username: "alice".into(),
+        display_name: None,
+        avatar_url: None,
+        created_at: chrono::Utc::now(),
+    };
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let first = adapter.list_repos(&http, &account, "token").await.unwrap();
+    let second = adapter.list_repos(&http, &account, "token").await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].full_name, "alice/demo");
+
+    adapter
+        .mark_notification_read(&http, &account, "token", "42")
+        .await
+        .unwrap();
+    let third = adapter.list_repos(&http, &account, "token").await.unwrap();
+    assert_eq!(third.len(), 1);
+
+    let requests = requests.lock().unwrap();
+    let conditional = requests
+        .iter()
+        .filter(|r| r.to_ascii_lowercase().contains("if-none-match: \"v1\""))
+        .count();
+    assert_eq!(
+        conditional, 1,
+        "cache should be revalidated once, then cleared"
+    );
+    let gets = requests.iter().filter(|r| r.starts_with("GET ")).count();
+    assert_eq!(gets, 3);
 }

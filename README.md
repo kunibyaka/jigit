@@ -10,8 +10,7 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 > **Status: early prototype.** The UI, theme, account storage, forge adapter
 > layer, and a built-in offline demo dataset are in place. Live API calls are
 > implemented for GitHub and Codeberg personal access tokens; OAuth device/PKCE
-> login, caching, and local git branch pushing for PR creation are on the
-> roadmap.
+> login and local git branch pushing for PR creation are on the roadmap.
 
 ## Highlights
 
@@ -28,6 +27,8 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   follow GitHub's `Link` pagination and Forgejo's `page`/`limit` pagination.
   Rate limits (`429`, `Retry-After`, `X-RateLimit-Reset`) and transient server
   errors are retried with capped backoff; authentication failures are not.
+  List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
+  refetched, and the cache is cleared after any write.
 - **Immediate preview.** Launch with no accounts and load the built-in demo
   workspace to explore the full interface offline.
 
@@ -94,7 +95,7 @@ the UI consumes on its next frame.
 - [x] Fjord light/dark theme and Codeberg-inspired layout
 - [x] Demo workspace, repository browser, unified notifications, issue/PR composer
 - [ ] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE
-- [x] Pagination, rate-limit awareness, and retry with backoff (no `ETag` cache yet)
+- [x] Pagination, rate-limit awareness, retry with backoff, and `ETag` page cache
 - [ ] Local git integration for pushing a feature branch before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 
