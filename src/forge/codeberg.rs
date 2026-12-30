@@ -10,10 +10,10 @@ use crate::forge::{
     send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType, UserOverview, UserProfile,
+    Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
+    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest,
+    RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease,
+    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -544,6 +544,140 @@ impl ForgeAdapter for CodebergAdapter {
             content,
             html_url: raw.html_url,
         })
+    }
+
+    async fn repo_commit(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        sha: &str,
+    ) -> Result<CommitDetail, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let meta_url = format!("{repo_url}/git/commits/{sha}");
+        let diff_url = format!("{repo_url}/git/commits/{sha}.diff");
+        let meta = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, meta_url.clone(), token))
+                    .await?;
+            let raw: CbSingleCommit = response.json().await?;
+            Ok::<_, ForgeError>(raw)
+        };
+        let diff = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, diff_url.clone(), token))
+                    .await?;
+            Ok::<_, ForgeError>(response.text().await?)
+        };
+        let (meta, diff) = futures_util::future::join(meta, diff).await;
+        let raw = meta?;
+        let diff_text = diff.unwrap_or_default();
+        let status_by_path: BTreeMap<String, String> = raw
+            .files
+            .iter()
+            .filter_map(|file| {
+                file.status
+                    .as_ref()
+                    .map(|status| (file.filename.clone(), normalize_commit_status(status)))
+            })
+            .collect();
+        let mut files = parse_unified_diff(&diff_text);
+        for file in &mut files {
+            if let Some(status) = status_by_path.get(&file.path).or_else(|| {
+                file.previous_path
+                    .as_ref()
+                    .and_then(|p| status_by_path.get(p))
+            }) {
+                file.status = status.clone();
+            }
+        }
+        for affected in &raw.files {
+            let already_present = files.iter().any(|file| {
+                file.path == affected.filename
+                    || file.previous_path.as_deref() == Some(&affected.filename)
+            });
+            if !already_present {
+                files.push(CommitDiffFile {
+                    path: affected.filename.clone(),
+                    previous_path: None,
+                    status: affected
+                        .status
+                        .as_deref()
+                        .map(normalize_commit_status)
+                        .unwrap_or_else(|| "modified".to_owned()),
+                    additions: 0,
+                    deletions: 0,
+                    patch: None,
+                });
+            }
+        }
+        let (additions, deletions) = match raw.stats {
+            Some(stats) => (stats.additions, stats.deletions),
+            None => (
+                files.iter().map(|file| file.additions).sum(),
+                files.iter().map(|file| file.deletions).sum(),
+            ),
+        };
+        Ok(CommitDetail {
+            sha: raw.sha,
+            message: raw.commit.message,
+            author: raw.commit.author.name,
+            avatar_url: raw.author.and_then(|author| author.avatar_url),
+            date: raw.created.or(raw.commit.author.date),
+            html_url: raw.html_url,
+            additions,
+            deletions,
+            files,
+        })
+    }
+
+    async fn repo_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        page: u32,
+        per_page: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            if !branch.trim().is_empty() {
+                query.append_pair("sha", branch.trim());
+            }
+            query
+                .append_pair("limit", &per_page.to_string())
+                .append_pair("page", &page.to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: Vec<CbCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn repo_languages(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<LanguageStat>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/languages");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: BTreeMap<String, u64> = response.json().await?;
+        let mut languages: Vec<LanguageStat> = raw
+            .into_iter()
+            .map(|(name, bytes)| LanguageStat { name, bytes })
+            .collect();
+        languages.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        Ok(languages)
     }
 
     async fn list_notifications(
@@ -1106,6 +1240,143 @@ impl ForgeAdapter for CodebergAdapter {
     }
 }
 
+fn normalize_commit_status(status: &str) -> String {
+    match status.to_ascii_lowercase().as_str() {
+        "removed" | "deleted" => "removed".to_owned(),
+        "added" => "added".to_owned(),
+        "renamed" => "renamed".to_owned(),
+        "copied" => "copied".to_owned(),
+        "changed" | "modified" => "modified".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn clean_diff_path(raw: &str) -> Option<String> {
+    let cleaned = raw.trim_end_matches('\r').trim();
+    if cleaned == "/dev/null" || cleaned.is_empty() {
+        return None;
+    }
+    let cleaned = cleaned.trim_matches('"');
+    let cleaned = cleaned
+        .strip_prefix("a/")
+        .or_else(|| cleaned.strip_prefix("b/"))
+        .unwrap_or(cleaned);
+    (!cleaned.is_empty()).then(|| cleaned.to_owned())
+}
+
+/// Turn a unified `git diff` into per-file entries for the commit viewer.
+fn parse_unified_diff(diff: &str) -> Vec<CommitDiffFile> {
+    struct Block {
+        old: Option<String>,
+        new: Option<String>,
+        status: Option<String>,
+        lines: Vec<String>,
+    }
+
+    fn flush(block: Block, files: &mut Vec<CommitDiffFile>) {
+        let path = block
+            .new
+            .clone()
+            .or_else(|| block.old.clone())
+            .unwrap_or_default();
+        if path.is_empty() {
+            return;
+        }
+        let had_old = block.old.is_some();
+        let had_new = block.new.is_some();
+        let previous_path = block.old.filter(|old| old != &path);
+        let status = block.status.unwrap_or_else(|| {
+            if previous_path.is_some() {
+                "renamed".to_owned()
+            } else if !had_old && had_new {
+                "added".to_owned()
+            } else if !had_new && had_old {
+                "removed".to_owned()
+            } else {
+                "modified".to_owned()
+            }
+        });
+        let additions = block
+            .lines
+            .iter()
+            .filter(|line| line.starts_with('+'))
+            .count() as u32;
+        let deletions = block
+            .lines
+            .iter()
+            .filter(|line| line.starts_with('-'))
+            .count() as u32;
+        let patch = (!block.lines.is_empty()).then(|| block.lines.join("\n"));
+        files.push(CommitDiffFile {
+            path,
+            previous_path,
+            status,
+            additions,
+            deletions,
+            patch,
+        });
+    }
+
+    let mut files = Vec::new();
+    let mut current: Option<Block> = None;
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            if let Some(block) = current.take() {
+                flush(block, &mut files);
+            }
+            let (old, new) = if let Some(index) = rest.find(" b/") {
+                let old = rest[..index].strip_prefix("a/").unwrap_or(&rest[..index]);
+                let new = &rest[index + 1..];
+                let new = new.strip_prefix("b/").unwrap_or(new);
+                (clean_diff_path(old), clean_diff_path(new))
+            } else {
+                (None, None)
+            };
+            current = Some(Block {
+                old,
+                new,
+                status: None,
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        let Some(block) = current.as_mut() else {
+            continue;
+        };
+        if !block.lines.is_empty() {
+            block.lines.push(line.to_owned());
+            continue;
+        }
+        if line.starts_with("@@") {
+            block.lines.push(line.to_owned());
+        } else if line.starts_with("new file mode ") {
+            block.status = Some("added".to_owned());
+        } else if line.starts_with("deleted file mode ") {
+            block.status = Some("removed".to_owned());
+        } else if let Some(rest) = line.strip_prefix("rename from ") {
+            block.old = clean_diff_path(rest);
+            block.status = Some("renamed".to_owned());
+        } else if let Some(rest) = line.strip_prefix("rename to ") {
+            block.new = clean_diff_path(rest);
+            block.status = Some("renamed".to_owned());
+        } else if let Some(rest) = line.strip_prefix("--- ") {
+            block.old = clean_diff_path(rest);
+            if block.old.is_none() {
+                block.status = Some("added".to_owned());
+            }
+        } else if let Some(rest) = line.strip_prefix("+++ ") {
+            block.new = clean_diff_path(rest);
+            if block.new.is_none() {
+                block.status = Some("removed".to_owned());
+            }
+        }
+    }
+    if let Some(block) = current {
+        flush(block, &mut files);
+    }
+    files
+}
+
 fn merge_commit(raw: CbCommitEntry) -> RepoCommit {
     RepoCommit {
         sha: raw.sha,
@@ -1406,6 +1677,37 @@ struct CbContentEntry {
     content: Option<String>,
     #[serde(default)]
     encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbSingleCommit {
+    sha: String,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    author: Option<CbCommitUser>,
+    #[serde(default)]
+    created: Option<DateTime<Utc>>,
+    commit: CbCommitInner,
+    #[serde(default)]
+    stats: Option<CbCommitStats>,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    files: Vec<CbAffectedFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbCommitStats {
+    #[serde(default)]
+    additions: u32,
+    #[serde(default)]
+    deletions: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbAffectedFile {
+    filename: String,
+    #[serde(default)]
+    status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

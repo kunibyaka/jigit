@@ -1527,3 +1527,164 @@ async fn forgejo_repo_file_loads_text_and_marks_binary() {
         .unwrap();
     assert!(binary.content.is_none());
 }
+
+#[tokio::test]
+async fn github_commit_detail_history_and_languages() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/commits/deadbeef") {
+            json_response(
+                r#"{"sha":"deadbeef","html_url":"https://github.com/alice/demo/commit/deadbeef","author":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"},"commit":{"message":"Fix thing\n\nDetails","author":{"name":"Alice","date":"2026-01-01T00:00:00Z"}},"stats":{"additions":5,"deletions":2},"files":[{"filename":"src/lib.rs","status":"modified","additions":5,"deletions":2,"patch":"@@ -1,2 +1,3 @@\n-old\n+new\n+more"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/commits?") {
+            let page = query_param(&request, "page").unwrap_or_else(|| "1".into());
+            let per_page = query_param(&request, "per_page").unwrap_or_default();
+            assert_eq!(query_param(&request, "sha").as_deref(), Some("main"));
+            assert_eq!(per_page, "50");
+            if page == "2" {
+                json_response("[]", "")
+            } else {
+                json_response(
+                    r#"[{"sha":"deadbeef","html_url":"https://github.com/alice/demo/commit/deadbeef","author":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"},"commit":{"message":"Fix thing","author":{"name":"Alice","date":"2026-01-01T00:00:00Z"}}}]"#,
+                    "",
+                )
+            }
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/languages") {
+            json_response(r#"{"Rust":120,"Markdown":30}"#, "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-commit");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let detail = adapter
+        .repo_commit(&http, &account, "token", "alice/demo", "deadbeef")
+        .await
+        .unwrap();
+    assert_eq!(detail.sha, "deadbeef");
+    assert_eq!(detail.message, "Fix thing\n\nDetails");
+    assert_eq!(detail.author, "Alice");
+    assert_eq!(
+        detail.avatar_url.as_deref(),
+        Some("https://avatars.githubusercontent.com/u/1?v=4")
+    );
+    assert_eq!((detail.additions, detail.deletions), (5, 2));
+    assert_eq!(detail.files.len(), 2);
+    assert_eq!(detail.files[0].status, "modified");
+    assert!(detail.files[0].patch.as_deref().unwrap().starts_with("@@"));
+    assert!(detail.files[1].patch.is_none());
+
+    let commits = adapter
+        .repo_commits(&http, &account, "token", "alice/demo", "main", 1, 50)
+        .await
+        .unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].sha, "deadbeef");
+    assert_eq!(
+        commits[0].avatar_url.as_deref(),
+        Some("https://avatars.githubusercontent.com/u/1?v=4")
+    );
+    let next = adapter
+        .repo_commits(&http, &account, "token", "alice/demo", "main", 2, 50)
+        .await
+        .unwrap();
+    assert!(next.is_empty());
+
+    let languages = adapter
+        .repo_languages(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(languages[0].name, "Rust");
+    assert_eq!(languages[0].bytes, 120);
+    assert_eq!(languages[1].name, "Markdown");
+    assert_eq!(languages[1].bytes, 30);
+}
+
+#[tokio::test]
+async fn forgejo_commit_detail_parses_diff_history_and_languages() {
+    const DIFF: &str = "diff --git a/src/lib.rs b/src/lib.rs\nindex 111..222 100644\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,2 @@\n-old line\n+new line\n+added line\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\ndiff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 000..333\nBinary files /dev/null and b/logo.png differ\n";
+    let base = serve(move |request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/git/commits/deadbeef.diff") {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{DIFF}",
+                DIFF.len()
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/git/commits/deadbeef") {
+            json_response(
+                r#"{"sha":"deadbeef","html_url":"https://codeberg.org/alice/demo/commit/deadbeef","author":{"avatar_url":"https://codeberg.org/avatars/1"},"created":"2026-01-02T00:00:00Z","commit":{"message":"Fix thing\n\nDetails","author":{"name":"Alice","date":"2026-01-01T00:00:00Z"}},"stats":{"additions":5,"deletions":2},"files":[{"filename":"src/lib.rs","status":"modified"},{"filename":"new.txt","status":"added"},{"filename":"logo.png","status":"added"}]}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/commits?") {
+            let page = query_param(&request, "page").unwrap_or_else(|| "1".into());
+            assert_eq!(query_param(&request, "sha").as_deref(), Some("main"));
+            assert_eq!(query_param(&request, "limit").as_deref(), Some("50"));
+            if page == "2" {
+                json_response("[]", "")
+            } else {
+                json_response(
+                    r#"[{"sha":"deadbeef","html_url":"https://codeberg.org/alice/demo/commit/deadbeef","author":{"avatar_url":"https://codeberg.org/avatars/1"},"commit":{"message":"Fix thing","author":{"name":"Alice","date":"2026-01-01T00:00:00Z"}}}]"#,
+                    "",
+                )
+            }
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/languages") {
+            json_response(r#"{"Rust":120,"Shell":30}"#, "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-commit");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let detail = adapter
+        .repo_commit(&http, &account, "token", "alice/demo", "deadbeef")
+        .await
+        .unwrap();
+    assert_eq!(detail.sha, "deadbeef");
+    assert_eq!(detail.author, "Alice");
+    assert_eq!(
+        detail.avatar_url.as_deref(),
+        Some("https://codeberg.org/avatars/1")
+    );
+    assert_eq!((detail.additions, detail.deletions), (5, 2));
+    assert_eq!(detail.files.len(), 3);
+    let lib = &detail.files[0];
+    assert_eq!(lib.path, "src/lib.rs");
+    assert_eq!(lib.status, "modified");
+    assert_eq!((lib.additions, lib.deletions), (2, 1));
+    assert!(lib.patch.as_deref().unwrap().contains("+new line"));
+    let new_file = &detail.files[1];
+    assert_eq!(new_file.path, "new.txt");
+    assert_eq!(new_file.status, "added");
+    assert_eq!((new_file.additions, new_file.deletions), (2, 0));
+    let binary = &detail.files[2];
+    assert_eq!(binary.path, "logo.png");
+    assert_eq!(binary.status, "added");
+    assert!(binary.patch.is_none());
+
+    let commits = adapter
+        .repo_commits(&http, &account, "token", "alice/demo", "main", 1, 50)
+        .await
+        .unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].message, "Fix thing");
+    assert!(
+        adapter
+            .repo_commits(&http, &account, "token", "alice/demo", "main", 2, 50)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let languages = adapter
+        .repo_languages(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(languages[0].name, "Rust");
+    assert_eq!(languages[1].name, "Shell");
+    assert_eq!(languages[1].bytes, 30);
+}

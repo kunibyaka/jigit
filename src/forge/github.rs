@@ -6,10 +6,10 @@ use crate::forge::{
     send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType, UserOverview, UserProfile,
+    Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
+    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest,
+    RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease,
+    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -545,6 +545,99 @@ impl ForgeAdapter for GithubAdapter {
             content,
             html_url: raw.html_url,
         })
+    }
+
+    async fn repo_commit(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        sha: &str,
+    ) -> Result<CommitDetail, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/commits/{sha}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: GhCommitDetail = response.json().await?;
+        let files: Vec<CommitDiffFile> = raw
+            .files
+            .into_iter()
+            .map(|file| CommitDiffFile {
+                path: file.filename,
+                previous_path: file.previous_filename,
+                status: file.status.unwrap_or_else(|| "modified".to_owned()),
+                additions: file.additions,
+                deletions: file.deletions,
+                patch: file.patch.filter(|patch| !patch.trim().is_empty()),
+            })
+            .collect();
+        let (additions, deletions) = match raw.stats {
+            Some(stats) => (stats.additions, stats.deletions),
+            None => (
+                files.iter().map(|file| file.additions).sum(),
+                files.iter().map(|file| file.deletions).sum(),
+            ),
+        };
+        Ok(CommitDetail {
+            sha: raw.sha,
+            message: raw.commit.message,
+            author: raw.commit.author.name,
+            avatar_url: raw.author.and_then(|author| author.avatar_url),
+            date: raw.commit.author.date,
+            html_url: raw.html_url,
+            additions,
+            deletions,
+            files,
+        })
+    }
+
+    async fn repo_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        page: u32,
+        per_page: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            if !branch.trim().is_empty() {
+                query.append_pair("sha", branch.trim());
+            }
+            query
+                .append_pair("per_page", &per_page.to_string())
+                .append_pair("page", &page.to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: Vec<GhCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn repo_languages(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<LanguageStat>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/languages");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: BTreeMap<String, u64> = response.json().await?;
+        let mut languages: Vec<LanguageStat> = raw
+            .into_iter()
+            .map(|(name, bytes)| LanguageStat { name, bytes })
+            .collect();
+        languages.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        Ok(languages)
     }
 
     async fn list_notifications(
@@ -1380,6 +1473,43 @@ struct GhContentEntry {
     content: Option<String>,
     #[serde(default)]
     encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitDetail {
+    sha: String,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    author: Option<GhCommitUser>,
+    commit: GhCommitInner,
+    #[serde(default)]
+    stats: Option<GhCommitStats>,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    files: Vec<GhCommitFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitStats {
+    #[serde(default)]
+    additions: u32,
+    #[serde(default)]
+    deletions: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitFile {
+    filename: String,
+    #[serde(default)]
+    previous_filename: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    additions: u32,
+    #[serde(default)]
+    deletions: u32,
+    #[serde(default)]
+    patch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

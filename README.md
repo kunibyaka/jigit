@@ -60,16 +60,25 @@ palettes (see [DESIGN.md](DESIGN.md)).
   card, all repositories from all accounts, and combined activity.
 - **Codeberg-style repository page.** Every repository opens with large
   underline tabs for **Code**, **Issues**, **Pull requests**, **Releases**,
-  and **Activity**. Code has a branch selector, path breadcrumbs, a latest
-  commit bar with the author's avatar, and a directory listing that shows for
-  every file and folder its last commit (author avatar, message, relative
-  date, with commit sha and full timestamp on hover) beside size and actions.
-  Clicking a file opens an in-app file reader with line numbers, horizontal
-  scrolling, copy, and an **Open on forge** fallback for binary or oversized
-  files, so browsing text files does not require a browser. Commit lists in
-  the Code and Activity tabs also show author avatars. Forks show an
-  **Upstream** button that opens the parent repository in Jigit, plus an
-  external link. Track any repository to follow its issues
+  and **Commits**, plus a language bar showing each language's percentage of
+  the project with a colored breakdown and legend. Code has a branch
+  selector, path breadcrumbs, a latest commit bar with the author's avatar,
+  and a directory listing that shows for every file and folder its last
+  commit (author avatar, message, relative date, with commit sha and full
+  timestamp on hover) beside size and actions. Clicking a file opens an
+  in-app file reader with line numbers, horizontal scrolling, copy, and an
+  **Open on forge** fallback for binary or oversized files, so browsing text
+  files does not require a browser.
+- **In-app commit history and diff viewer.** The **Commits** tab lists the
+  repository history with author avatars, short SHAs, messages, and dates,
+  loading further pages with **Load more commits** until the full history is
+  loaded. Clicking a commit anywhere (latest commit bar, file table, or commit
+  list) opens an in-app diff instead of a browser page: commit message, author,
+  date, additions/deletions, and per-file diffs with colored `+`/`-`/`@@`
+  lines, status badges, renamed-file paths, truncation notice for huge diffs,
+  and a clear notice for binary or omitted patches. An **Open on forge** link
+  remains available inside the viewer. Forks show an **Upstream** button that
+  opens the parent repository in Jigit, plus an external link. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
   **Last updates** (sortable by update time, name, stars, or forks). Inside
   items you can read and post comments, edit title/body, toggle labels, assign

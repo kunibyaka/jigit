@@ -846,6 +846,20 @@ impl JigitApp {
                 } => {
                     self.apply_repo_file(key, branch, path, result);
                 }
+                Event::CommitDetailLoaded { key, sha, result } => {
+                    self.apply_commit_detail(key, sha, result);
+                }
+                Event::CommitsLoaded {
+                    key,
+                    branch,
+                    page,
+                    result,
+                } => {
+                    self.apply_commits_loaded(key, branch, page, result);
+                }
+                Event::RepoLanguagesLoaded { key, result } => {
+                    self.apply_repo_languages(key, result);
+                }
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);
                 }

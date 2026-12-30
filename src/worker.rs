@@ -6,8 +6,9 @@
 use crate::forge::{ForgeError, ForgeRegistry, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Repo, RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    Account, Comment, CommitDetail, ForgeKind, Issue, ItemUpdate, Label, LanguageStat, MergeMethod,
+    Milestone, PullRequest, Repo, RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput,
+    ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -153,6 +154,21 @@ pub enum Command {
         branch: String,
         path: String,
     },
+    LoadCommitDetail {
+        account: Account,
+        repo: String,
+        sha: String,
+    },
+    LoadCommits {
+        account: Account,
+        repo: String,
+        branch: String,
+        page: u32,
+    },
+    LoadRepoLanguages {
+        account: Account,
+        repo: String,
+    },
     LoadAvatar {
         url: String,
     },
@@ -280,6 +296,21 @@ pub enum Event {
         branch: String,
         path: String,
         result: Result<RepoFile, String>,
+    },
+    CommitDetailLoaded {
+        key: String,
+        sha: String,
+        result: Result<CommitDetail, String>,
+    },
+    CommitsLoaded {
+        key: String,
+        branch: String,
+        page: u32,
+        result: Result<Vec<RepoCommit>, String>,
+    },
+    RepoLanguagesLoaded {
+        key: String,
+        result: Result<Vec<LanguageStat>, String>,
     },
     AvatarLoaded {
         url: String,
@@ -954,6 +985,65 @@ async fn handle_command(
                 key,
                 branch,
                 path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCommitDetail { account, repo, sha } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_commit(http, &account, &token, &repo, &sha)
+                    .await
+            }
+            .await;
+            Event::CommitDetailLoaded {
+                key,
+                sha,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCommits {
+            account,
+            repo,
+            branch,
+            page,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_commits(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        &branch,
+                        page,
+                        crate::model::COMMITS_PER_PAGE,
+                    )
+                    .await
+            }
+            .await;
+            Event::CommitsLoaded {
+                key,
+                branch,
+                page,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoLanguages { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.repo_languages(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::RepoLanguagesLoaded {
+                key,
                 result: result.map_err(|e| e.to_string()),
             }
         }

@@ -9,9 +9,9 @@ pub mod codeberg;
 pub mod github;
 
 use crate::model::{
-    Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoFile, RepoOverview,
-    Review, ReviewCommentInput, ReviewEvent, UserOverview,
+    Account, Comment, CommitDetail, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate,
+    Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo,
+    RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -117,6 +117,38 @@ pub trait ForgeAdapter: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<RepoFile, ForgeError>;
+
+    /// Load a commit with its changed files and unified diffs.
+    async fn repo_commit(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        sha: &str,
+    ) -> Result<CommitDetail, ForgeError>;
+
+    /// Load one page of the repository commit history for `branch`.
+    #[allow(clippy::too_many_arguments)]
+    async fn repo_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        page: u32,
+        per_page: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError>;
+
+    /// Load byte counts per programming language for a repository.
+    async fn repo_languages(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<LanguageStat>, ForgeError>;
 
     async fn list_notifications(
         &self,

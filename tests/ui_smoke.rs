@@ -281,6 +281,14 @@ fn all_views_render_with_demo_data() {
     h.state_mut().close_repo_file();
     h.run();
 
+    h.state_mut()
+        .open_commit_detail("7f3a1c9e5b2d4f60a8c1e2d3b4f5a6c7d8e9f0a1".into());
+    h.run();
+    let repository_commit_img = h.render().expect("render repository commit detail");
+    maybe_save(&repository_commit_img, "repository-commit.png");
+    h.state_mut().close_commit_detail();
+    h.run();
+
     h.state_mut().repository_view.page_tab = jigit::ui::repository::RepoPageTab::Issues;
     h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::Issues;
     h.run();

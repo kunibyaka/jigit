@@ -7,8 +7,9 @@ use super::widgets::{
 };
 use crate::demo;
 use crate::model::{
-    Comment, ForgeKind, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent,
+    COMMITS_PER_PAGE, Comment, CommitDetail, ForgeKind, Issue, ItemState, ItemUpdate, Label,
+    LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit, RepoFile, RepoOverview, Review,
+    ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -63,10 +64,35 @@ pub struct RepoBrowserState {
 }
 
 #[derive(Default)]
+pub struct CommitDetailState {
+    pub sha: String,
+    pub loading: bool,
+    pub detail: Option<CommitDetail>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct CommitListState {
+    pub key: String,
+    pub branch: String,
+    pub commits: Vec<RepoCommit>,
+    pub page: u32,
+    pub loading: bool,
+    pub loading_more: bool,
+    pub has_more: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
 pub struct RepositoryState {
     pub selection: Option<RepositorySelection>,
     pub page_tab: RepoPageTab,
     pub browser: RepoBrowserState,
+    pub commit_detail: Option<CommitDetailState>,
+    pub commit_list: Option<CommitListState>,
+    pub languages: HashMap<String, Vec<LanguageStat>>,
+    pub language_loading: Vec<String>,
+    pub language_errors: HashMap<String, String>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
     pub pulls: HashMap<String, Vec<PullRequest>>,
@@ -137,6 +163,11 @@ impl RepositoryState {
         self.review_loading.clear();
         self.review_errors.clear();
         self.recent_repos.clear();
+        self.commit_detail = None;
+        self.commit_list = None;
+        self.languages.clear();
+        self.language_loading.clear();
+        self.language_errors.clear();
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -177,6 +208,16 @@ impl RepositoryState {
         self.assignee_errors.remove(key);
         self.milestone_loading.retain(|entry| entry != key);
         self.milestone_errors.remove(key);
+        self.languages.remove(key);
+        self.language_loading.retain(|entry| entry != key);
+        self.language_errors.remove(key);
+        if self
+            .commit_list
+            .as_ref()
+            .is_some_and(|list| list.key == key)
+        {
+            self.commit_list = None;
+        }
     }
 
     pub fn reset_item_forms(&mut self) {
@@ -236,8 +277,10 @@ impl JigitApp {
         };
         self.repository_view.selected_item = item_id;
         self.repository_view.reset_item_forms();
+        self.repository_view.commit_detail = None;
         if !same_repo {
             self.repository_view.browser = RepoBrowserState::default();
+            self.repository_view.commit_list = None;
         }
         self.set_view(super::View::Repository);
     }
@@ -509,6 +552,266 @@ impl JigitApp {
             Err(err) => {
                 browser.error = Some(err);
                 browser.overview = None;
+            }
+        }
+    }
+
+    pub fn open_commit_detail(&mut self, sha: String) {
+        self.repository_view.commit_detail = Some(CommitDetailState {
+            sha,
+            loading: false,
+            detail: None,
+            error: None,
+        });
+    }
+
+    pub fn close_commit_detail(&mut self) {
+        self.repository_view.commit_detail = None;
+    }
+
+    pub fn retry_commit_detail(&mut self) {
+        if let Some(state) = self.repository_view.commit_detail.as_mut() {
+            state.error = None;
+            state.loading = false;
+            state.detail = None;
+        }
+    }
+
+    fn ensure_commit_detail(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(state) = self.repository_view.commit_detail.as_ref() else {
+            return;
+        };
+        if state.loading || state.detail.is_some() || state.error.is_some() {
+            return;
+        }
+        let sha = state.sha.clone();
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let detail = demo::commit_detail(&account, &selection.full_name, &sha);
+            if let Some(state) = self.repository_view.commit_detail.as_mut() {
+                state.detail = Some(detail);
+            }
+            return;
+        }
+        if let Some(state) = self.repository_view.commit_detail.as_mut() {
+            state.loading = true;
+        }
+        self.worker.send(Command::LoadCommitDetail {
+            account,
+            repo: selection.full_name,
+            sha,
+        });
+    }
+
+    pub fn apply_commit_detail(
+        &mut self,
+        key: String,
+        sha: String,
+        result: Result<CommitDetail, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let Some(state) = self.repository_view.commit_detail.as_mut() else {
+            return;
+        };
+        if state.sha != sha {
+            return;
+        }
+        state.loading = false;
+        match result {
+            Ok(detail) => {
+                state.error = None;
+                state.detail = Some(detail);
+            }
+            Err(err) => {
+                state.detail = None;
+                state.error = Some(err);
+            }
+        }
+    }
+
+    pub fn ensure_commit_list(&mut self, branch: &str) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = repo_items_key(&selection.account_id, &selection.full_name);
+        let branch = branch.trim().to_owned();
+        let needs_new = self
+            .repository_view
+            .commit_list
+            .as_ref()
+            .is_none_or(|list| list.key != key || list.branch != branch);
+        if !needs_new {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        let mut list = CommitListState {
+            key,
+            branch: branch.clone(),
+            loading: true,
+            has_more: false,
+            ..Default::default()
+        };
+        if self.is_demo(&account.id) {
+            let commits =
+                demo::repo_commits(&account, &selection.full_name, &branch, 1, COMMITS_PER_PAGE);
+            list.loading = false;
+            list.has_more = commits.len() >= COMMITS_PER_PAGE;
+            list.page = 1;
+            list.commits = commits;
+        } else {
+            self.worker.send(Command::LoadCommits {
+                account,
+                repo: selection.full_name,
+                branch,
+                page: 1,
+            });
+        }
+        self.repository_view.commit_list = Some(list);
+    }
+
+    pub fn load_more_commits(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(list) = self.repository_view.commit_list.as_ref() else {
+            return;
+        };
+        if list.loading || list.loading_more || !list.has_more {
+            return;
+        }
+        let page = list.page + 1;
+        let branch = list.branch.clone();
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if let Some(list) = self.repository_view.commit_list.as_mut() {
+            list.loading_more = true;
+            list.error = None;
+        }
+        if self.is_demo(&account.id) {
+            if let Some(list) = self.repository_view.commit_list.as_mut() {
+                list.loading_more = false;
+                list.has_more = false;
+            }
+            return;
+        }
+        self.worker.send(Command::LoadCommits {
+            account,
+            repo: selection.full_name,
+            branch,
+            page,
+        });
+    }
+
+    pub fn retry_commit_list(&mut self) {
+        self.repository_view.commit_list = None;
+    }
+
+    pub fn apply_commits_loaded(
+        &mut self,
+        key: String,
+        branch: String,
+        page: u32,
+        result: Result<Vec<RepoCommit>, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let Some(list) = self.repository_view.commit_list.as_mut() else {
+            return;
+        };
+        if list.key != key || list.branch != branch {
+            return;
+        }
+        list.loading = false;
+        list.loading_more = false;
+        match result {
+            Ok(commits) => {
+                list.error = None;
+                let has_more = commits.len() >= COMMITS_PER_PAGE;
+                if page <= 1 {
+                    list.commits = commits;
+                    list.page = 1;
+                } else {
+                    list.commits.extend(commits);
+                    list.page = page;
+                }
+                list.has_more = has_more;
+            }
+            Err(err) => {
+                list.error = Some(err);
+            }
+        }
+    }
+
+    pub fn ensure_repo_languages(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = repo_items_key(&selection.account_id, &selection.full_name);
+        if self.repository_view.languages.contains_key(&key)
+            || self.repository_view.language_loading.contains(&key)
+            || self.repository_view.language_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let languages = demo::repo_languages(&selection.full_name);
+            self.repository_view.languages.insert(key, languages);
+            return;
+        }
+        self.repository_view.language_loading.push(key);
+        self.worker.send(Command::LoadRepoLanguages {
+            account,
+            repo: selection.full_name,
+        });
+    }
+
+    pub fn apply_repo_languages(&mut self, key: String, result: Result<Vec<LanguageStat>, String>) {
+        self.repository_view
+            .language_loading
+            .retain(|entry| entry != &key);
+        match result {
+            Ok(languages) => {
+                self.repository_view.language_errors.remove(&key);
+                self.repository_view.languages.insert(key, languages);
+            }
+            Err(err) => {
+                self.repository_view.language_errors.insert(key, err);
             }
         }
     }
@@ -1546,6 +1849,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
     ui.add_space(8.0);
 
+    if app.repository_view.commit_detail.is_some() {
+        app.ensure_commit_detail();
+        show_commit_detail(app, ui, p);
+        return;
+    }
+
+    app.ensure_repo_languages();
+    if let Some(languages) = app.repository_view.languages.get(&key).cloned()
+        && !languages.is_empty()
+    {
+        language_bar(ui, p, &languages);
+        ui.add_space(6.0);
+    }
+
     // Codeberg-style repository tabs.
     let issue_count = app.repository_view.issues.get(&key).map(Vec::len);
     let pull_count = app.repository_view.pulls.get(&key).map(Vec::len);
@@ -1582,7 +1899,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 None => "Releases".to_owned(),
             },
         ),
-        (RepoPageTab::Activity, "Activity".to_owned()),
+        (RepoPageTab::Activity, "Commits".to_owned()),
     ];
     repo_tabs(app, ui, p, &tabs);
     ui.add_space(8.0);
@@ -2008,10 +2325,10 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
                     let clicked = clickable_name_colored(ui, p, &commit.message, p.text, false)
-                        .on_hover_text("Open commit on forge")
+                        .on_hover_text("View commit changes")
                         .clicked();
-                    if clicked && let Some(url) = &commit.html_url {
-                        let _ = open::that(url);
+                    if clicked {
+                        app.open_commit_detail(commit.sha.clone());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(date) = commit.date {
@@ -2109,10 +2426,10 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     );
                     let clicked =
                         clickable_name_sized(ui, p, &commit.message, p.muted, false, commit_width)
-                            .on_hover_text(tooltip)
+                            .on_hover_text(format!("{tooltip}\nClick to view the commit diff"))
                             .clicked();
-                    if clicked && let Some(url) = &commit.html_url {
-                        let _ = open::that(url);
+                    if clicked {
+                        app.open_commit_detail(commit.sha.clone());
                     }
                 } else {
                     ui.add_space(22.0);
@@ -2252,20 +2569,54 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(overview) = browser_overview(app, ui, p, key) else {
         return;
     };
+    let branch = overview.branch.clone();
+    app.ensure_commit_list(&branch);
     let forge = app
         .repository_view
         .selection
         .as_ref()
         .map(|selection| app.forge_for(&selection.account_id))
         .unwrap_or_else(|| ForgeKind::GITHUB.into());
-    if overview.commits.is_empty() {
+    let Some(list) = app.repository_view.commit_list.clone() else {
+        return;
+    };
+    if list.loading && list.commits.is_empty() {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Loading commits...").color(p.muted));
+            });
+        });
+        return;
+    }
+    if let Some(error) = &list.error
+        && list.commits.is_empty()
+    {
+        status_line(ui, p, &format!("Could not load commits: {error}"), true);
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            app.retry_commit_list();
+        }
+        return;
+    }
+    if list.commits.is_empty() {
         card(ui, p, |ui| {
             ui.label(RichText::new("No commits found on this branch.").color(p.muted));
         });
         return;
     }
+    ui.label(
+        RichText::new(format!(
+            "{} commits loaded on {}",
+            list.commits.len(),
+            list.branch
+        ))
+        .small()
+        .color(p.muted),
+    );
+    ui.add_space(6.0);
     card(ui, p, |ui| {
-        for (index, commit) in overview.commits.iter().enumerate() {
+        for (index, commit) in list.commits.iter().enumerate() {
             if index > 0 {
                 ui.separator();
             }
@@ -2277,29 +2628,435 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     &forge,
                     &commit.author,
                     commit.avatar_url.as_deref(),
-                    24.0,
+                    28.0,
                 );
                 ui.add_space(2.0);
-                let short: String = commit.sha.chars().take(7).collect();
-                badge(ui, p, &short, p.canvas, p.muted);
-                ui.label(RichText::new(&commit.message).strong().color(p.text));
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        let short: String = commit.sha.chars().take(7).collect();
+                        badge(ui, p, &short, p.canvas, p.muted);
+                        if clickable_name_colored(ui, p, &commit.message, p.text, true)
+                            .on_hover_text("View commit changes")
+                            .clicked()
+                        {
+                            app.open_commit_detail(commit.sha.clone());
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&commit.author).small().color(p.muted));
+                        if let Some(date) = commit.date {
+                            ui.label(RichText::new("·").small().color(p.muted));
+                            ui.label(
+                                RichText::new(super::relative_time(date))
+                                    .small()
+                                    .color(p.muted),
+                            )
+                            .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+                        }
+                    });
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(date) = commit.date {
+                    if ui
+                        .add(subtle_button(p, "View diff"))
+                        .on_hover_text("Inspect this commit's changed files inside Jigit")
+                        .clicked()
+                    {
+                        app.open_commit_detail(commit.sha.clone());
+                    }
+                });
+            });
+        }
+    });
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if let Some(error) = &list.error {
+            ui.label(
+                RichText::new(format!("Could not load more commits: {error}"))
+                    .small()
+                    .color(p.danger),
+            );
+            if ui.add(subtle_button(p, "Retry")).clicked() {
+                app.retry_commit_list();
+            }
+        } else if list.loading_more {
+            ui.spinner();
+            ui.label(
+                RichText::new("Loading more commits...")
+                    .small()
+                    .color(p.muted),
+            );
+        } else if list.has_more {
+            if ui.add(subtle_button(p, "Load more commits")).clicked() {
+                app.load_more_commits();
+            }
+            ui.label(
+                RichText::new(format!("Showing the latest {} commits", list.commits.len()))
+                    .small()
+                    .color(p.muted),
+            );
+        } else {
+            ui.label(
+                RichText::new(format!("All {} commits loaded.", list.commits.len()))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+    });
+}
+
+fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    let (sha, html_url, loading, error, avatar_url) =
+        match app.repository_view.commit_detail.as_ref() {
+            Some(state) => (
+                state.sha.clone(),
+                state
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.html_url.clone()),
+                state.loading,
+                state.error.clone(),
+                state
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.avatar_url.clone()),
+            ),
+            None => return,
+        };
+    let forge = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| app.forge_for(&selection.account_id))
+        .unwrap_or_else(|| ForgeKind::GITHUB.into());
+    let short: String = sha.chars().take(7).collect();
+    let mut go_back = false;
+    let mut retry = false;
+    ui.horizontal(|ui| {
+        if ui.add(subtle_button(p, "Back to repository")).clicked() {
+            go_back = true;
+        }
+        ui.label(RichText::new("Commit").size(18.0).strong().color(p.text));
+        badge(ui, p, &short, p.canvas, p.muted);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(url) = &html_url {
+                link_button(ui, p, "Open on forge", url);
+            }
+        });
+    });
+    if go_back {
+        app.close_commit_detail();
+        return;
+    }
+    ui.add_space(10.0);
+    if let Some(err) = error {
+        status_line(ui, p, &format!("Could not load commit: {err}"), true);
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            retry = true;
+        }
+        if retry {
+            app.retry_commit_detail();
+        }
+        return;
+    }
+    if loading
+        || app
+            .repository_view
+            .commit_detail
+            .as_ref()
+            .and_then(|state| state.detail.as_ref())
+            .is_none()
+    {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Loading commit changes...").color(p.muted));
+            });
+        });
+        return;
+    }
+
+    app.ensure_avatar(avatar_url.as_deref());
+    let texture = app.avatar_texture(avatar_url.as_deref());
+    let Some(detail) = app
+        .repository_view
+        .commit_detail
+        .as_ref()
+        .and_then(|state| state.detail.as_ref())
+    else {
+        return;
+    };
+
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+            super::avatars::paint_avatar(
+                ui,
+                rect,
+                p,
+                &author_initials(&detail.author),
+                &forge,
+                texture.as_ref(),
+                9.0,
+                15.0,
+            );
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&detail.author).strong().color(p.text));
+                    if let Some(date) = detail.date {
                         ui.label(
                             RichText::new(super::relative_time(date))
                                 .small()
                                 .color(p.muted),
-                        );
-                    }
-                    if let Some(url) = &commit.html_url {
-                        link_button(ui, p, "Open", url);
+                        )
+                        .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
                     }
                 });
+                let mut lines = detail.message.lines();
+                if let Some(first) = lines.next() {
+                    ui.label(RichText::new(first).size(16.0).strong().color(p.text));
+                }
+                let rest: Vec<&str> = lines.collect();
+                if !rest.join("\n").trim().is_empty() {
+                    ui.label(RichText::new(rest.join("\n")).color(p.muted));
+                }
             });
-            ui.horizontal(|ui| {
-                ui.add_space(26.0);
-                ui.label(RichText::new(&commit.author).small().color(p.muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                badge(
+                    ui,
+                    p,
+                    &format!("+{}", detail.additions),
+                    p.success_soft,
+                    p.success,
+                );
+                badge(
+                    ui,
+                    p,
+                    &format!("-{}", detail.deletions),
+                    p.danger_soft,
+                    p.danger,
+                );
+                ui.label(
+                    RichText::new(format!("{} files changed", detail.files.len()))
+                        .small()
+                        .color(p.muted),
+                );
             });
+        });
+    });
+    ui.add_space(12.0);
+
+    if detail.files.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(RichText::new("This commit does not list any changed files.").color(p.muted));
+        });
+        return;
+    }
+
+    for (index, file) in detail.files.iter().enumerate() {
+        egui::Frame::default()
+            .fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(12)
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&file.path)
+                            .monospace()
+                            .strong()
+                            .color(p.text),
+                    );
+                    if let Some(previous) = &file.previous_path {
+                        ui.label(
+                            RichText::new(format!("from {previous}"))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                    diff_status_badge(ui, p, &file.status);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if file.additions > 0 {
+                            ui.label(
+                                RichText::new(format!("+{}", file.additions))
+                                    .small()
+                                    .strong()
+                                    .color(p.success),
+                            );
+                        }
+                        if file.deletions > 0 {
+                            ui.label(
+                                RichText::new(format!("-{}", file.deletions))
+                                    .small()
+                                    .strong()
+                                    .color(p.danger),
+                            );
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if let Some(patch) = &file.patch {
+                    diff_view(ui, p, patch, index);
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "No textual diff available (binary file, mode-only change, or diff omitted by the forge).",
+                        )
+                        .small()
+                        .color(p.muted),
+                    );
+                }
+            });
+        ui.add_space(10.0);
+    }
+}
+
+fn diff_status_badge(ui: &mut egui::Ui, p: &Palette, status: &str) {
+    let lower = status.to_ascii_lowercase();
+    let (label, bg, fg) = match lower.as_str() {
+        "added" => ("added", p.success_soft, p.success),
+        "removed" | "deleted" => ("deleted", p.danger_soft, p.danger),
+        "renamed" | "copied" => (lower.as_str(), p.gold_soft, p.warning),
+        "modified" | "changed" => ("modified", p.brand_soft, p.brand_strong),
+        other => (other, p.canvas, p.muted),
+    };
+    badge(ui, p, label, bg, fg);
+}
+
+fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
+    const MAX_DIFF_LINES: usize = 1500;
+    let all_line_count = patch.lines().count();
+    let lines: Vec<String> = patch
+        .lines()
+        .take(MAX_DIFF_LINES)
+        .map(|line| line.replace('\t', "    "))
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    let font = egui::FontId::monospace(12.0);
+    let row_height = 18.0;
+    let widest = lines
+        .iter()
+        .map(|line| {
+            ui.painter()
+                .layout_no_wrap(line.clone(), font.clone(), p.text)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let width = (widest + 24.0).max(200.0);
+    egui::Frame::default()
+        .fill(p.field_bg)
+        .corner_radius(8)
+        .show(ui, |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt(("commit_diff_scroll", file_index))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                    let height = lines.len() as f32 * row_height + 8.0;
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    for (line_index, line) in lines.iter().enumerate() {
+                        let y = rect.top() + 4.0 + line_index as f32 * row_height;
+                        let (bg, fg) = if line.starts_with("@@") {
+                            (Some(p.brand_soft), p.brand_strong)
+                        } else if line.starts_with('+') {
+                            (Some(p.success_soft), p.success)
+                        } else if line.starts_with('-') {
+                            (Some(p.danger_soft), p.danger)
+                        } else {
+                            (None, p.text)
+                        };
+                        if let Some(bg) = bg {
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(
+                                    egui::pos2(rect.left(), y),
+                                    egui::vec2(rect.width(), row_height),
+                                ),
+                                0.0,
+                                bg,
+                            );
+                        }
+                        painter.text(
+                            egui::pos2(rect.left() + 10.0, y + row_height / 2.0),
+                            egui::Align2::LEFT_CENTER,
+                            line.clone(),
+                            font.clone(),
+                            fg,
+                        );
+                    }
+                });
+        });
+    if all_line_count > lines.len() {
+        ui.label(
+            RichText::new(format!(
+                "Diff truncated: showing the first {} of {all_line_count} lines. Open on forge to see the rest.",
+                lines.len()
+            ))
+            .small()
+            .color(p.muted),
+        );
+    }
+}
+
+fn language_bar(ui: &mut egui::Ui, p: &Palette, languages: &[LanguageStat]) {
+    let total: u64 = languages.iter().map(|language| language.bytes).sum();
+    if total == 0 {
+        return;
+    }
+    let width = ui.available_width().clamp(120.0, 680.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5.0, p.border);
+    let mut x = rect.left();
+    for (index, language) in languages.iter().enumerate() {
+        if x >= rect.right() {
+            break;
+        }
+        let share = language.bytes as f32 / total as f32;
+        let segment_width = (width * share).max(1.0).min(rect.right() - x);
+        let first = index == 0;
+        let last = index + 1 == languages.len();
+        let corner = egui::CornerRadius {
+            nw: if first { 5 } else { 0 },
+            sw: if first { 5 } else { 0 },
+            ne: if last { 5 } else { 0 },
+            se: if last { 5 } else { 0 },
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(x, rect.top()),
+                egui::vec2(segment_width, rect.height()),
+            ),
+            corner,
+            p.language_color(&language.name),
+        );
+        x += segment_width;
+    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        for language in languages.iter().take(8) {
+            let share = language.bytes as f32 / total as f32 * 100.0;
+            let percent = if share >= 10.0 {
+                format!("{share:.0}%")
+            } else {
+                format!("{share:.1}%")
+            };
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 4.0, p.language_color(&language.name));
+            ui.label(
+                RichText::new(format!("{} {percent}", language.name))
+                    .small()
+                    .color(p.text),
+            )
+            .on_hover_text(format!("{} bytes ({share:.1}%)", language.bytes));
         }
     });
 }

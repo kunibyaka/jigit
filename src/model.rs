@@ -377,6 +377,43 @@ pub struct RepoFile {
     pub html_url: Option<String>,
 }
 
+/// One changed file inside a commit diff.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommitDiffFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Unified-diff hunk lines (`@@`, `+`, `-`, context). `None` when the
+    /// forge omitted the patch (binary file or diff too large).
+    pub patch: Option<String>,
+}
+
+/// Bytes of code attributed to one language in a repository.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LanguageStat {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Number of commits requested per page in the repository commit history.
+pub const COMMITS_PER_PAGE: usize = 50;
+
+/// Full commit metadata and per-file diffs for the in-app commit viewer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommitDetail {
+    pub sha: String,
+    pub message: String,
+    pub author: String,
+    pub avatar_url: Option<String>,
+    pub date: Option<DateTime<Utc>>,
+    pub html_url: Option<String>,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: Vec<CommitDiffFile>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoReadme {
     pub path: String,

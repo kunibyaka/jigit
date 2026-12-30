@@ -218,6 +218,24 @@ impl Palette {
         }
     }
 
+    /// Deterministic accent color for a programming language bar segment.
+    /// Every returned color comes from the active palette.
+    pub fn language_color(&self, language: &str) -> Color32 {
+        let colors = [
+            self.brand,
+            self.gold,
+            self.success,
+            self.warning,
+            self.danger,
+            self.brand_strong,
+            self.muted,
+        ];
+        let hash = language.bytes().fold(2166136261_u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(16777619)
+        });
+        colors[hash as usize % colors.len()]
+    }
+
     /// A small colored dot identifying the forge of an account or repo.
     pub fn forge_dot(&self, kind: &ForgeKind) -> Color32 {
         if kind == ForgeKind::GITHUB {

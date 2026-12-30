@@ -1,9 +1,10 @@
 //! Offline demo workspace for exploring the UI without credentials.
 
 use crate::model::{
-    Account, ActivityDay, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification,
-    PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme,
-    RepoRelease, Review, SubjectType, UserOverview, UserProfile, Workspace,
+    Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemState,
+    Label, LanguageStat, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit,
+    RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, Review, SubjectType, UserOverview,
+    UserProfile, Workspace,
 };
 use chrono::{Datelike, Duration, Utc};
 
@@ -834,6 +835,95 @@ pub fn repo_file(account: &Account, repo_full_name: &str, branch: &str, path: &s
             "{}/{repo_full_name}/src/branch/{branch}/{path}",
             account.web_base()
         )),
+    }
+}
+
+/// Demo commit history page for the repository Activity tab.
+pub fn repo_commits(
+    account: &Account,
+    repo_full_name: &str,
+    branch: &str,
+    page: u32,
+    per_page: usize,
+) -> Vec<RepoCommit> {
+    if page > 1 {
+        return Vec::new();
+    }
+    repo_overview(account, repo_full_name, branch, "")
+        .commits
+        .into_iter()
+        .take(per_page)
+        .collect()
+}
+
+/// Demo language breakdown used by the repository header bar.
+pub fn repo_languages(repo_full_name: &str) -> Vec<LanguageStat> {
+    let pairs: &[(&str, u64)] = if repo_full_name.ends_with("dotfiles") {
+        &[("Nix", 74_200), ("Shell", 16_800), ("Markdown", 6_400)]
+    } else {
+        &[
+            ("Rust", 148_000),
+            ("Shell", 22_000),
+            ("TOML", 9_500),
+            ("Markdown", 8_100),
+            ("Nix", 4_300),
+        ]
+    };
+    pairs
+        .iter()
+        .map(|(name, bytes)| LanguageStat {
+            name: (*name).to_owned(),
+            bytes: *bytes,
+        })
+        .collect()
+}
+
+/// Demo commit diff shown by the in-app commit viewer.
+pub fn commit_detail(account: &Account, repo_full_name: &str, sha: &str) -> CommitDetail {
+    let now = Utc::now();
+    let files = vec![
+        CommitDiffFile {
+            path: "README.md".into(),
+            previous_path: None,
+            status: "modified".into(),
+            additions: 7,
+            deletions: 2,
+            patch: Some(
+                "@@ -10,8 +10,13 @@\n ## Getting started\n \n-- Browse the files in `src/`\n-- Open an issue or pull request from the tabs above\n+- Click any file to read it right inside Jigit\n+- Open a commit to inspect its diff without leaving the app\n+- Switch themes in Settings\n \n ## Development\n \n Run the test suite with `cargo test`.".into(),
+            ),
+        },
+        CommitDiffFile {
+            path: "src/main.rs".into(),
+            previous_path: None,
+            status: "modified".into(),
+            additions: 5,
+            deletions: 1,
+            patch: Some(
+                "@@ -1,6 +1,10 @@\n use jigit::ui;\n \n fn main() {\n-    let mode = std::env::args().nth(1);\n+    let mode = std::env::args().nth(1);\n+    let verbose = std::env::args().any(|arg| arg == \"--verbose\");\n+    if verbose {\n+        eprintln!(\"starting jigit\");\n+    }\n     match mode.as_deref() {\n         Some(\"demo\") => ui::run_demo(),\n         _ => ui::run(),\n     }\n }".into(),
+            ),
+        },
+        CommitDiffFile {
+            path: "assets/banner.png".into(),
+            previous_path: None,
+            status: "added".into(),
+            additions: 0,
+            deletions: 0,
+            patch: None,
+        },
+    ];
+    CommitDetail {
+        sha: sha.to_owned(),
+        message: "Update documentation and examples\n\nClarify the in-app file reader and document the theme picker.".into(),
+        author: "mira".into(),
+        avatar_url: None,
+        date: Some(now - Duration::hours(4)),
+        html_url: Some(format!(
+            "{}/{repo_full_name}/commit/{sha}",
+            account.web_base()
+        )),
+        additions: files.iter().map(|file| file.additions).sum(),
+        deletions: files.iter().map(|file| file.deletions).sum(),
+        files,
     }
 }
 
