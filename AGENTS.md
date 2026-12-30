@@ -233,9 +233,12 @@ src/
   touching the current file. Markdown enables GFM (tables, task lists, alerts
   such as `> [!NOTE]`) and footnotes, renders raw `<img>` tags, and loads
   repository images with the account token so private README images work.
-- **Issue/PR depth:** detail pages load timelines lazily; pull requests have
-  Overview, Files changed and Commits tabs; draft pull requests show a Draft
-  badge. GitHub timeline/PR files/commits/checks, Forgejo timeline/PR
+- **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
+  timeline from issue/MR notes); pull requests have Overview, Files changed and
+  Commits tabs; draft pull requests show a Draft badge. Review threads are
+  loaded from GitHub GraphQL (`reviewThreads`, resolve/unresolve mutations) and
+  GitLab discussions (`resolved` query), rendered in Files changed with badges
+  and Resolve/Unresolve buttons. GitHub timeline/PR files/commits/checks, Forgejo timeline/PR
   files/checks and GitLab PR commits/files/pipelines come from their REST
   endpoints; unsupported endpoints degrade to a muted message. PR Overview
   shows CI **Checks** with state badges and details links. Files changed lets
@@ -246,9 +249,30 @@ src/
   pages. Demo mode mutates local state instead of network. Successful
   workspaces are saved to `cache/<account>.json` and loaded on the next launch
   before the background refresh finishes.
-- **Scrolling:** `theme::install` raises egui's wheel notch scroll speed from
-  40 to 64 points (`InputOptions::line_scroll_speed`) so wheel scrolling matches
-  native desktop apps.
+- **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64 pt per
+  wheel notch), `ui_zoom` (0.8–1.4 via `Context::set_zoom_factor`) and
+  `follow_system_theme` (uses `Context::system_theme`) are applied in
+  `JigitApp::ui`. Settings exposes sliders/checkbox for all three.
+- **Localization:** every static UI literal is wrapped in `i18n::tr`;
+  `tr_fmt!` (defined in `src/i18n.rs`) provides generated arms for translated
+  `format!` templates and falls back to plain `format!`. Named captures in
+  zero-argument `tr_fmt!` calls were converted to positional arguments so macro
+  hygiene does not hide caller variables. Enum label methods (`ItemStatusFilter`,
+  `ItemSort`, `RepoSort`, `NotificationFilter`, etc.) call `tr`. Language is
+  stored in `AppConfig.language` and switched from Settings.
+- **Notifications:** optional grouping by repository (`UiPrefs.notification_grouped`,
+  default on) with unread counts and **Mark group read**; **Mentions** filter
+  matches `reason` containing `mention` (Forgejo notifications parse `reason`
+  when present); the window title shows the unread notification count.
+  Tracked Issues/Pull requests have pin-able **saved searches**
+  (`UiPrefs.saved_searches`) and checkbox selection with bulk close/reopen
+  actions (`JigitApp::item_selection`).
+- **Download queue:** `JigitApp::pump_download_queue` starts queued entries
+  while active downloads are below `max_parallel_downloads`; `speed_limit_bps`
+  throttles chunks in the worker with a cancellable sleep; digests
+  (`ReleaseAsset.digest`, GitHub `digest`) are verified with streaming SHA-256
+  and mismatches remove the partial file. Queued/paused entries are saved to
+  `downloads.json` and restored on the next launch (`load_download_queue`).
 - **Settings & notifications:** `AppConfig` stores language, refresh interval (min 30 s),
   response-cache entries/MiB (0 disables; applied at startup), optional proxy
   URL (applied at startup), and desktop notifications via `notify-send`.
