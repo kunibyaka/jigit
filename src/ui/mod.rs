@@ -9,6 +9,7 @@ pub mod markdown;
 pub mod notifications;
 pub mod repos;
 pub mod repository;
+pub mod updates;
 pub mod users;
 pub mod widgets;
 
@@ -34,7 +35,7 @@ pub enum View {
     Issues,
     PullRequests,
     Notifications,
-    People,
+    LastUpdates,
     Compose,
     Accounts,
 }
@@ -48,7 +49,7 @@ impl View {
             Self::Issues => "Issues",
             Self::PullRequests => "Pull requests",
             Self::Notifications => "Notifications",
-            Self::People => "People",
+            Self::LastUpdates => "Last updates",
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
         }
@@ -61,7 +62,7 @@ impl View {
             Self::Issues => "issues",
             Self::PullRequests => "pull-requests",
             Self::Notifications => "notifications",
-            Self::People => "people",
+            Self::LastUpdates => "last-updates",
             Self::Compose => "compose",
             Self::Accounts => "accounts",
         }
@@ -73,7 +74,7 @@ impl View {
             "issues" => Self::Issues,
             "pull-requests" => Self::PullRequests,
             "notifications" => Self::Notifications,
-            "people" => Self::People,
+            "last-updates" => Self::LastUpdates,
             "compose" => Self::Compose,
             "accounts" => Self::Accounts,
             _ => Self::Dashboard,
@@ -101,8 +102,9 @@ pub struct JigitApp {
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
-    pub user_view: users::UserViewState,
     pub dashboard_profile: users::ProfileSlot,
+    pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
+    pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
     pub avatars: avatars::AvatarCache,
@@ -145,8 +147,9 @@ impl JigitApp {
             notification_filter,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
-            user_view: users::UserViewState::default(),
             dashboard_profile: users::ProfileSlot::default(),
+            dashboard_overviews: HashMap::new(),
+            updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
             avatars: avatars::AvatarCache::default(),
@@ -434,6 +437,7 @@ impl JigitApp {
             (Key::Num3, View::Issues),
             (Key::Num4, View::PullRequests),
             (Key::Num5, View::Notifications),
+            (Key::Num6, View::LastUpdates),
         ] {
             let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
@@ -924,24 +928,6 @@ impl JigitApp {
                     .inner_margin(egui::Margin::symmetric(12, 16)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    widgets::logo(ui, p, 30.0);
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("jigit")
-                                .size(19.0)
-                                .strong()
-                                .color(p.sidebar_text),
-                        );
-                        ui.label(
-                            RichText::new("multi-forge client")
-                                .size(10.5)
-                                .color(p.sidebar_muted),
-                        );
-                    });
-                });
-                ui.add_space(20.0);
                 ui.label(
                     RichText::new("WORKSPACE")
                         .small()
@@ -984,6 +970,14 @@ impl JigitApp {
                     self.view == View::Notifications,
                     (unread > 0).then(|| unread.to_string()),
                     || self.set_view(View::Notifications),
+                );
+                nav_item(
+                    ui,
+                    p,
+                    "Last updates",
+                    self.view == View::LastUpdates,
+                    None,
+                    || self.set_view(View::LastUpdates),
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -1118,14 +1112,6 @@ impl JigitApp {
                                     if !self.loading.is_empty() {
                                         ui.spinner();
                                     }
-                                    if ui
-                                        .add(theme::subtle_button(p, "Profile"))
-                                        .on_hover_text("Your profile and activity")
-                                        .clicked()
-                                        && let Some(account) = self.active_account()
-                                    {
-                                        self.open_user(&account.id, &account.username);
-                                    }
                                 },
                             );
                         });
@@ -1181,7 +1167,7 @@ impl JigitApp {
                                     View::Issues => items::show_issues(self, ui, p),
                                     View::PullRequests => items::show_pull_requests(self, ui, p),
                                     View::Notifications => notifications::show(self, ui, p),
-                                    View::People => users::show(self, ui, p),
+                                    View::LastUpdates => updates::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),
                                 }
@@ -1311,6 +1297,7 @@ fn nav_item(
         "Issues" => "Ctrl+3",
         "Pull requests" => "Ctrl+4",
         "Notifications" => "Ctrl+5",
+        "Last updates" => "Ctrl+6",
         _ => "",
     };
     {

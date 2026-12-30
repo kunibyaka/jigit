@@ -1229,7 +1229,7 @@ async fn github_searches_public_repositories() {
         if request.starts_with("GET /api/v3/search/repositories") {
             assert!(request.contains("q=project"));
             json_response(
-                r#"{"total_count":1,"incomplete_results":false,"items":[{"full_name":"other/project","description":"Found repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":42,"forks_count":3,"open_issues_count":1,"html_url":"https://github.com/other/project"}]}"#,
+                r#"{"total_count":1,"incomplete_results":false,"items":[{"full_name":"other/project","description":"Found repo","private":false,"fork":true,"parent":{"full_name":"upstream/project","html_url":"https://github.com/upstream/project"},"default_branch":"main","language":"Rust","stargazers_count":42,"forks_count":3,"open_issues_count":1,"html_url":"https://github.com/other/project"}]}"#,
                 "",
             )
         } else {
@@ -1250,6 +1250,9 @@ async fn github_searches_public_repositories() {
     assert_eq!(repos[0].description.as_deref(), Some("Found repo"));
     assert_eq!(repos[0].stars, 42);
     assert_eq!(repos[0].account_id, "gh-search");
+    let upstream = repos[0].upstream.as_ref().unwrap();
+    assert_eq!(upstream.full_name, "upstream/project");
+    assert_eq!(upstream.html_url, "https://github.com/upstream/project");
 }
 
 #[tokio::test]
@@ -1258,7 +1261,7 @@ async fn forgejo_searches_public_repositories() {
         if request.starts_with("GET /api/v1/repos/search") {
             assert!(request.contains("q=project"));
             json_response(
-                r#"{"ok":true,"data":[{"full_name":"other/project","description":"Found repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stars_count":17,"forks_count":2,"open_issues_count":4,"html_url":"https://codeberg.org/other/project"}]}"#,
+                r#"{"ok":true,"data":[{"full_name":"other/project","description":"Found repo","private":false,"fork":true,"parent":{"full_name":"upstream/project","html_url":"https://codeberg.org/upstream/project"},"default_branch":"main","language":"Rust","stars_count":17,"forks_count":2,"open_issues_count":4,"html_url":"https://codeberg.org/other/project"}]}"#,
                 "",
             )
         } else {
@@ -1278,6 +1281,10 @@ async fn forgejo_searches_public_repositories() {
     assert_eq!(repos[0].full_name, "other/project");
     assert_eq!(repos[0].stars, 17);
     assert_eq!(repos[0].open_issues, 4);
+    assert_eq!(
+        repos[0].upstream.as_ref().unwrap().full_name,
+        "upstream/project"
+    );
 }
 
 #[tokio::test]

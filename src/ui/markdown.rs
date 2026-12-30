@@ -59,6 +59,18 @@ fn resolve_url(dest: &str, base_url: Option<&str>) -> String {
     }
 }
 
+fn chunk_long(word: &str, max_chars: usize) -> Vec<String> {
+    if word.chars().count() <= max_chars {
+        vec![word.to_owned()]
+    } else {
+        let chars: Vec<char> = word.chars().collect();
+        chars
+            .chunks(max_chars)
+            .map(|chunk| chunk.iter().collect())
+            .collect()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_range(
     app: &mut JigitApp,
@@ -243,7 +255,7 @@ fn render_list(
             let marker = if start.is_some() {
                 format!("{number}.")
             } else {
-                "•".to_owned()
+                "-".to_owned()
             };
             number += 1;
             ui.horizontal_top(|ui| {
@@ -284,6 +296,8 @@ fn render_inline(
     let mut strike = 0usize;
     let mut link: Option<String> = None;
     ui.horizontal_wrapped(|ui| {
+        let available = ui.available_width();
+        ui.set_max_width(available);
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
         let mut index = 0;
         while index < events.len() {
@@ -334,8 +348,8 @@ fn render_inline(
                     app.ensure_image(Some(&image_url));
                     if let Some(texture) = app.image_texture(Some(&image_url)) {
                         let natural = texture.resolution_vec2();
-                        let max_width = (ui.available_width() - 8.0).clamp(80.0, 520.0);
-                        let max_height = 280.0;
+                        let max_width = (ui.available_width() - 16.0).max(80.0);
+                        let max_height = 480.0;
                         let scale = (max_width / natural.x.max(1.0))
                             .min(max_height / natural.y.max(1.0))
                             .min(1.0);
@@ -379,12 +393,15 @@ fn render_inline(
                     index = end + 1;
                 }
                 Event::Text(text) => {
-                    let words: Vec<&str> = text.split_whitespace().collect();
-                    for (word_index, word) in words.into_iter().enumerate() {
+                    let words: Vec<String> = text
+                        .split_whitespace()
+                        .flat_map(|word| chunk_long(word, 28))
+                        .collect();
+                    for (word_index, word) in words.iter().enumerate() {
                         if word_index > 0 {
                             ui.add_space(1.0);
                         }
-                        let mut rich = RichText::new(word)
+                        let mut rich = RichText::new(word.clone())
                             .color(p.text)
                             .size(base_size.unwrap_or(14.0));
                         if base_size.is_some() {
@@ -414,12 +431,18 @@ fn render_inline(
                     index += 1;
                 }
                 Event::Code(code) => {
-                    let rich = RichText::new(code.as_ref())
-                        .monospace()
-                        .color(p.text)
-                        .background_color(p.canvas)
-                        .size(base_size.unwrap_or(14.0) - 1.0);
-                    ui.label(rich);
+                    for chunk in code
+                        .split_whitespace()
+                        .flat_map(|word| chunk_long(word, 24))
+                    {
+                        ui.label(
+                            RichText::new(chunk)
+                                .monospace()
+                                .color(p.text)
+                                .background_color(p.canvas)
+                                .size(base_size.unwrap_or(14.0) - 1.0),
+                        );
+                    }
                     index += 1;
                 }
                 Event::SoftBreak | Event::HardBreak => {

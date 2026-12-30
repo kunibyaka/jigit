@@ -36,36 +36,40 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   refetched, and the cache is cleared after any write.
 - **Codeberg-inspired workspace.** Dark Fjord theme by default, a full-screen
   **Add account** call to action on first launch, a left sidebar with
-  Dashboard, Repositories, Issues, Pull requests, and Notifications, and
-  clickable account buttons at the bottom with real avatars loaded through the
-  worker thread and sync status dots (green connected, red error, gold
-  syncing, plus an All accounts mode). Selecting an account filters
-  repositories, issues, pull requests, and notifications to it. Profiles,
-  descriptions, and READMEs render Markdown (headings, links, code, lists,
-  quotes, and remote images loaded through the worker cache; unsupported
-  formats such as SVG fall back to a link chip), and loading states use
+  Dashboard, Repositories, Issues, Pull requests, Notifications, and Last
+  updates, and clickable account buttons at the bottom with real avatars
+  loaded through the worker thread and sync status dots (green connected, red
+  error, gold syncing, plus an All accounts mode). Selecting an account filters
+  repositories, issues, pull requests, notifications, and tracked updates to
+  it. Bios, descriptions, and READMEs render Markdown (headings, links, code,
+  lists, quotes, remote raster images, and SVG badges), and loading states use
   skeletons, spinners, and an animated top progress bar.
-- **Profile-style dashboard.** The main page shows the active account's profile
-  card (avatar, bio, followers/following, repositories, join date) beside a
-  greeting, summary tiles, recent repositories, and the yearly activity
-  heatmap.
-- **Codeberg-style repository page.** Every repository opens with tabs for
-  **Code**, **Issues**, **Pull requests**, **Releases**, and **Activity**.
-  Code has a branch selector, path breadcrumbs, latest commit bar, directory
-  listing, and README viewer. Track any repository to follow its issues and
-  pull requests in the top-level Issues and Pull requests tabs. Inside items
-  you can read and post comments, edit title/body, toggle labels, assign users
-  and a milestone, close or reopen, submit reviews (approve, request changes,
-  or comment with inline file/line comments), and merge pull requests.
+- **Profile-style dashboard.** With an active account the main page shows a
+  large 256×256 avatar as the centrepiece of its profile card, beside a
+  greeting, summary tiles, repositories, and the yearly activity heatmap.
+  With **All accounts** it becomes an aggregated dashboard with every account
+  card, all repositories from all accounts, and combined activity.
+- **Codeberg-style repository page.** Every repository opens with large
+  underline tabs for **Code**, **Issues**, **Pull requests**, **Releases**,
+  and **Activity**. Code has a branch selector, path breadcrumbs, latest
+  commit bar, aligned directory listing, and a full-width README viewer under
+  the files. Forks show an **Upstream** button that opens the parent repository
+  in Jigit, plus an external link. Track any repository to follow its issues
+  and pull requests in the top-level Issues and Pull requests tabs and in
+  **Last updates** (sortable by update time, name, stars, or forks). Inside
+  items you can read and post comments, edit title/body, toggle labels, assign
+  users and a milestone, close or reopen, submit reviews (approve, request
+  changes, or comment with inline file/line comments), and merge pull requests.
 - **Local git for pull requests.** Point the composer at a local checkout to
   inspect the checked-out branch, uncommitted changes, and remotes; Jigit can
   push that branch to a remote before opening the pull request.
 - **Keeps itself current.** Connected accounts refresh in the background every
   five minutes; unchanged pages are revalidated with cached `ETag`s instead of
   being downloaded again.
-- **People and activity.** Open a user from a connected account, a repo
-  author/assignee, or by typing a username to see their profile and a
-  contribution-style heatmap where one cube is one day over the last year.
+- **Activity heatmap.** The Dashboard shows a contribution-style heatmap where
+  one cube is one day over the last year, with distinct levels from quiet days
+  to gold highlights; in All accounts mode activity from all accounts is
+  combined.
 - **Repository sorting and search.** Filter loaded repositories instantly by
   name, description, or language, sort by recent activity, name, stars, forks,
   or open issues, and use **Search connected forges** to find public
@@ -96,14 +100,13 @@ fallback file in a custom directory (useful for portable installs and tests).
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+1` … `Ctrl+5` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications |
+| `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates |
 | `Ctrl+R` or `F5` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
 | `Esc` | Go back from a repository or clear the search |
 
-People opens from the **Profile** button in the top bar or by clicking any
-username; creating issues/PRs uses **New** in the top bar; account management
-is under **Manage accounts** at the bottom of the sidebar.
+Creating issues/PRs uses **New** in the top bar; account management is under
+**Manage accounts** at the bottom of the sidebar.
 
 ## Adding an account
 
@@ -155,13 +158,14 @@ src/
   ui/
     mod.rs         application shell, top bar, sidebar, view routing
     widgets.rs     shared styled widgets
-    dashboard.rs   profile-style main page for the active account
+    dashboard.rs   profile dashboard (active account) and aggregated all-accounts view
     repos.rs       repository browser, sorting, and forge-wide search
     repository.rs  repository code page plus issues / PRs / releases / activity
     items.rs       cross-repository issues and pull requests for tracked repos
-    avatars.rs     avatar download cache and rounded image painting
+    updates.rs     Last updates page for tracked repositories
+    avatars.rs     cached image decoding (raster + SVG) and rounded painting
     markdown.rs    lightweight Markdown renderer for bios and READMEs
-    users.rs       user profiles and daily activity heatmap
+    users.rs       dashboard profile state and daily activity heatmap
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
     accounts.rs    account management
@@ -193,6 +197,8 @@ requests.
 - [x] Repository code page with branches, files, README, releases, and commit activity
 - [x] Tracked repositories with cross-repository Issues and Pull requests views
 - [x] Real avatar loading, Markdown bios and READMEs, loading skeletons, and UI animations
+- [x] Fork upstream navigation, wide README with SVG images, large underline repository tabs
+- [x] 256px profile avatar, aggregated All accounts dashboard, and sortable Last updates page
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

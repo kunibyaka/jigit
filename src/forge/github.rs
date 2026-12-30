@@ -8,8 +8,8 @@ use crate::forge::{
 use crate::model::{
     Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
     MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoOverview, RepoReadme, RepoRelease, Review, ReviewCommentInput, ReviewEvent, SubjectType,
-    UserOverview, UserProfile,
+    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
+    SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -234,13 +234,23 @@ impl ForgeAdapter for GithubAdapter {
         branch: &str,
         path: &str,
     ) -> Result<RepoOverview, ForgeError> {
+        let path = path.trim_matches('/');
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let branch_owned;
         let branch = if branch.trim().is_empty() {
-            "HEAD"
+            let mut resolved = "HEAD".to_owned();
+            if let Ok(response) =
+                send_with_retry(|| self.request(http, Method::GET, repo_url.clone(), token)).await
+                && let Ok(info) = response.json::<GhDefaultBranch>().await
+                && let Some(default_branch) = info.default_branch
+            {
+                resolved = default_branch;
+            }
+            branch_owned = resolved;
+            branch_owned.as_str()
         } else {
             branch.trim()
         };
-        let path = path.trim_matches('/');
-        let repo_url = self.owned_repo_url(account, repo_full_name)?;
 
         let branches_url = format!("{repo_url}/branches?per_page=100");
         let mut branches: Vec<String> = match collect_linked_pages_cached::<GhBranchInfo>(
@@ -980,6 +990,10 @@ pub fn notification_html_url(
 }
 
 fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
+    let upstream = raw.parent.or(raw.source).map(|parent| RepoUpstream {
+        full_name: parent.full_name,
+        html_url: parent.html_url,
+    });
     Repo {
         id: format!("{}:{}", account.id, raw.full_name),
         account_id: account.id.clone(),
@@ -988,6 +1002,7 @@ fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
         description: raw.description,
         private: raw.private,
         fork: raw.fork,
+        upstream,
         default_branch: raw.default_branch.unwrap_or_else(|| "main".into()),
         language: raw.language,
         stars: raw.stargazers_count.unwrap_or_default(),
@@ -1093,6 +1108,18 @@ struct GhEvent {
 }
 
 #[derive(Debug, Deserialize)]
+struct GhDefaultBranch {
+    #[serde(default)]
+    default_branch: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhRepoRef {
+    full_name: String,
+    html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct GhRepo {
     full_name: String,
     description: Option<String>,
@@ -1100,6 +1127,10 @@ struct GhRepo {
     private: bool,
     #[serde(default)]
     fork: bool,
+    #[serde(default)]
+    parent: Option<GhRepoRef>,
+    #[serde(default)]
+    source: Option<GhRepoRef>,
     default_branch: Option<String>,
     language: Option<String>,
     stargazers_count: Option<u64>,

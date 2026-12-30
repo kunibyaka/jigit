@@ -299,17 +299,11 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&row.repo).small().color(p.muted));
                 ui.label(RichText::new("·").small().color(p.muted));
-                if ui
-                    .button(
-                        RichText::new(format!("@{}", row.author))
-                            .small()
-                            .color(p.brand_strong),
-                    )
-                    .on_hover_text("View profile and activity")
-                    .clicked()
-                {
-                    app.open_user(&row.account_id, &row.author);
-                }
+                ui.label(
+                    RichText::new(format!("@{}", row.author))
+                        .small()
+                        .color(p.brand_strong),
+                );
                 if let Some(created) = row.created_at {
                     ui.label(
                         RichText::new(super::relative_time(created))

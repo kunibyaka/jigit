@@ -208,6 +208,7 @@ fn repo(
         description: Some(description.to_owned()),
         private,
         fork: false,
+        upstream: None,
         default_branch: "main".into(),
         language: Some(language.to_owned()),
         stars,

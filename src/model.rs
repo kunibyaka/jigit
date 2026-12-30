@@ -319,6 +319,12 @@ pub struct Label {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoUpstream {
+    pub full_name: String,
+    pub html_url: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Repo {
     pub id: String,
     pub account_id: String,
@@ -327,6 +333,8 @@ pub struct Repo {
     pub description: Option<String>,
     pub private: bool,
     pub fork: bool,
+    #[serde(default)]
+    pub upstream: Option<RepoUpstream>,
     pub default_branch: String,
     pub language: Option<String>,
     pub stars: u64,

@@ -69,24 +69,53 @@ impl JigitApp {
         result: Result<Vec<u8>, String>,
     ) {
         let entry = match result {
-            Ok(bytes) => match image::load_from_memory(&bytes) {
-                Ok(image) => {
-                    let rgba = image.to_rgba8();
+            Ok(bytes) => match decode_image(&bytes) {
+                Some(rgba) => {
                     let size = [rgba.width() as usize, rgba.height() as usize];
                     let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
                     let texture = ctx.load_texture(
-                        format!("avatar:{url}"),
+                        format!("image:{url}"),
                         color_image,
                         TextureOptions::LINEAR,
                     );
                     AvatarEntry::Ready(texture)
                 }
-                Err(_) => AvatarEntry::Failed,
+                None => AvatarEntry::Failed,
             },
             Err(_) => AvatarEntry::Failed,
         };
         self.avatars.entries.insert(url, entry);
     }
+}
+
+fn decode_image(bytes: &[u8]) -> Option<image::RgbaImage> {
+    if let Ok(image) = image::load_from_memory(bytes) {
+        return Some(image.to_rgba8());
+    }
+    decode_svg(bytes)
+}
+
+fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
+    static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
+    let font_resolver = FONTS.get_or_init(resvg::usvg::FontdbResolver::system);
+    let options = resvg::usvg::Options::default();
+    let resolvers = resvg::usvg::Resolvers {
+        font: font_resolver,
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(bytes, &options, &resolvers).ok()?;
+    let size = tree.size();
+    let natural_width = size.width().max(1.0);
+    let natural_height = size.height().max(1.0);
+    let scale = (1024.0 / natural_width)
+        .min(1024.0 / natural_height)
+        .min(2.0);
+    let width = (natural_width * scale).ceil().max(1.0) as u32;
+    let height = (natural_height * scale).ceil().max(1.0) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    image::RgbaImage::from_raw(width, height, pixmap.take())
 }
 
 /// Paint an avatar image clipped to a rounded rectangle, or initials fallback.

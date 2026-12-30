@@ -227,7 +227,16 @@ fn all_views_render_with_demo_data() {
         p.sidebar.to_array()[..3],
         "sidebar should use the Fjord palette"
     );
-    maybe_save(&img, "dashboard.png");
+    maybe_save(&img, "dashboard-all.png");
+
+    let account_id = {
+        let accounts = h.state_mut().all_accounts();
+        accounts[0].id.clone()
+    };
+    h.state_mut().set_active_account(Some(account_id.clone()));
+    h.run();
+    let profile_img = h.render().expect("render profile dashboard");
+    maybe_save(&profile_img, "dashboard.png");
 
     for (view, name) in [
         (View::Repositories, "repositories.png"),
@@ -259,10 +268,6 @@ fn all_views_render_with_demo_data() {
     h.state_mut().compose.push_local = false;
 
     // Repository detail with demo issues and pull requests.
-    let account_id = {
-        let accounts = h.state_mut().all_accounts();
-        accounts[0].id.clone()
-    };
     h.state_mut().open_repository(&account_id, "acme/relay");
     h.run();
     let repository_img = h.render().expect("render repository code page");
@@ -325,11 +330,11 @@ fn all_views_render_with_demo_data() {
         maybe_save(&frame, name);
     }
 
-    // People view with demo profile and activity heatmap.
-    h.state_mut().open_user(&account_id, "mira");
+    // Last updates page for tracked repositories.
+    h.state_mut().view = View::LastUpdates;
     h.run();
-    let people_img = h.render().expect("render people view");
-    maybe_save(&people_img, "people.png");
+    let updates_img = h.render().expect("render last updates view");
+    maybe_save(&updates_img, "last-updates.png");
 
     // Repository list sorted by stars.
     h.state_mut().repo_sort = jigit::ui::repos::RepoSort::Stars;
@@ -352,6 +357,7 @@ fn all_views_render_with_demo_data() {
         description: Some("Found on GitHub search".into()),
         private: false,
         fork: false,
+        upstream: None,
         default_branch: "main".into(),
         language: Some("Rust".into()),
         stars: 120,
