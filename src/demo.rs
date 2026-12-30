@@ -813,6 +813,7 @@ pub fn repo_overview(
                     "{}/{repo_full_name}/releases/download/v0.4.0/acme-relay-v0.4.0.tar.gz",
                     account.web_base()
                 ),
+                digest: None,
             }],
             source_zip: None,
             source_tar: None,

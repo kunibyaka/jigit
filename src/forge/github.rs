@@ -1956,6 +1956,7 @@ fn merge_release(release: GhRelease) -> RepoRelease {
                 size: asset.size,
                 download_count: asset.download_count,
                 download_url: asset.url.unwrap_or(asset.browser_download_url),
+                digest: asset.digest.filter(|digest| !digest.trim().is_empty()),
             })
             .collect(),
         source_zip: release.zipball_url,
@@ -2445,6 +2446,8 @@ struct GhReleaseAsset {
     #[serde(default)]
     url: Option<String>,
     browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

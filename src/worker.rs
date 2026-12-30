@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
+use sha2::Digest as _;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -191,6 +192,8 @@ pub enum Command {
         filename: String,
         resume_from: u64,
         partial_path: Option<String>,
+        expected_digest: Option<String>,
+        speed_limit_bps: u64,
     },
     PauseDownload {
         id: u64,
@@ -1462,6 +1465,8 @@ async fn handle_command(
             filename,
             resume_from,
             partial_path,
+            expected_digest,
+            speed_limit_bps,
         } => {
             let outcome = async {
                 let token = token_for(tokens, &account.id).await?;
@@ -1500,6 +1505,29 @@ async fn handle_command(
                     response.content_length()
                 };
                 let mut downloaded = if resumed { resume_from } else { 0 };
+                let check_digest = expected_digest
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|digest| !digest.is_empty());
+                let mut hasher = check_digest.map(|_| sha2::Sha256::new());
+                if resumed && let Some(hasher) = hasher.as_mut() {
+                    let mut existing = tokio::fs::File::open(&part_path).await.map_err(|err| {
+                        ForgeError::Unsupported(format!("could not hash partial download: {err}"))
+                    })?;
+                    let mut buffer = vec![0u8; 64 * 1024];
+                    use tokio::io::AsyncReadExt as _;
+                    loop {
+                        let read = existing.read(&mut buffer).await.map_err(|err| {
+                            ForgeError::Unsupported(format!(
+                                "could not hash partial download: {err}"
+                            ))
+                        })?;
+                        if read == 0 {
+                            break;
+                        }
+                        hasher.update(&buffer[..read]);
+                    }
+                }
                 let mut file = if resumed {
                     tokio::fs::OpenOptions::new()
                         .append(true)
@@ -1516,6 +1544,8 @@ async fn handle_command(
                     })?
                 };
                 let mut last_report = Instant::now();
+                let throttle_start = Instant::now();
+                let session_start_bytes = downloaded;
                 let mut paused = false;
                 let mut cancelled = false;
                 let _ = events.send(Event::ReleaseAssetProgress {
@@ -1554,6 +1584,9 @@ async fn handle_command(
                                     "could not write download: {err}"
                                 )));
                             }
+                            if let Some(hasher) = hasher.as_mut() {
+                                hasher.update(&chunk);
+                            }
                             downloaded += chunk.len() as u64;
                             if last_report.elapsed() >= Duration::from_millis(120) {
                                 let _ = events.send(Event::ReleaseAssetProgress {
@@ -1562,6 +1595,37 @@ async fn handle_command(
                                     total,
                                 });
                                 last_report = Instant::now();
+                            }
+                            if speed_limit_bps > 0 {
+                                let session_bytes = downloaded.saturating_sub(session_start_bytes);
+                                let expected = Duration::from_secs_f64(
+                                    session_bytes as f64 / speed_limit_bps as f64,
+                                );
+                                let elapsed = throttle_start.elapsed();
+                                if expected > elapsed {
+                                    let wait = expected - elapsed;
+                                    let mut signal = None;
+                                    if let Some(rx) = cancel_rx.as_mut() {
+                                        tokio::select! {
+                                            changed = rx.changed() => {
+                                                if changed.is_ok() {
+                                                    signal = Some(*rx.borrow());
+                                                }
+                                            }
+                                            _ = tokio::time::sleep(wait) => {}
+                                        }
+                                    } else {
+                                        tokio::time::sleep(wait).await;
+                                    }
+                                    if let Some(signal) = signal {
+                                        if signal == 2 {
+                                            cancelled = true;
+                                        } else {
+                                            paused = true;
+                                        }
+                                        break;
+                                    }
+                                }
                             }
                         }
                         Err(err) => {
@@ -1594,6 +1658,20 @@ async fn handle_command(
                     ForgeError::Unsupported(format!("could not finish download: {err}"))
                 })?;
                 drop(file);
+                if let (Some(hasher), Some(expected)) = (hasher, check_digest) {
+                    let actual = format!("sha256:{:x}", hasher.finalize());
+                    let expected_normalized = expected.to_ascii_lowercase();
+                    let matches = expected_normalized == actual
+                        || expected_normalized
+                            .strip_prefix("sha256:")
+                            .is_some_and(|hex| actual.strip_prefix("sha256:") == Some(hex));
+                    if !matches {
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        return Err(ForgeError::Unsupported(format!(
+                            "SHA-256 mismatch: expected {expected}, got {actual}"
+                        )));
+                    }
+                }
                 let final_path = unique_download_path(&dir, &safe_name);
                 tokio::fs::rename(&part_path, &final_path)
                     .await

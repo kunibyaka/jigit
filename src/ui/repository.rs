@@ -1657,6 +1657,7 @@ impl JigitApp {
                     size: 0,
                     download_count: None,
                     download_url: String::new(),
+                    digest: None,
                 });
             }
             self.repository_view.release_asset_target = None;
@@ -4719,7 +4720,12 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             .on_hover_text(tr("Download asset into your Downloads folder"))
                             .clicked()
                     {
-                        app.download_release_asset(&asset.download_url, &asset.name, &release.tag);
+                        app.download_release_asset(
+                            &asset.download_url,
+                            &asset.name,
+                            &release.tag,
+                            asset.digest.as_deref(),
+                        );
                     }
                     ui.add_space(4.0);
                 }
@@ -4733,7 +4739,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     if full_row_button(ui, p, &filename, "Source archive (ZIP)", "Download")
                         .clicked()
                     {
-                        app.download_release_asset(url, &filename, &release.tag);
+                        app.download_release_asset(url, &filename, &release.tag, None);
                     }
                     ui.add_space(4.0);
                 }
@@ -4742,7 +4748,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     if full_row_button(ui, p, &filename, "Source archive (TAR.GZ)", "Download")
                         .clicked()
                     {
-                        app.download_release_asset(url, &filename, &release.tag);
+                        app.download_release_asset(url, &filename, &release.tag, None);
                     }
                     ui.add_space(4.0);
                 }

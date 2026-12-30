@@ -112,6 +112,7 @@ impl View {
 
 #[derive(Clone, Debug)]
 pub enum DownloadStatus {
+    Queued { downloaded: u64, total: Option<u64> },
     Downloading { downloaded: u64, total: Option<u64> },
     Paused { downloaded: u64, total: Option<u64> },
     Done { path: String, bytes: u64 },
@@ -127,6 +128,7 @@ pub struct DownloadEntry {
     pub release_tag: String,
     pub url: String,
     pub filename: String,
+    pub digest: Option<String>,
     pub speed_bps: f64,
     pub last_bytes: u64,
     pub last_progress: Instant,
@@ -906,7 +908,13 @@ impl JigitApp {
         Some(format!("{}/{}", account.web_base(), selection.full_name))
     }
 
-    pub fn download_release_asset(&mut self, url: &str, filename: &str, release_tag: &str) {
+    pub fn download_release_asset(
+        &mut self,
+        url: &str,
+        filename: &str,
+        release_tag: &str,
+        digest: Option<&str>,
+    ) {
         let Some(selection) = self.repository_view.selection.as_ref() else {
             return;
         };
@@ -935,37 +943,86 @@ impl JigitApp {
                 release_tag: release_tag.to_owned(),
                 url: url.to_owned(),
                 filename: filename.to_owned(),
+                digest: digest.map(str::to_owned),
                 speed_bps: 0.0,
                 last_bytes: 0,
                 last_progress: Instant::now(),
                 partial_path: None,
                 pause_requested: false,
-                status: DownloadStatus::Downloading {
+                status: DownloadStatus::Queued {
                     downloaded: 0,
                     total: None,
                 },
             },
         );
-        self.set_status(format!("Downloading {filename}..."), false);
-        self.worker.send(Command::DownloadReleaseAsset {
-            id,
-            account,
-            url: url.to_owned(),
-            filename: filename.to_owned(),
-            resume_from: 0,
-            partial_path: None,
-        });
+        self.pump_download_queue();
+    }
+
+    /// Start queued downloads while fewer than `max_parallel_downloads` are active.
+    pub fn pump_download_queue(&mut self) {
+        let limit = self.config.max_parallel_downloads.clamp(1, 8);
+        loop {
+            let active = self
+                .downloads
+                .iter()
+                .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
+                .count();
+            if active >= limit {
+                break;
+            }
+            // New entries are inserted at the front, so the oldest queued entry is last.
+            let Some(position) = self
+                .downloads
+                .iter()
+                .rposition(|entry| matches!(entry.status, DownloadStatus::Queued { .. }))
+            else {
+                break;
+            };
+            let entry = &self.downloads[position];
+            let DownloadStatus::Queued { downloaded, total } = entry.status else {
+                break;
+            };
+            let id = entry.id;
+            let account_id = entry.account_id.clone();
+            let url = entry.url.clone();
+            let filename = entry.filename.clone();
+            let expected_digest = entry.digest.clone();
+            let partial_path = entry.partial_path.clone();
+            let Some(account) = self
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == account_id)
+            else {
+                if let Some(entry) = self.downloads.get_mut(position) {
+                    entry.status = DownloadStatus::Failed {
+                        error: "Account is no longer connected.".into(),
+                    };
+                }
+                continue;
+            };
+            if let Some(entry) = self.downloads.get_mut(position) {
+                entry.status = DownloadStatus::Downloading { downloaded, total };
+                entry.speed_bps = 0.0;
+                entry.last_bytes = downloaded;
+                entry.last_progress = Instant::now();
+                entry.pause_requested = false;
+            }
+            self.worker.send(Command::DownloadReleaseAsset {
+                id,
+                account,
+                url,
+                filename: filename.clone(),
+                resume_from: downloaded,
+                partial_path,
+                expected_digest,
+                speed_limit_bps: self.config.download_speed_limit_kb.saturating_mul(1024) as u64,
+            });
+            self.set_status(format!("Downloading {filename}..."), false);
+        }
     }
 
     pub fn retry_download(&mut self, id: u64) {
         let Some(entry) = self.downloads.iter().find(|entry| entry.id == id).cloned() else {
-            return;
-        };
-        let Some(account) = self
-            .all_accounts()
-            .into_iter()
-            .find(|account| account.id == entry.account_id)
-        else {
             return;
         };
         if let Some(partial) = entry.partial_path.clone() {
@@ -978,7 +1035,7 @@ impl JigitApp {
         self.next_download_id += 1;
         if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
             slot.id = new_id;
-            slot.status = DownloadStatus::Downloading {
+            slot.status = DownloadStatus::Queued {
                 downloaded: 0,
                 total: None,
             };
@@ -988,21 +1045,7 @@ impl JigitApp {
             slot.partial_path = None;
             slot.pause_requested = false;
         }
-        let filename = self
-            .downloads
-            .iter()
-            .find(|item| item.id == new_id)
-            .map(|item| item.filename.clone())
-            .unwrap_or_default();
-        self.set_status(format!("Downloading {filename}..."), false);
-        self.worker.send(Command::DownloadReleaseAsset {
-            id: new_id,
-            account,
-            url: entry.url,
-            filename: entry.filename,
-            resume_from: 0,
-            partial_path: None,
-        });
+        self.pump_download_queue();
     }
 
     pub fn pause_download(&mut self, id: u64) {
@@ -1017,74 +1060,64 @@ impl JigitApp {
     }
 
     pub fn resume_download(&mut self, id: u64) {
-        let Some(entry) = self.downloads.iter().find(|entry| entry.id == id).cloned() else {
-            return;
+        let message = {
+            let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id) else {
+                return;
+            };
+            let DownloadStatus::Paused { downloaded, total } = entry.status else {
+                return;
+            };
+            if entry.partial_path.is_none() {
+                return;
+            }
+            entry.status = DownloadStatus::Queued { downloaded, total };
+            entry.speed_bps = 0.0;
+            entry.last_bytes = downloaded;
+            entry.pause_requested = false;
+            format!("Queued resume for {}...", entry.filename)
         };
-        let DownloadStatus::Paused { downloaded, total } = entry.status else {
-            return;
-        };
-        let Some(partial_path) = entry.partial_path.clone() else {
-            return;
-        };
-        let Some(account) = self
-            .all_accounts()
-            .into_iter()
-            .find(|account| account.id == entry.account_id)
-        else {
-            return;
-        };
-        let new_id = self.next_download_id;
-        self.next_download_id += 1;
-        if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
-            slot.id = new_id;
-            slot.status = DownloadStatus::Downloading { downloaded, total };
-            slot.speed_bps = 0.0;
-            slot.last_bytes = downloaded;
-            slot.last_progress = Instant::now();
-            slot.pause_requested = false;
-        }
-        self.set_status(format!("Resuming {}...", entry.filename), false);
-        self.worker.send(Command::DownloadReleaseAsset {
-            id: new_id,
-            account,
-            url: entry.url,
-            filename: entry.filename,
-            resume_from: downloaded,
-            partial_path: Some(partial_path),
-        });
+        self.set_status(message, false);
+        self.pump_download_queue();
     }
 
     pub fn cancel_download(&mut self, id: u64) {
-        let partial = self
-            .downloads
-            .iter()
-            .find(|entry| entry.id == id)
-            .and_then(|entry| {
-                matches!(entry.status, DownloadStatus::Paused { .. })
-                    .then(|| entry.partial_path.clone())
-                    .flatten()
-            });
-        self.worker.send(Command::CancelDownload {
-            id,
-            partial_path: partial,
-        });
-        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
-            && matches!(
-                entry.status,
-                DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
-            )
-        {
+        let mut partial_to_delete = None;
+        let mut was_active = false;
+        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id) {
+            match entry.status {
+                DownloadStatus::Downloading { .. } => {
+                    was_active = true;
+                    if let Some(partial) = entry.partial_path.clone() {
+                        partial_to_delete = Some(partial);
+                    }
+                }
+                DownloadStatus::Paused { .. } | DownloadStatus::Queued { .. } => {
+                    partial_to_delete = entry.partial_path.clone();
+                }
+                _ => {}
+            }
             entry.status = DownloadStatus::Cancelled;
             entry.partial_path = None;
             entry.pause_requested = false;
+        } else {
+            return;
         }
+        if was_active || partial_to_delete.is_some() {
+            self.worker.send(Command::CancelDownload {
+                id,
+                partial_path: partial_to_delete,
+            });
+        }
+        self.pump_download_queue();
     }
 
     pub fn clear_finished_downloads(&mut self) {
         self.downloads.retain(|entry| {
             matches!(
                 entry.status,
-                DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+                DownloadStatus::Downloading { .. }
+                    | DownloadStatus::Paused { .. }
+                    | DownloadStatus::Queued { .. }
             )
         });
     }
@@ -1764,6 +1797,7 @@ impl JigitApp {
                     self.set_status("Account removed.", false);
                 }
             }
+            self.pump_download_queue();
         }
     }
 }

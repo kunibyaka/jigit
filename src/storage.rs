@@ -75,6 +75,12 @@ pub struct AppConfig {
     /// Follow the operating system's light/dark theme preference.
     #[serde(default)]
     pub follow_system_theme: bool,
+    /// Maximum number of release asset downloads running at the same time.
+    #[serde(default = "default_parallel_downloads")]
+    pub max_parallel_downloads: usize,
+    /// Per-download speed cap in KiB/s (0 = unlimited).
+    #[serde(default)]
+    pub download_speed_limit_kb: usize,
 }
 
 impl Default for AppConfig {
@@ -97,6 +103,8 @@ impl Default for AppConfig {
             scroll_speed: default_scroll_speed(),
             ui_zoom: default_ui_zoom(),
             follow_system_theme: false,
+            max_parallel_downloads: default_parallel_downloads(),
+            download_speed_limit_kb: 0,
         }
     }
 }
@@ -127,6 +135,10 @@ fn default_scroll_speed() -> f32 {
 
 fn default_ui_zoom() -> f32 {
     1.0
+}
+
+fn default_parallel_downloads() -> usize {
+    2
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.

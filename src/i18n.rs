@@ -455,10 +455,34 @@ fn russian(text: &str) -> Option<&'static str> {
         "open" => "открыто",
         "opened by" => "создано",
         "paused" => "на паузе",
+        "queued" => "в очереди",
+        "Waiting for a free download slot..." => "Ожидание свободного слота загрузки...",
+        "Remove this queued download" => "Убрать загрузку из очереди",
+        "Parallel downloads" => "Параллельные загрузки",
+        "How many release assets download at the same time" => {
+            "Сколько ассетов скачивается одновременно"
+        }
+        "Download speed limit (KiB/s, 0 = unlimited)" => "Лимит скорости (КиБ/с, 0 = без лимита)",
+        "Per-download speed cap; 0 means unlimited" => {
+            "Ограничение скорости одной загрузки; 0 — без лимита"
+        }
+        "Interface scale" => "Масштаб интерфейса",
+        "Wheel scroll speed" => "Скорость прокрутки колесом",
+        "Follow system light/dark theme" => "Следовать системной теме (светлая/тёмная)",
+        "Zoom the whole interface; native pixel density is preserved" => {
+            "Масштабирует весь интерфейс, сохраняя плотность пикселей"
+        }
+        "Points scrolled per mouse wheel notch" => {
+            "Сколько пунктов прокручивается за щелчок колеса"
+        }
+        "Use the operating system appearance instead of the selected theme" => {
+            "Использовать оформление ОС вместо выбранной темы"
+        }
         "pending" => "ожидание",
         "pre-release" => "пре-релиз",
         "private" => "приватный",
         "saved" => "сохранено",
+        "sha256 verified" => "SHA-256 проверен",
         "visible images are never evicted mid-frame" => {
             "видимые изображения не вытесняются в кадре"
         }

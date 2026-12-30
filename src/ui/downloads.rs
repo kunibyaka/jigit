@@ -46,7 +46,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let has_finished = app.downloads.iter().any(|entry| {
         !matches!(
             entry.status,
-            DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+            DownloadStatus::Downloading { .. }
+                | DownloadStatus::Paused { .. }
+                | DownloadStatus::Queued { .. }
         )
     });
     let active = app
@@ -59,16 +61,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .iter()
         .filter(|entry| matches!(entry.status, DownloadStatus::Paused { .. }))
         .count();
+    let queued = app
+        .downloads
+        .iter()
+        .filter(|entry| matches!(entry.status, DownloadStatus::Queued { .. }))
+        .count();
     ui.horizontal(|ui| {
-        let summary = if paused > 0 {
-            format!(
-                "{} total · {} active · {paused} paused",
-                app.downloads.len(),
-                active
-            )
-        } else {
-            format!("{} total · {} active", app.downloads.len(), active)
-        };
+        let mut summary = format!("{} total · {} active", app.downloads.len(), active);
+        if paused > 0 {
+            summary.push_str(&format!(" · {paused} paused"));
+        }
+        if queued > 0 {
+            summary.push_str(&format!(" · {queued} queued"));
+        }
         ui.label(RichText::new(summary).small().color(p.muted));
         if has_finished && ui.add(subtle_button(p, tr("Clear finished"))).clicked() {
             app.clear_finished_downloads();
@@ -106,8 +111,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         DownloadStatus::Paused { .. } => {
                             badge(ui, p, tr("paused"), p.gold_soft, p.warning);
                         }
+                        DownloadStatus::Queued { .. } => {
+                            badge(ui, p, tr("queued"), p.canvas, p.muted);
+                        }
                         DownloadStatus::Done { .. } => {
-                            badge(ui, p, tr("saved"), p.success_soft, p.success);
+                            if entry.digest.is_some() {
+                                badge(ui, p, tr("sha256 verified"), p.success_soft, p.success);
+                            } else {
+                                badge(ui, p, tr("saved"), p.success_soft, p.success);
+                            }
                         }
                         DownloadStatus::Failed { .. } => {
                             badge(ui, p, tr("failed"), p.danger_soft, p.danger);
@@ -189,6 +201,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             app.cancel_download(entry.id);
                         }
                     });
+                }
+                DownloadStatus::Queued { .. } => {
+                    ui.label(
+                        RichText::new("Waiting for a free download slot...")
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if ui
+                        .add(subtle_button(p, "Cancel"))
+                        .on_hover_text("Remove this queued download")
+                        .clicked()
+                    {
+                        app.cancel_download(entry.id);
+                    }
                 }
                 DownloadStatus::Paused { downloaded, total } => {
                     let speed = "paused";

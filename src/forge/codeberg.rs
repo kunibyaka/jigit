@@ -2118,6 +2118,7 @@ fn merge_release(release: CbRelease) -> RepoRelease {
                 size: asset.size,
                 download_count: asset.download_count,
                 download_url: asset.browser_download_url,
+                digest: None,
             })
             .collect(),
         source_zip: release.zipball_url,

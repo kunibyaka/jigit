@@ -1910,6 +1910,7 @@ fn merge_release(release: GlRelease, project_base: &str, account: &Account) -> R
                     size: 0,
                     download_count: None,
                     download_url: link.direct_asset_url.unwrap_or(link.url),
+                    digest: None,
                 })
                 .collect()
         })

@@ -256,6 +256,35 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Parallel downloads").color(p.text));
+            let mut parallel = app.config.max_parallel_downloads;
+            if ui
+                .add(egui::DragValue::new(&mut parallel).range(1..=8))
+                .on_hover_text("How many release assets download at the same time")
+                .changed()
+            {
+                app.config.max_parallel_downloads = parallel.clamp(1, 8);
+                changed = true;
+                app.pump_download_queue();
+            }
+            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(RichText::new("Download speed limit (KiB/s, 0 = unlimited)").color(p.text));
+            let mut speed_limit = app.config.download_speed_limit_kb;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut speed_limit)
+                        .range(0..=102400)
+                        .suffix(" KiB/s"),
+                )
+                .on_hover_text("Per-download speed cap; 0 means unlimited")
+                .changed()
+            {
+                app.config.download_speed_limit_kb = speed_limit.min(102400);
+                changed = true;
+            }
+        });
+        ui.add_space(4.0);
         let mut follow_system = app.config.follow_system_theme;
         if ui
             .checkbox(

@@ -496,6 +496,9 @@ pub struct ReleaseAsset {
     #[serde(default)]
     pub download_count: Option<u64>,
     pub download_url: String,
+    /// Optional forge-provided checksum (for example GitHub `sha256:...`).
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
