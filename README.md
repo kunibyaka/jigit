@@ -103,9 +103,10 @@ palettes (see [DESIGN.md](DESIGN.md)).
   organizations. The **Releases** tab renders Markdown release notes with
   working in-app links and lists downloadable assets plus source ZIP/TAR
   archives as full-width clickable rows, saving downloads to the system Downloads
-  folder. A dedicated **Downloads** tab shows active progress, completed files
-  (with Open file / Show folder), failed downloads with Retry, and Clear
-  finished. Track any repository to follow its issues
+  folder. A dedicated **Downloads** tab shows active downloads with speed,
+  progress, source repository and release links, and a **Cancel download**
+  button; completed files show their size with Open file / Show folder,
+  failed or cancelled downloads offer Retry, and Clear finished cleans up. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
   **Last updates** (sortable by update time, name, stars, or forks; metadata
   and the latest commit for tracked repositories outside your own account list

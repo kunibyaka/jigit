@@ -19,25 +19,51 @@ enum ImageEntry {
     Failed,
 }
 
+struct CachedImage {
+    entry: ImageEntry,
+    last_used_frame: u64,
+}
+
 /// Shared LRU cache for avatars and Markdown images, keyed by absolute URL.
-#[derive(Default)]
 pub struct AvatarCache {
-    entries: HashMap<String, ImageEntry>,
+    entries: HashMap<String, CachedImage>,
     order: VecDeque<String>,
     total_bytes: usize,
+    frame: u64,
+}
+
+impl Default for AvatarCache {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            total_bytes: 0,
+            frame: 1,
+        }
+    }
 }
 
 impl AvatarCache {
+    /// Advance the frame generation; images used in the current frame are
+    /// protected from eviction so large visible lists do not enter a
+    /// request/evict/flicker loop.
+    pub fn begin_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+    }
+
     fn touch(&mut self, url: &str) {
         if let Some(position) = self.order.iter().position(|entry| entry == url) {
             self.order.remove(position);
         }
         self.order.push_back(url.to_owned());
+        if let Some(cached) = self.entries.get_mut(url) {
+            cached.last_used_frame = self.frame;
+        }
     }
 
     fn remove(&mut self, url: &str) {
-        if let Some(entry) = self.entries.remove(url)
-            && let ImageEntry::Ready { bytes, .. } = entry
+        if let Some(cached) = self.entries.remove(url)
+            && let ImageEntry::Ready { bytes, .. } = cached.entry
         {
             self.total_bytes = self.total_bytes.saturating_sub(bytes);
         }
@@ -45,12 +71,14 @@ impl AvatarCache {
 
     fn evict(&mut self) {
         while self.entries.len() > MAX_IMAGE_ENTRIES || self.total_bytes > MAX_IMAGE_BYTES {
-            // Keep in-flight requests so they are not requested again and again.
-            let Some(index) = self
-                .order
-                .iter()
-                .position(|url| !matches!(self.entries.get(url), Some(ImageEntry::Loading)))
-            else {
+            // Keep images used in the current frame and in-flight requests so
+            // visible avatars do not blink when a large list is on screen.
+            let frame = self.frame;
+            let Some(index) = self.order.iter().position(|url| {
+                self.entries.get(url).is_some_and(|cached| {
+                    cached.last_used_frame < frame && !matches!(cached.entry, ImageEntry::Loading)
+                })
+            }) else {
                 break;
             };
             let oldest = self.order.remove(index).expect("index came from order");
@@ -70,10 +98,10 @@ impl JigitApp {
     }
 
     pub fn image_loading(&self, url: &str) -> bool {
-        matches!(
-            self.avatars.entries.get(url.trim()),
-            Some(ImageEntry::Loading)
-        )
+        self.avatars
+            .entries
+            .get(url.trim())
+            .is_some_and(|cached| matches!(cached.entry, ImageEntry::Loading))
     }
 }
 
@@ -87,9 +115,14 @@ impl JigitApp {
             self.avatars.touch(url);
             return;
         }
-        self.avatars
-            .entries
-            .insert(url.to_owned(), ImageEntry::Loading);
+        let frame = self.avatars.frame;
+        self.avatars.entries.insert(
+            url.to_owned(),
+            CachedImage {
+                entry: ImageEntry::Loading,
+                last_used_frame: frame,
+            },
+        );
         self.avatars.order.push_back(url.to_owned());
         self.avatars.evict();
         self.worker.send(Command::LoadAvatar {
@@ -100,7 +133,10 @@ impl JigitApp {
     pub fn avatar_texture(&mut self, url: Option<&str>) -> Option<TextureHandle> {
         let url = url?.trim().to_owned();
         let texture = match self.avatars.entries.get(&url) {
-            Some(ImageEntry::Ready { texture, .. }) => Some(texture.clone()),
+            Some(CachedImage {
+                entry: ImageEntry::Ready { texture, .. },
+                ..
+            }) => Some(texture.clone()),
             _ => None,
         };
         if texture.is_some() {
@@ -136,9 +172,15 @@ impl JigitApp {
         if let ImageEntry::Ready { bytes, .. } = &entry {
             self.avatars.total_bytes += bytes;
         }
-        self.avatars.entries.insert(url.clone(), entry);
+        let frame = self.avatars.frame;
+        self.avatars.entries.insert(
+            url.clone(),
+            CachedImage {
+                entry,
+                last_used_frame: frame,
+            },
+        );
         self.avatars.touch(&url);
-        self.avatars.evict();
     }
 }
 
@@ -268,16 +310,30 @@ mod tests {
     #[test]
     fn evicts_completed_images_before_inflight_requests() {
         let mut cache = AvatarCache::default();
+        let initial_frame = cache.frame;
         for index in 0..MAX_IMAGE_ENTRIES {
             let url = format!("https://example.test/{index}.png");
-            cache.entries.insert(url.clone(), ImageEntry::Loading);
+            cache.entries.insert(
+                url.clone(),
+                CachedImage {
+                    entry: ImageEntry::Loading,
+                    last_used_frame: initial_frame,
+                },
+            );
             cache.order.push_back(url);
         }
+        cache.begin_frame();
         let first = "https://example.test/0.png".to_owned();
-        cache.entries.insert(first.clone(), ImageEntry::Failed);
-        cache.touch(&first);
+        cache.entries.get_mut(&first).unwrap().entry = ImageEntry::Failed;
         let newest = "https://example.test/new.png".to_owned();
-        cache.entries.insert(newest.clone(), ImageEntry::Loading);
+        let current_frame = cache.frame;
+        cache.entries.insert(
+            newest.clone(),
+            CachedImage {
+                entry: ImageEntry::Loading,
+                last_used_frame: current_frame,
+            },
+        );
         cache.order.push_back(newest.clone());
         cache.evict();
         assert!(!cache.entries.contains_key(&first));

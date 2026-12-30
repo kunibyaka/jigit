@@ -107,6 +107,7 @@ impl View {
 pub enum DownloadStatus {
     Downloading { downloaded: u64, total: Option<u64> },
     Done { path: String, bytes: u64 },
+    Cancelled,
     Failed { error: String },
 }
 
@@ -114,8 +115,13 @@ pub enum DownloadStatus {
 pub struct DownloadEntry {
     pub id: u64,
     pub account_id: String,
+    pub repo_full_name: String,
+    pub release_tag: String,
     pub url: String,
     pub filename: String,
+    pub speed_bps: f64,
+    pub last_bytes: u64,
+    pub last_progress: Instant,
     pub status: DownloadStatus,
 }
 
@@ -845,7 +851,7 @@ impl JigitApp {
         Some(format!("{}/{}", account.web_base(), selection.full_name))
     }
 
-    pub fn download_release_asset(&mut self, url: &str, filename: &str) {
+    pub fn download_release_asset(&mut self, url: &str, filename: &str, release_tag: &str) {
         let Some(selection) = self.repository_view.selection.as_ref() else {
             return;
         };
@@ -870,8 +876,13 @@ impl JigitApp {
             DownloadEntry {
                 id,
                 account_id: account.id.clone(),
+                repo_full_name: selection.full_name.clone(),
+                release_tag: release_tag.to_owned(),
                 url: url.to_owned(),
                 filename: filename.to_owned(),
+                speed_bps: 0.0,
+                last_bytes: 0,
+                last_progress: Instant::now(),
                 status: DownloadStatus::Downloading {
                     downloaded: 0,
                     total: None,
@@ -898,19 +909,34 @@ impl JigitApp {
         else {
             return;
         };
+        let new_id = self.next_download_id;
+        self.next_download_id += 1;
         if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
+            slot.id = new_id;
             slot.status = DownloadStatus::Downloading {
                 downloaded: 0,
                 total: None,
             };
+            slot.speed_bps = 0.0;
+            slot.last_bytes = 0;
+            slot.last_progress = Instant::now();
         }
         self.set_status(format!("Downloading {}...", entry.filename), false);
         self.worker.send(Command::DownloadReleaseAsset {
-            id,
+            id: new_id,
             account,
             url: entry.url,
             filename: entry.filename,
         });
+    }
+
+    pub fn cancel_download(&mut self, id: u64) {
+        self.worker.send(Command::CancelDownload { id });
+        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+            && matches!(entry.status, DownloadStatus::Downloading { .. })
+        {
+            entry.status = DownloadStatus::Cancelled;
+        }
     }
 
     pub fn clear_finished_downloads(&mut self) {
@@ -1333,7 +1359,21 @@ impl JigitApp {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         && matches!(entry.status, DownloadStatus::Downloading { .. })
                     {
+                        let now = Instant::now();
+                        let elapsed = now.duration_since(entry.last_progress).as_secs_f64();
+                        if downloaded > entry.last_bytes && elapsed > 0.02 {
+                            entry.speed_bps = (downloaded - entry.last_bytes) as f64 / elapsed;
+                            entry.last_progress = now;
+                            entry.last_bytes = downloaded;
+                        }
                         entry.status = DownloadStatus::Downloading { downloaded, total };
+                    }
+                }
+                Event::DownloadCancelled { id } => {
+                    if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                        && matches!(entry.status, DownloadStatus::Downloading { .. })
+                    {
+                        entry.status = DownloadStatus::Cancelled;
                     }
                 }
                 Event::ReleaseAssetDownloaded {
@@ -1357,10 +1397,13 @@ impl JigitApp {
                     }
                     Err(err) => {
                         if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                            && !matches!(entry.status, DownloadStatus::Cancelled)
                         {
                             entry.status = DownloadStatus::Failed { error: err.clone() };
                         }
-                        self.set_status(format!("Failed to download {filename}: {err}"), true);
+                        if err != "Download cancelled." {
+                            self.set_status(format!("Failed to download {filename}: {err}"), true);
+                        }
                     }
                 },
                 Event::AvatarLoaded { url, result } => {
@@ -1397,6 +1440,7 @@ impl JigitApp {
 
 impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.avatars.begin_frame();
         self.drain_events(ui.ctx());
         if self.applied_theme != self.config.theme {
             theme::install(ui.ctx(), self.config.theme);

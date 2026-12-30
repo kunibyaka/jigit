@@ -12,7 +12,9 @@ use crate::model::{
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
@@ -177,6 +179,9 @@ pub enum Command {
         account: Account,
         url: String,
         filename: String,
+    },
+    CancelDownload {
+        id: u64,
     },
     LoadLatestCommit {
         account: Account,
@@ -371,6 +376,9 @@ pub enum Event {
         filename: String,
         result: Result<String, String>,
     },
+    DownloadCancelled {
+        id: u64,
+    },
     LatestCommitLoaded {
         account_id: String,
         repo: String,
@@ -469,6 +477,9 @@ impl Worker {
                 };
 
                 runtime.block_on(async move {
+                    let download_cancels: Arc<
+                        Mutex<HashMap<u64, tokio::sync::watch::Sender<bool>>>,
+                    > = Arc::new(Mutex::new(HashMap::new()));
                     while let Some(command) = cmd_rx.recv().await {
                         let registry = registry.clone();
                         let tokens = tokens.clone();
@@ -476,6 +487,16 @@ impl Worker {
                         let download_http = download_http.clone();
                         let events = event_tx.clone();
                         let wake = std::sync::Arc::clone(&wake);
+                        let cancels = Arc::clone(&download_cancels);
+                        let cancels_cleanup = Arc::clone(&download_cancels);
+                        let (cancel_rx, download_id) = match &command {
+                            Command::DownloadReleaseAsset { id, .. } => {
+                                let (tx, rx) = tokio::sync::watch::channel(false);
+                                cancels.lock().unwrap().insert(*id, tx);
+                                (Some(rx), Some(*id))
+                            }
+                            _ => (None, None),
+                        };
                         tokio::spawn(async move {
                             let event = handle_command(
                                 command,
@@ -484,10 +505,15 @@ impl Worker {
                                 &http,
                                 &download_http,
                                 &events,
+                                cancel_rx,
+                                &cancels,
                             )
                             .await;
                             let _ = events.send(event);
                             wake();
+                            if let Some(id) = download_id {
+                                cancels_cleanup.lock().unwrap().remove(&id);
+                            }
                         });
                     }
                 });
@@ -558,6 +584,7 @@ fn notification_warning(forge: &ForgeKind, error: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_command(
     command: Command,
     registry: &ForgeRegistry,
@@ -565,6 +592,8 @@ async fn handle_command(
     http: &Client,
     download_http: &Client,
     events: &Sender<Event>,
+    mut cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    download_cancels: &Arc<Mutex<HashMap<u64, tokio::sync::watch::Sender<bool>>>>,
 ) -> Event {
     match command {
         Command::GithubDeviceLogin { client_id, host } => {
@@ -1135,6 +1164,13 @@ async fn handle_command(
                 result: result.map_err(|e| e.to_string()),
             }
         }
+        Command::CancelDownload { id } => {
+            let sender = download_cancels.lock().unwrap().get(&id).cloned();
+            if let Some(sender) = sender {
+                let _ = sender.send(true);
+            }
+            Event::DownloadCancelled { id }
+        }
         Command::DownloadReleaseAsset {
             id,
             account,
@@ -1161,26 +1197,52 @@ async fn handle_command(
                 })?;
                 let mut downloaded = 0_u64;
                 let mut last_report = Instant::now();
+                let mut cancelled = false;
                 let _ = events.send(Event::ReleaseAssetProgress {
                     id,
                     downloaded: 0,
                     total,
                 });
-                while let Some(chunk) = response.chunk().await.map_err(|err| {
-                    ForgeError::Unsupported(format!("download interrupted: {err}"))
-                })? {
-                    file.write_all(&chunk).await.map_err(|err| {
-                        ForgeError::Unsupported(format!("could not write download: {err}"))
-                    })?;
-                    downloaded += chunk.len() as u64;
-                    if last_report.elapsed() >= Duration::from_millis(120) {
-                        let _ = events.send(Event::ReleaseAssetProgress {
-                            id,
-                            downloaded,
-                            total,
-                        });
-                        last_report = Instant::now();
+                loop {
+                    let chunk = if let Some(rx) = cancel_rx.as_mut() {
+                        tokio::select! {
+                            changed = rx.changed() => {
+                                let _ = changed;
+                                cancelled = true;
+                                break;
+                            }
+                            chunk = response.chunk() => chunk,
+                        }
+                    } else {
+                        response.chunk().await
+                    };
+                    match chunk {
+                        Ok(Some(chunk)) => {
+                            file.write_all(&chunk).await.map_err(|err| {
+                                ForgeError::Unsupported(format!("could not write download: {err}"))
+                            })?;
+                            downloaded += chunk.len() as u64;
+                            if last_report.elapsed() >= Duration::from_millis(120) {
+                                let _ = events.send(Event::ReleaseAssetProgress {
+                                    id,
+                                    downloaded,
+                                    total,
+                                });
+                                last_report = Instant::now();
+                            }
+                        }
+                        Err(err) => {
+                            return Err(ForgeError::Unsupported(format!(
+                                "download interrupted: {err}"
+                            )));
+                        }
+                        Ok(None) => break,
                     }
+                }
+                if cancelled {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&path).await;
+                    return Err(ForgeError::Unsupported("Download cancelled.".into()));
                 }
                 file.flush().await.map_err(|err| {
                     ForgeError::Unsupported(format!("could not finish download: {err}"))

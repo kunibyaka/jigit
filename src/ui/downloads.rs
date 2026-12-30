@@ -1,6 +1,7 @@
 //! Downloads tab: active, completed, and failed release asset downloads.
 
-use super::widgets::{badge, card, section_title};
+use super::repository::RepoPageTab;
+use super::widgets::{badge, card, clickable_name, section_title};
 use super::{DownloadStatus, JigitApp};
 use crate::theme::Palette;
 use crate::theme::subtle_button;
@@ -85,34 +86,62 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         DownloadStatus::Failed { .. } => {
                             badge(ui, p, "failed", p.danger_soft, p.danger);
                         }
+                        DownloadStatus::Cancelled => {
+                            badge(ui, p, "cancelled", p.canvas, p.muted);
+                        }
                     },
                 );
             });
             ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("from").small().color(p.muted));
+                if clickable_name(ui, p, &entry.repo_full_name, true)
+                    .on_hover_text("Open repository")
+                    .clicked()
+                {
+                    app.open_repository(&entry.account_id, &entry.repo_full_name);
+                }
+                ui.label(RichText::new("·").small().color(p.muted));
+                if clickable_name(ui, p, &format!("release {}", entry.release_tag), false)
+                    .on_hover_text("Open Releases tab")
+                    .clicked()
+                {
+                    app.open_repository(&entry.account_id, &entry.repo_full_name);
+                    app.repository_view.page_tab = RepoPageTab::Releases;
+                }
+            });
+            ui.add_space(4.0);
             match &entry.status {
                 DownloadStatus::Downloading { downloaded, total } => {
+                    let speed = if entry.speed_bps > 0.0 {
+                        format!("{}/s", format_bytes(entry.speed_bps as u64))
+                    } else {
+                        "calculating speed...".to_owned()
+                    };
                     if let Some(total) = total.filter(|total| *total > 0) {
                         let fraction = (*downloaded as f32 / total as f32).clamp(0.0, 1.0);
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_width(ui.available_width())
                                 .text(format!(
-                                    "{} / {}",
+                                    "{} / {} · {speed}",
                                     format_bytes(*downloaded),
                                     format_bytes(total)
                                 )),
                         );
                     } else {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} downloaded — waiting for size...",
-                                    format_bytes(*downloaded)
-                                ))
-                                .small()
-                                .color(p.muted),
-                            );
-                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} downloaded · {speed}",
+                                format_bytes(*downloaded)
+                            ))
+                            .small()
+                            .color(p.muted),
+                        );
+                    }
+                    ui.add_space(4.0);
+                    if ui.add(subtle_button(p, "Cancel download")).clicked() {
+                        app.cancel_download(entry.id);
                     }
                 }
                 DownloadStatus::Done { path, bytes } => {
@@ -132,6 +161,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             let _ = open::that(parent);
                         }
                     });
+                }
+                DownloadStatus::Cancelled => {
+                    ui.label(
+                        RichText::new("Download cancelled; partial file removed.")
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if ui.add(subtle_button(p, "Retry")).clicked() {
+                        app.retry_download(entry.id);
+                    }
                 }
                 DownloadStatus::Failed { error } => {
                     ui.label(
