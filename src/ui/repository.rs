@@ -11,7 +11,7 @@ use crate::model::{
     COMMITS_PER_PAGE, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
     ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit,
     RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent,
-    TimelineEvent,
+    ReviewThread, ReviewThreadComment, TimelineEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -284,6 +284,10 @@ pub struct RepositoryState {
     pub pull_checks: HashMap<String, Vec<CheckStatus>>,
     pub pull_checks_loading: Vec<String>,
     pub pull_checks_errors: HashMap<String, String>,
+    pub review_threads: HashMap<String, Vec<ReviewThread>>,
+    pub review_threads_loading: Vec<String>,
+    pub review_threads_errors: HashMap<String, String>,
+    pub review_thread_busy: bool,
     pub inline_review_form: Option<InlineReviewForm>,
     pub repo_flags: HashMap<String, RepoFlags>,
     pub repo_flags_loading: Vec<String>,
@@ -363,6 +367,10 @@ impl RepositoryState {
         self.pull_checks.clear();
         self.pull_checks_loading.clear();
         self.pull_checks_errors.clear();
+        self.review_threads.clear();
+        self.review_threads_loading.clear();
+        self.review_threads_errors.clear();
+        self.review_thread_busy = false;
         self.inline_review_form = None;
         self.repo_flags.clear();
         self.repo_flags_loading.clear();
@@ -1155,6 +1163,142 @@ impl JigitApp {
                 self.repository_view.pull_checks_errors.insert(key, err);
             }
         }
+    }
+
+    fn ensure_review_threads(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.review_threads.contains_key(&key)
+            || self.repository_view.review_threads_loading.contains(&key)
+            || self
+                .repository_view
+                .review_threads_errors
+                .contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.review_threads.insert(
+                key,
+                vec![ReviewThread {
+                    id: "demo-thread-1".into(),
+                    path: "src/main.rs".into(),
+                    line: Some(12),
+                    resolved: Some(false),
+                    resolvable: true,
+                    comments: vec![ReviewThreadComment {
+                        author: "devon".into(),
+                        avatar_url: None,
+                        body: "Should this case handle errors too?".into(),
+                        created_at: Some(Utc::now() - chrono::Duration::hours(2)),
+                    }],
+                }],
+            );
+            return;
+        }
+        self.repository_view.review_threads_loading.push(key);
+        self.worker.send(Command::LoadReviewThreads {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn apply_review_threads(
+        &mut self,
+        key: String,
+        _number: u64,
+        result: Result<Vec<ReviewThread>, String>,
+    ) {
+        self.repository_view
+            .review_threads_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(threads) => {
+                self.repository_view.review_threads_errors.remove(&key);
+                self.repository_view.review_threads.insert(key, threads);
+            }
+            Err(err) => {
+                self.repository_view.review_threads_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_review_thread_resolved(
+        &mut self,
+        key: String,
+        thread_id: String,
+        resolved: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.review_thread_busy = false;
+        match result {
+            Ok(()) => {
+                if let Some(threads) = self.repository_view.review_threads.get_mut(&key)
+                    && let Some(thread) = threads.iter_mut().find(|thread| thread.id == thread_id)
+                {
+                    thread.resolved = Some(resolved);
+                }
+                self.set_status(
+                    if resolved {
+                        "Review thread resolved."
+                    } else {
+                        "Review thread reopened."
+                    },
+                    false,
+                );
+            }
+            Err(err) => self.set_status(format!("Could not update review thread: {err}"), true),
+        }
+    }
+
+    pub fn toggle_review_thread(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) {
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        let key = comments_key(account_id, repo, number);
+        if self.is_demo(&account.id) {
+            if let Some(threads) = self.repository_view.review_threads.get_mut(&key)
+                && let Some(thread) = threads.iter_mut().find(|thread| thread.id == thread_id)
+            {
+                thread.resolved = Some(resolved);
+            }
+            self.set_status(
+                if resolved {
+                    "Demo: thread resolved locally."
+                } else {
+                    "Demo: thread reopened locally."
+                },
+                false,
+            );
+            return;
+        }
+        self.repository_view.review_thread_busy = true;
+        self.worker.send(Command::ResolveReviewThread {
+            account,
+            repo: repo.to_owned(),
+            number,
+            thread_id: thread_id.to_owned(),
+            resolved,
+        });
+        self.set_status("Updating review thread...", false);
     }
 
     fn ensure_repo_flags(&mut self, key: &str) {
@@ -7290,6 +7434,15 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             }
             PullDetailTab::Files => {
                 app.ensure_pull_files(&pull.account_id, &pull.repo_full_name, pull.number);
+                app.ensure_review_threads(&pull.account_id, &pull.repo_full_name, pull.number);
+                review_threads_section(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.repo_full_name,
+                    pull.number,
+                );
                 pull_files_section(
                     app,
                     ui,
@@ -7474,6 +7627,119 @@ fn timeline_section(
                 .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
             }
         });
+    }
+}
+
+fn review_threads_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let key = comments_key(account_id, repo, number);
+    if app
+        .repository_view
+        .review_threads_loading
+        .iter()
+        .any(|id| id == &key)
+    {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(tr("Loading review threads..."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        ui.add_space(6.0);
+        return;
+    }
+    if let Some(error) = app.repository_view.review_threads_errors.get(&key).cloned() {
+        ui.label(
+            RichText::new(format!("Review threads unavailable: {error}"))
+                .small()
+                .color(p.muted),
+        );
+        ui.add_space(6.0);
+        return;
+    }
+    let Some(threads) = app.repository_view.review_threads.get(&key).cloned() else {
+        return;
+    };
+    if threads.is_empty() {
+        return;
+    }
+    let unresolved = threads
+        .iter()
+        .filter(|thread| thread.resolved == Some(false))
+        .count();
+    ui.label(
+        RichText::new(format!(
+            "Review threads · {unresolved} unresolved of {}",
+            threads.len()
+        ))
+        .small()
+        .strong()
+        .color(p.muted),
+    );
+    ui.add_space(4.0);
+    let busy = app.repository_view.review_thread_busy;
+    for thread in &threads {
+        let resolved = thread.resolved == Some(true);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                if resolved {
+                    badge(ui, p, tr("resolved"), p.success_soft, p.success);
+                } else {
+                    badge(ui, p, tr("unresolved"), p.gold_soft, p.warning);
+                }
+                if !thread.path.is_empty() {
+                    let location = match thread.line {
+                        Some(line) => format!("{}:{line}", thread.path),
+                        None => thread.path.clone(),
+                    };
+                    ui.label(RichText::new(location).monospace().small().color(p.muted));
+                }
+                if thread.resolvable {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if resolved {
+                            tr("Unresolve")
+                        } else {
+                            tr("Resolve")
+                        };
+                        if ui.add_enabled(!busy, subtle_button(p, label)).clicked() {
+                            app.toggle_review_thread(
+                                account_id, repo, number, &thread.id, !resolved,
+                            );
+                        }
+                    });
+                }
+            });
+            for comment in &thread.comments {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if !comment.author.is_empty()
+                        && clickable_name(ui, p, &format!("@{}", comment.author), false)
+                            .on_hover_text(format!("View {}'s profile", comment.author))
+                            .clicked()
+                    {
+                        app.open_owner_profile(account_id, &comment.author);
+                    }
+                    if let Some(date) = comment.created_at {
+                        ui.label(
+                            RichText::new(super::relative_time(date))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                });
+                super::markdown::render_markdown(app, ui, p, &comment.body);
+            }
+        });
+        ui.add_space(6.0);
     }
 }
 

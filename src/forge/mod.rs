@@ -13,7 +13,8 @@ use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind,
     Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
     Notification, OwnerProfile, PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview,
-    RepoRelease, Review, ReviewCommentInput, ReviewEvent, TimelineEvent, UserOverview,
+    RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent,
+    UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -487,6 +488,35 @@ pub trait ForgeAdapter: Send + Sync {
     ) -> Result<Vec<CommitDiffFile>, ForgeError> {
         Err(ForgeError::Unsupported(
             "pull request files are not supported by this forge".into(),
+        ))
+    }
+
+    /// Inline review comment threads for a pull request.
+    async fn pull_request_review_threads(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<ReviewThread>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Resolve or unresolve an inline review thread.
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_review_thread(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _thread_id: &str,
+        _resolved: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "resolving review threads is not supported by this forge".into(),
         ))
     }
 

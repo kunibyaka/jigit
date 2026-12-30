@@ -11,7 +11,8 @@ use crate::model::{
     Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
     Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
     RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
+    ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent, UserOverview,
+    UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -88,6 +89,49 @@ impl GithubAdapter {
             .await
             .ok()
             .and_then(|info| info.default_branch)
+    }
+
+    fn graphql_url(&self, host: &str) -> String {
+        let host = normalize_host(host, self.default_host());
+        if host.starts_with("http://") || host.starts_with("https://") {
+            format!("{}/api/graphql", host.trim_end_matches('/'))
+        } else if host.starts_with("127.0.0.1") || host.starts_with("localhost") {
+            format!("http://{host}/api/graphql")
+        } else {
+            format!("https://{host}/api/graphql")
+        }
+    }
+
+    async fn graphql(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<serde_json::Value, ForgeError> {
+        let url = self.graphql_url(&account.host);
+        let payload = json!({ "query": query, "variables": variables });
+        let response = send_mutation_with_retry(|| {
+            with_auth(http.post(url.clone()), token, self)
+                .header(header::ACCEPT, "application/json")
+                .json(&payload)
+        })
+        .await?;
+        let raw: serde_json::Value = response.json().await?;
+        if let Some(errors) = raw.get("errors").and_then(|value| value.as_array())
+            && !errors.is_empty()
+        {
+            let message = errors
+                .iter()
+                .filter_map(|error| error.get("message").and_then(|value| value.as_str()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(ForgeError::Unsupported(format!(
+                "GitHub GraphQL error: {message}"
+            )));
+        }
+        Ok(raw)
     }
 
     async fn last_commit_for_path(
@@ -1174,6 +1218,153 @@ impl ForgeAdapter for GithubAdapter {
     ) -> Result<(), ForgeError> {
         let url = self.owned_repo_url(account, repo_full_name)?;
         send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn pull_request_review_threads(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<ReviewThread>, ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let query = r#"query($owner:String!,$repo:String!,$number:Int!){
+  repository(owner:$owner,name:$repo){
+    pullRequest(number:$number){
+      reviewThreads(first:100){
+        nodes{
+          id
+          isResolved
+          isResolvable
+          path
+          line
+          originalLine
+          comments(first:50){
+            nodes{
+              author{login avatarUrl}
+              body
+              createdAt
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
+        let raw = self
+            .graphql(
+                http,
+                account,
+                token,
+                query,
+                json!({ "owner": owner, "repo": repo, "number": number }),
+            )
+            .await?;
+        let nodes = raw
+            .pointer("/data/repository/pullRequest/reviewThreads/nodes")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(nodes
+            .into_iter()
+            .map(|node| {
+                let comments = node
+                    .get("comments")
+                    .and_then(|comments| comments.get("nodes"))
+                    .and_then(|value| value.as_array())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|comment| ReviewThreadComment {
+                                author: comment
+                                    .pointer("/author/login")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or("ghost")
+                                    .to_owned(),
+                                avatar_url: comment
+                                    .pointer("/author/avatarUrl")
+                                    .and_then(|value| value.as_str())
+                                    .map(str::to_owned),
+                                body: comment
+                                    .get("body")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                created_at: comment
+                                    .get("createdAt")
+                                    .and_then(|value| value.as_str())
+                                    .and_then(|value| {
+                                        DateTime::parse_from_rfc3339(value)
+                                            .ok()
+                                            .map(|date| date.with_timezone(&Utc))
+                                    }),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let line = node
+                    .get("line")
+                    .and_then(|value| value.as_u64())
+                    .or_else(|| node.get("originalLine").and_then(|value| value.as_u64()));
+                ReviewThread {
+                    id: node
+                        .get("id")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    path: node
+                        .get("path")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    line,
+                    resolved: node.get("isResolved").and_then(|value| value.as_bool()),
+                    resolvable: node
+                        .get("isResolvable")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false),
+                    comments,
+                }
+            })
+            .collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_review_thread(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> Result<(), ForgeError> {
+        let (mutation, field) = if resolved {
+            ("resolveReviewThread", "resolveReviewThread")
+        } else {
+            ("unresolveReviewThread", "unresolveReviewThread")
+        };
+        let query = format!(
+            "mutation($threadId:ID!){{ {mutation}(input:{{threadId:$threadId}}){{ thread {{ id isResolved }} }} }}"
+        );
+        let raw = self
+            .graphql(
+                http,
+                account,
+                token,
+                &query,
+                json!({ "threadId": thread_id }),
+            )
+            .await?;
+        if raw.pointer(&format!("/data/{field}/thread/id")).is_none() {
+            return Err(ForgeError::Unsupported(format!(
+                "GitHub did not confirm {mutation}"
+            )));
+        }
         self.cache.clear();
         Ok(())
     }

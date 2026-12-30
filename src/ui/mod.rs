@@ -1838,6 +1838,22 @@ impl JigitApp {
                 } => {
                     self.apply_pull_checks(key, number, result);
                 }
+                Event::ReviewThreadsLoaded {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_review_threads(key, number, result);
+                }
+                Event::ReviewThreadResolved {
+                    key,
+                    number: _,
+                    thread_id,
+                    resolved,
+                    result,
+                } => {
+                    self.apply_review_thread_resolved(key, thread_id, resolved, result);
+                }
                 Event::TimelineLoaded {
                     key,
                     number,

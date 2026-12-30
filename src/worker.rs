@@ -12,7 +12,7 @@ use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage,
     ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Repo,
     RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
-    ReviewEvent, TimelineEvent, UserOverview, Workspace,
+    ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -287,6 +287,18 @@ pub enum Command {
         account: Account,
         repo: String,
         number: u64,
+    },
+    LoadReviewThreads {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    ResolveReviewThread {
+        account: Account,
+        repo: String,
+        number: u64,
+        thread_id: String,
+        resolved: bool,
     },
     LoadDownloads,
     SaveDownloads {
@@ -586,6 +598,18 @@ pub enum Event {
         key: String,
         number: u64,
         result: Result<Vec<CheckStatus>, String>,
+    },
+    ReviewThreadsLoaded {
+        key: String,
+        number: u64,
+        result: Result<Vec<ReviewThread>, String>,
+    },
+    ReviewThreadResolved {
+        key: String,
+        number: u64,
+        thread_id: String,
+        resolved: bool,
+        result: Result<(), String>,
     },
     RepoFlagsLoaded {
         key: String,
@@ -2071,6 +2095,52 @@ async fn handle_command(
             Event::PullChecksLoaded {
                 key,
                 number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadReviewThreads {
+            account,
+            repo,
+            number,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_review_threads(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::ReviewThreadsLoaded {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::ResolveReviewThread {
+            account,
+            repo,
+            number,
+            thread_id,
+            resolved,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .resolve_review_thread(
+                        http, &account, &token, &repo, number, &thread_id, resolved,
+                    )
+                    .await
+            }
+            .await;
+            Event::ReviewThreadResolved {
+                key,
+                number,
+                thread_id,
+                resolved,
                 result: result.map_err(|e| e.to_string()),
             }
         }

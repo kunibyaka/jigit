@@ -226,6 +226,31 @@ pub struct CheckStatus {
     pub url: Option<String>,
 }
 
+/// One comment inside a pull request review thread.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewThreadComment {
+    pub author: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub body: String,
+    #[serde(default)]
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+/// A positional review discussion (inline comment thread) on a pull request.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewThread {
+    pub id: String,
+    pub path: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub resolved: Option<bool>,
+    #[serde(default)]
+    pub resolvable: bool,
+    pub comments: Vec<ReviewThreadComment>,
+}
+
 /// Which personal repository flags are active for the signed-in account.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct RepoFlags {

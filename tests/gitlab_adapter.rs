@@ -285,3 +285,108 @@ async fn gitlab_uploads_release_asset_as_release_link() {
     assert!(body.contains("tool.bin"));
     assert!(body.contains("/group/project/uploads/abc/tool.bin"));
 }
+
+#[tokio::test]
+async fn gitlab_loads_and_resolves_review_threads() {
+    let resolved_query = Arc::new(Mutex::new(String::new()));
+    let resolved_query_server = Arc::clone(&resolved_query);
+    let base = serve(move |request| {
+        let line = request.lines().next().unwrap_or_default();
+        let target = line.split_whitespace().nth(1).unwrap_or_default();
+        if target.starts_with("/api/v4/projects/group%2Fproject/merge_requests/5/discussions?per_page=100")
+            && request.starts_with("GET ")
+        {
+            json_response(
+                r#"[{"id":"disc1","notes":[{"id":1,"body":"Fix this","author":{"id":2,"username":"bob"},"created_at":"2026-01-02T00:00:00Z","system":false,"resolvable":true,"resolved":false,"position":{"new_path":"src/main.rs","old_path":"src/main.rs","new_line":12,"old_line":10}},{"id":2,"body":"Done","author":{"id":1,"username":"alice"},"system":false,"resolvable":true,"resolved":false}]},{"id":"disc2","notes":[{"id":3,"body":"General note","author":{"id":1,"username":"alice"},"system":false}]}]"#,
+            )
+        } else if request.starts_with("PUT ")
+            && target.starts_with("/api/v4/projects/group%2Fproject/merge_requests/5/discussions/disc1?resolved=true")
+        {
+            *resolved_query_server.lock().unwrap() = target.to_owned();
+            json_response(r#"{"id":"disc1"}"#)
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+    let threads = adapter
+        .pull_request_review_threads(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].id, "disc1");
+    assert_eq!(threads[0].path, "src/main.rs");
+    assert_eq!(threads[0].line, Some(12));
+    assert_eq!(threads[0].resolved, Some(false));
+    assert!(threads[0].resolvable);
+    assert_eq!(threads[0].comments.len(), 2);
+    assert_eq!(threads[0].comments[0].author, "bob");
+
+    adapter
+        .resolve_review_thread(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            5,
+            "disc1",
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(resolved_query.lock().unwrap().contains("resolved=true"));
+}
+
+#[tokio::test]
+async fn github_loads_and_resolves_review_threads_via_graphql() {
+    let base = serve(|request| {
+        if request.starts_with("POST /api/graphql") {
+            if request.contains("reviewThreads") {
+                json_response(
+                    r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"PRRT_1","isResolved":false,"isResolvable":true,"path":"src/lib.rs","line":7,"originalLine":7,"comments":{"nodes":[{"author":{"login":"bob","avatarUrl":"https://img.test/bob.png"},"body":"Please rename","createdAt":"2026-01-02T03:04:05Z"}]}}]}}}}}"#,
+                )
+            } else if request.contains("resolveReviewThread") {
+                assert!(request.contains("PRRT_1"));
+                json_response(
+                    r#"{"data":{"resolveReviewThread":{"thread":{"id":"PRRT_1","isResolved":true}}}}"#,
+                )
+            } else {
+                json_response(r#"{"errors":[{"message":"unexpected query"}]}"#)
+            }
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let adapter = GithubAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "github");
+    let threads = adapter
+        .pull_request_review_threads(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].id, "PRRT_1");
+    assert_eq!(threads[0].path, "src/lib.rs");
+    assert_eq!(threads[0].line, Some(7));
+    assert_eq!(threads[0].comments[0].author, "bob");
+    assert_eq!(
+        threads[0].comments[0].avatar_url.as_deref(),
+        Some("https://img.test/bob.png")
+    );
+    adapter
+        .resolve_review_thread(
+            &http,
+            &account,
+            "test-token",
+            "acme/demo",
+            3,
+            "PRRT_1",
+            true,
+        )
+        .await
+        .unwrap();
+}

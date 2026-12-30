@@ -15,7 +15,7 @@ use crate::model::{
     ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
     OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
     RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    TimelineEvent, UserOverview, UserProfile,
+    ReviewThread, ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -939,6 +939,93 @@ impl ForgeAdapter for GitlabAdapter {
             .map(|mr| merge_mr(mr, account.id.as_str(), repo_full_name))
             .collect();
         Ok(ItemPage { items, has_more })
+    }
+
+    async fn pull_request_review_threads(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<ReviewThread>, ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!("{base}/merge_requests/{number}/discussions?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let discussions: Vec<GlDiscussion> = response.json().await?;
+        Ok(discussions
+            .into_iter()
+            .filter_map(|discussion| {
+                let position = discussion
+                    .notes
+                    .iter()
+                    .find_map(|note| note.position.as_ref());
+                let resolvable = discussion.notes.iter().any(|note| note.resolvable);
+                if !resolvable && position.is_none() {
+                    return None;
+                }
+                let comments: Vec<ReviewThreadComment> = discussion
+                    .notes
+                    .iter()
+                    .filter(|note| !note.system.unwrap_or(false))
+                    .map(|note| ReviewThreadComment {
+                        author: note.author.username.clone(),
+                        avatar_url: note.author.avatar_url.clone(),
+                        body: note.body.clone(),
+                        created_at: note.created_at,
+                    })
+                    .collect();
+                let resolved = discussion.notes.iter().find_map(|note| note.resolved);
+                let path = position
+                    .and_then(|position| {
+                        position
+                            .new_path
+                            .clone()
+                            .or_else(|| position.old_path.clone())
+                    })
+                    .unwrap_or_default();
+                let line = position.and_then(|position| position.new_line.or(position.old_line));
+                Some(ReviewThread {
+                    id: discussion.id,
+                    path,
+                    line,
+                    resolved,
+                    resolvable,
+                    comments,
+                })
+            })
+            .collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_review_thread(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> Result<(), ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!(
+            "{base}/merge_requests/{number}/discussions/{thread_id}"
+        ))
+        .map_err(|err| ForgeError::Unsupported(format!("invalid discussion URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("resolved", if resolved { "true" } else { "false" });
+        let url = url.to_string();
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&json!({}))
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
     }
 
     async fn pull_request_checks(
@@ -2227,6 +2314,31 @@ struct GlNote {
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
     system: Option<bool>,
+    #[serde(default)]
+    resolvable: bool,
+    #[serde(default)]
+    resolved: Option<bool>,
+    #[serde(default)]
+    position: Option<GlPosition>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GlDiscussion {
+    id: String,
+    #[serde(default)]
+    notes: Vec<GlNote>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GlPosition {
+    #[serde(default)]
+    new_path: Option<String>,
+    #[serde(default)]
+    old_path: Option<String>,
+    #[serde(default)]
+    new_line: Option<u64>,
+    #[serde(default)]
+    old_line: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
