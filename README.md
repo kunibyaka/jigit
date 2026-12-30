@@ -63,6 +63,18 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
+Set `JIGIT_CONFIG_DIR=/some/folder` to keep `accounts.json` and the token
+fallback file in a custom directory (useful for portable installs and tests).
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+1` … `Ctrl+5` | Switch to Dashboard, Repositories, Notifications, Create, Accounts |
+| `Ctrl+R` or `F5` | Refresh all connected accounts |
+| `Ctrl+F` | Focus the search field |
+| `Esc` | Go back from a repository or clear the search |
+
 ## Adding an account
 
 1. Open **Accounts** in the sidebar and choose **GitHub** or **Codeberg**.
@@ -135,7 +147,8 @@ requests.
 - [x] Issue/PR comments, title/body editing, labels, and close/reopen actions
 - [x] Pull request merge with merge-commit, squash, and rebase methods
 - [x] Local git inspection and branch push before opening a PR
-- [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
+- [x] Keyboard shortcuts and isolated config directory override
+- [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 
 ## License
 

@@ -72,6 +72,7 @@ pub struct JigitApp {
     pub view: View,
     pub applied_theme: ThemeMode,
     pub search: String,
+    pub focus_search: bool,
     pub status: Option<(String, bool)>,
     pub workspaces: HashMap<String, Workspace>,
     pub loading: Vec<String>,
@@ -104,6 +105,7 @@ impl JigitApp {
             view,
             applied_theme: ThemeMode::Light,
             search,
+            focus_search: false,
             status: None,
             workspaces: HashMap::new(),
             loading: Vec::new(),
@@ -283,6 +285,41 @@ impl JigitApp {
             self.refresh_all();
         } else {
             ctx.request_repaint_after(AUTO_REFRESH_INTERVAL - elapsed);
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        for (key, view) in [
+            (Key::Num1, View::Dashboard),
+            (Key::Num2, View::Repositories),
+            (Key::Num3, View::Notifications),
+            (Key::Num4, View::Compose),
+            (Key::Num5, View::Accounts),
+        ] {
+            let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
+                self.set_view(view);
+            }
+        }
+        if ctx.input_mut(|input| {
+            input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::R))
+                || input.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::F5))
+        }) {
+            self.refresh_all();
+        }
+        if ctx.input_mut(|input| {
+            input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F))
+        }) {
+            self.focus_search = true;
+        }
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|input| input.key_pressed(Key::Escape)) {
+            if self.view == View::Repository {
+                self.set_view(View::Repositories);
+            } else if !self.search.is_empty() {
+                self.search.clear();
+                self.persist_ui_prefs();
+            }
         }
     }
 
@@ -510,6 +547,7 @@ impl JigitApp {
 impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_events();
+        self.handle_shortcuts(ui.ctx());
         self.maybe_auto_refresh(ui.ctx());
         if self.applied_theme != self.config.theme {
             theme::install(ui.ctx(), self.config.theme);
@@ -683,11 +721,21 @@ impl JigitApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.add(theme::primary_button(p, "New")).clicked() {
+                                    if ui
+                                        .add(theme::primary_button(p, "New"))
+                                        .on_hover_text("Create an issue or pull request (Ctrl+4)")
+                                        .clicked()
+                                    {
                                         self.compose.mode = compose::ComposeMode::Issue;
                                         self.set_view(View::Compose);
                                     }
-                                    if ui.add(theme::subtle_button(p, "Refresh")).clicked() {
+                                    if ui
+                                        .add(theme::subtle_button(p, "Refresh"))
+                                        .on_hover_text(
+                                            "Refresh all connected accounts (Ctrl+R or F5)",
+                                        )
+                                        .clicked()
+                                    {
                                         self.refresh_all();
                                     }
                                     let search = ui
@@ -696,7 +744,14 @@ impl JigitApp {
                                                 .hint_text("Search…")
                                                 .desired_width(200.0),
                                         )
-                                        .accessible_name("Search repositories and notifications");
+                                        .accessible_name("Search repositories and notifications")
+                                        .on_hover_text(
+                                            "Search repositories and notifications (Ctrl+F)",
+                                        );
+                                    if self.focus_search {
+                                        search.request_focus();
+                                        self.focus_search = false;
+                                    }
                                     if search.changed()
                                         && !self.search.is_empty()
                                         && self.view != View::Notifications
@@ -768,6 +823,19 @@ fn nav_item(
             .stroke(egui::Stroke::NONE)
             .corner_radius(5.0),
     );
+    let hint = match label {
+        "Dashboard" => "Ctrl+1",
+        "Repositories" => "Ctrl+2",
+        "Notifications" => "Ctrl+3",
+        "Create" => "Ctrl+4",
+        "Accounts" => "Ctrl+5",
+        _ => "",
+    };
+    let response = if hint.is_empty() {
+        response
+    } else {
+        response.on_hover_text(format!("{label} ({hint})"))
+    };
     if let Some(badge_text) = badge {
         let pos = response.rect.right_center() + egui::vec2(-14.0, 0.0);
         ui.painter().circle_filled(pos, 9.0, p.gold);

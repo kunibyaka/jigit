@@ -89,6 +89,10 @@ impl AppConfig {
 }
 
 fn config_dir() -> Result<PathBuf, StorageError> {
+    // Portable installs and tests can redirect all state to an explicit folder.
+    if let Some(dir) = std::env::var_os("JIGIT_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
     dirs::config_dir()
         .map(|dir| dir.join("jigit"))
         .ok_or(StorageError::NoConfigDir)

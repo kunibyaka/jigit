@@ -183,6 +183,16 @@ fn blend_pixel(canvas: &mut RgbaImage, x: u32, y: u32, src: [u8; 4]) {
 }
 
 fn harness() -> egui_kittest::Harness<'static, JigitApp> {
+    // Keep the smoke test away from the real user configuration directory.
+    if std::env::var_os("JIGIT_CONFIG_DIR").is_none() {
+        let dir = std::env::temp_dir().join(format!("jigit-ui-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: this integration test binary contains a single test, and the
+        // variable is set before any application state is created.
+        unsafe {
+            std::env::set_var("JIGIT_CONFIG_DIR", &dir);
+        }
+    }
     HarnessBuilder::default()
         .with_size([WIDTH, HEIGHT])
         .renderer(CpuRenderer::default())
@@ -269,4 +279,16 @@ fn all_views_render_with_demo_data() {
     h.run();
     let dark = h.render().expect("render dark dashboard");
     maybe_save(&dark, "dashboard-dark.png");
+
+    drop(h);
+    if let Some(dir) = std::env::var_os("JIGIT_CONFIG_DIR") {
+        let path = PathBuf::from(dir);
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("jigit-ui-test-"))
+        {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
 }
