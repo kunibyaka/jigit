@@ -676,7 +676,7 @@ pub fn user_overview(account: &Account, username: &str) -> UserOverview {
         let count = if cell % 100 < quiet_chance {
             0
         } else {
-            1 + (cell % 9) as u32
+            1 + (cell % 13) as u32 + if cell % 23 == 0 { 10 } else { 0 }
         };
         activity.push(ActivityDay { date, count });
     }

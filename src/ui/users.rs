@@ -393,9 +393,15 @@ fn profile_card(
                 .take(2)
                 .collect::<String>()
                 .to_uppercase();
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
-            super::avatars::paint_avatar(ui, rect, p, &initials, forge, avatar_texture, 9.0, 17.0);
-            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(84.0), egui::Sense::hover());
+            super::avatars::paint_avatar(ui, rect, p, &initials, forge, avatar_texture, 16.0, 30.0);
+            let _ = ui.painter().rect_stroke(
+                rect.expand(3.0),
+                19.0,
+                egui::Stroke::new(1.5, p.brand),
+                egui::StrokeKind::Outside,
+            );
+            ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new(
@@ -446,32 +452,33 @@ fn profile_card(
     });
 }
 
-fn activity_color(p: &Palette, count: u32, max: u32) -> Color32 {
-    if count == 0 {
-        return p.border;
-    }
-    if max <= 1 {
-        return p.brand;
-    }
-    let level = ((u64::from(count) * 4).div_ceil(u64::from(max))).min(4) as u32;
-    level_color(p, level)
-}
-
-fn level_color(p: &Palette, level: u32) -> Color32 {
+fn activity_level_color(p: &Palette, level: u32) -> Color32 {
     match level {
-        0 => p.border,
-        1 => p.brand_soft,
-        2 => p.brand,
-        3 => p.brand_strong,
+        0 => super::lerp_color(p.panel, p.border, 0.55),
+        1 => super::lerp_color(p.border, p.brand, 0.35),
+        2 => super::lerp_color(p.border, p.brand, 0.65),
+        3 => p.brand,
+        4 => p.brand_strong,
         _ => p.gold,
     }
+}
+
+fn activity_color(p: &Palette, count: u32) -> Color32 {
+    let level = match count {
+        0 => 0,
+        1..=2 => 1,
+        3..=5 => 2,
+        6..=9 => 3,
+        10..=19 => 4,
+        _ => 5,
+    };
+    activity_level_color(p, level)
 }
 
 pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[ActivityDay]) {
     let counts: HashMap<NaiveDate, u32> =
         activity.iter().map(|day| (day.date, day.count)).collect();
     let total: u32 = activity.iter().map(|day| day.count).sum();
-    let max = activity.iter().map(|day| day.count).max().unwrap_or(0);
     card(ui, p, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Activity").strong().color(p.text));
@@ -512,7 +519,7 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
                                 let (rect, response) =
                                     ui.allocate_exact_size(Vec2::splat(cell), egui::Sense::hover());
                                 ui.painter()
-                                    .rect_filled(rect, 2.0, activity_color(p, count, max));
+                                    .rect_filled(rect, 2.0, activity_color(p, count));
                                 let _ = response.on_hover_text(format!(
                                     "{}: {} event(s)",
                                     date.format("%Y-%m-%d"),
@@ -526,9 +533,10 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Less").small().color(p.muted));
-            for level in 0..=4 {
+            for level in 0..=5 {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(11.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, level_color(p, level));
+                ui.painter()
+                    .rect_filled(rect, 2.0, activity_level_color(p, level));
             }
             ui.label(RichText::new("More").small().color(p.muted));
         });

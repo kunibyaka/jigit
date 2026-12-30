@@ -45,7 +45,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     repos.sort_by_key(|repo| std::cmp::Reverse(repo.updated_at));
 
     let total_width = ui.available_width();
-    let left_width = 292.0;
+    let left_width = 304.0;
     let right_width = (total_width - left_width - 58.0).max(320.0);
     ui.horizontal_top(|ui| {
         // Left profile column.
@@ -249,7 +249,7 @@ fn profile_card(
         .inner_margin(egui::Margin::symmetric(16, 16))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(136.0), egui::Sense::hover());
                 super::avatars::paint_avatar(
                     ui,
                     rect,
@@ -257,10 +257,16 @@ fn profile_card(
                     &account.initials(),
                     &account.forge,
                     avatar_texture,
-                    12.0,
-                    30.0,
+                    20.0,
+                    46.0,
                 );
-                ui.add_space(10.0);
+                let _ = ui.painter().rect_stroke(
+                    rect.expand(3.0),
+                    23.0,
+                    egui::Stroke::new(1.5, p.brand),
+                    egui::StrokeKind::Outside,
+                );
+                ui.add_space(12.0);
                 ui.label(
                     RichText::new(
                         profile
@@ -268,7 +274,7 @@ fn profile_card(
                             .filter(|name| !name.trim().is_empty())
                             .unwrap_or_else(|| account.label()),
                     )
-                    .size(19.0)
+                    .size(21.0)
                     .strong()
                     .color(p.text),
                 );

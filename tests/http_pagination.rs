@@ -1350,6 +1350,11 @@ async fn forgejo_repo_overview_loads_code_page_data() {
     let base = serve(|request| {
         if request.starts_with("GET /api/v1/repos/alice/demo/branches") {
             json_response(r#"[{"name":"main"}]"#, "")
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/contents/README.md") {
+            json_response(
+                r#"{"name":"README.md","path":"README.md","type":"file","size":6,"encoding":"base64","content":"IyBIZWxsbw==","html_url":"https://codeberg.org/alice/demo/src/branch/main/README.md"}"#,
+                "",
+            )
         } else if request.starts_with("GET /api/v1/repos/alice/demo/contents") {
             json_response(
                 r#"[{"name":"src","path":"src","type":"dir","html_url":"https://codeberg.org/alice/demo/src/branch/main/src"},{"name":"README.md","path":"README.md","type":"file","size":42,"html_url":"https://codeberg.org/alice/demo/src/branch/main/README.md"}]"#,

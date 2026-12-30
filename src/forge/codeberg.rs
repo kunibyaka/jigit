@@ -346,25 +346,43 @@ impl ForgeAdapter for CodebergAdapter {
         };
 
         let readme = if path.is_empty() {
-            let mut readme_url = reqwest::Url::parse(&format!("{repo_url}/readme"))
-                .map_err(|err| ForgeError::Unsupported(format!("invalid readme URL: {err}")))?;
-            readme_url.query_pairs_mut().append_pair("ref", branch);
-            match send_with_retry(|| self.request(http, Method::GET, readme_url.to_string(), token))
-                .await
-            {
-                Ok(response) => match response.json::<CbReadme>().await {
-                    Ok(raw) => raw.content.and_then(|content| {
-                        decode_readme_content(&content, raw.encoding.as_deref()).map(|text| {
-                            RepoReadme {
-                                path: raw.path,
-                                content: text,
-                                html_url: raw.html_url,
-                            }
-                        })
-                    }),
-                    Err(_) => None,
-                },
-                Err(_) => None,
+            let readme_name = entries
+                .iter()
+                .find(|entry| {
+                    !entry.is_dir && entry.name.to_ascii_lowercase().starts_with("readme")
+                })
+                .map(|entry| entry.name.clone());
+            match readme_name {
+                Some(readme_name) => {
+                    let mut readme_url = reqwest::Url::parse(&format!("{repo_url}/contents"))
+                        .map_err(|err| {
+                            ForgeError::Unsupported(format!("invalid readme URL: {err}"))
+                        })?;
+                    if let Ok(mut segments) = readme_url.path_segments_mut() {
+                        segments.push(&readme_name);
+                    }
+                    readme_url.query_pairs_mut().append_pair("ref", branch);
+                    match send_with_retry(|| {
+                        self.request(http, Method::GET, readme_url.to_string(), token)
+                    })
+                    .await
+                    {
+                        Ok(response) => match response.json::<CbContentEntry>().await {
+                            Ok(raw) => raw.content.and_then(|content| {
+                                decode_readme_content(&content, raw.encoding.as_deref()).map(
+                                    |text| RepoReadme {
+                                        path: raw.path,
+                                        content: text,
+                                        html_url: raw.html_url,
+                                    },
+                                )
+                            }),
+                            Err(_) => None,
+                        },
+                        Err(_) => None,
+                    }
+                }
+                None => None,
             }
         } else {
             None
@@ -1231,6 +1249,10 @@ struct CbContentEntry {
     size: Option<u64>,
     #[serde(default)]
     html_url: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    encoding: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1251,16 +1273,6 @@ struct CbCommitInner {
 struct CbCommitAuthor {
     name: String,
     date: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CbReadme {
-    path: String,
-    content: Option<String>,
-    #[serde(default)]
-    encoding: Option<String>,
-    #[serde(default)]
-    html_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
