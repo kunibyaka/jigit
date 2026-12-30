@@ -2,7 +2,7 @@
 
 use jigit::forge::{ForgeAdapter, github::GithubAdapter, gitlab::GitlabAdapter};
 use jigit::model::{Account, ForgeKind, ItemState};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -237,4 +237,51 @@ async fn github_verify_reports_classic_token_scopes() {
         user.token_scopes,
         vec!["repo", "read:user", "notifications"]
     );
+}
+
+#[tokio::test]
+async fn gitlab_uploads_release_asset_as_release_link() {
+    let put_body = Arc::new(Mutex::new(String::new()));
+    let put_body_server = Arc::clone(&put_body);
+    let base = serve(move |request| {
+        if request.starts_with("POST /api/v4/projects/group%2Fproject/uploads") {
+            assert!(request.contains("name=\"file\""));
+            assert!(request.contains("filename=\"tool.bin\""));
+            json_response(r#"{"alt":"tool.bin","url":"/uploads/abc/tool.bin","full_path":"/group/project/uploads/abc/tool.bin","markdown":"[tool.bin](/uploads/abc/tool.bin)"}"#)
+        } else if request.starts_with("GET /api/v4/projects/group%2Fproject/releases/v1.0") {
+            json_response(
+                r#"{"tag_name":"v1.0","name":"v1.0","description":"notes","assets":{"links":[{"name":"old.bin","url":"http://gitlab.test/group/project/uploads/old/old.bin","link_type":"package"}]}}"#,
+            )
+        } else if request.starts_with("PUT /api/v4/projects/group%2Fproject/releases/v1.0") {
+            *put_body_server.lock().unwrap() = request.clone();
+            json_response(
+                r#"{"tag_name":"v1.0","name":"v1.0","description":"notes","assets":{"links":[{"name":"tool.bin","url":"http://gitlab.test/group/project/uploads/abc/tool.bin","link_type":"package"}]}}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+    adapter
+        .upload_release_asset(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            "v1.0",
+            "tool.bin",
+            b"binary-data".to_vec(),
+        )
+        .await
+        .unwrap();
+    let body = put_body.lock().unwrap().clone();
+    assert!(
+        body.contains("old.bin"),
+        "existing release links must be preserved"
+    );
+    assert!(body.contains("tool.bin"));
+    assert!(body.contains("/group/project/uploads/abc/tool.bin"));
 }

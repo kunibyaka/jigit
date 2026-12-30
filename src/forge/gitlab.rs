@@ -1597,6 +1597,61 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(())
     }
 
+    async fn upload_release_asset(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+        asset_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let upload_url = format!("{base}/uploads");
+        let response = send_mutation_with_retry(|| {
+            let form = reqwest::multipart::Form::new().part(
+                "file",
+                reqwest::multipart::Part::bytes(bytes.clone()).file_name(asset_name.to_owned()),
+            );
+            self.request(http, Method::POST, upload_url.clone(), token)
+                .multipart(form)
+        })
+        .await?;
+        let upload: GlUpload = response.json().await?;
+        let asset_url = format!("{}{}", account.web_base(), upload.full_path);
+        let release_url = format!("{base}/releases/{}", encode_component(release_id));
+        let existing_response =
+            send_with_retry(|| self.request(http, Method::GET, release_url.clone(), token)).await?;
+        let existing: GlRelease = existing_response.json().await?;
+        let mut links: Vec<serde_json::Value> = existing
+            .assets
+            .map(|assets| assets.links)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|link| {
+                json!({
+                    "name": link.name,
+                    "url": link.url,
+                    "link_type": link.link_type.unwrap_or_else(|| "other".to_owned()),
+                })
+            })
+            .collect();
+        links.push(json!({
+            "name": asset_name,
+            "url": asset_url,
+            "link_type": "package",
+        }));
+        let payload = json!({ "assets": { "links": links } });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, release_url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn is_repo_starred(
         &self,
         _http: &Client,
@@ -1958,6 +2013,11 @@ fn merge_release(release: GlRelease, project_base: &str, account: &Account) -> R
             "{project_base}/repository/archive.tar.gz?sha={tag}"
         )),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct GlUpload {
+    full_path: String,
 }
 
 #[derive(Debug, Deserialize)]
