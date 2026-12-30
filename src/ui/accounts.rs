@@ -187,7 +187,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(6.0);
         ui.label(
             RichText::new(
-                "GitHub: fine-grained PAT with metadata, issues and pull requests access. \
+                "GitHub: classic PAT with repo, read:user and notifications (fine-grained PATs work for repos/issues/PRs but GitHub does not allow them to read notifications). \
                  Codeberg: token with read:user, read:repository, read:notification and write scopes.",
             )
             .small()

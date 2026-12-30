@@ -111,8 +111,11 @@ is under **Manage accounts** at the bottom of the sidebar.
    **Manage accounts** at the bottom of the sidebar, then choose **GitHub** or
    **Codeberg**.
 2. Paste a personal access token:
-   - GitHub: fine-grained token with `Read access to metadata` plus the
-     `Issues` and `Pull requests` scopes as needed.
+   - GitHub: **classic** PAT with `repo`, `read:user`, and `notifications`
+     scopes (`public_repo` instead of `repo` for public-only access).
+     Fine-grained PATs work for repositories, issues, and pull requests, but
+     GitHub's Notifications API does not accept them — Jigit will sync the
+     repositories and show a clear notification warning instead.
    - Codeberg: token with `read:user`, `read:repository`, `read:notification`,
      and `write:issue` / `write:pull` for write actions.
 3. Click **Verify & save**. Jigit calls the forge's `/user` endpoint to resolve

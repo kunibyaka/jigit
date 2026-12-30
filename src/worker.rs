@@ -390,6 +390,18 @@ fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError
     })
 }
 
+fn notification_warning(forge: &ForgeKind, error: &str) -> String {
+    let text = error.to_string();
+    if forge.as_str() == ForgeKind::GITHUB
+        && text.contains("403")
+        && (text.contains("Resource not accessible") || text.contains("notifications"))
+    {
+        "GitHub notifications need a classic personal access token with the `notifications` (or `repo`) scope; fine-grained PATs are not accepted by GitHub's notifications API. Repositories synced normally.".to_owned()
+    } else {
+        format!("notifications could not be loaded: {text}")
+    }
+}
+
 async fn handle_command(
     command: Command,
     registry: &ForgeRegistry,
@@ -497,7 +509,7 @@ async fn handle_command(
                     match adapter.list_notifications(http, &account, &token).await {
                         Ok(notifications) => notifications,
                         Err(err) => {
-                            warnings.push(format!("notifications could not be loaded: {err}"));
+                            warnings.push(notification_warning(&account.forge, &err.to_string()));
                             Vec::new()
                         }
                     }
@@ -956,5 +968,25 @@ async fn handle_command(
             let result = tokens.delete(&account_id).map_err(|e| e.to_string());
             Event::AccountDeleted { account_id, result }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fine_grained_github_notification_error_gets_a_clear_hint() {
+        let error =
+            r#"forge returned 403: {"message":"Resource not accessible by personal access token"}"#;
+        let github = ForgeKind::from(ForgeKind::GITHUB);
+        let message = notification_warning(&github, error);
+        assert!(message.contains("classic personal access token"));
+        assert!(message.contains("fine-grained"));
+        assert!(!message.contains("Resource not accessible"));
+
+        let codeberg = ForgeKind::from(ForgeKind::CODEBERG);
+        let message = notification_warning(&codeberg, "forge returned 500: boom");
+        assert!(message.contains("notifications could not be loaded"));
     }
 }
