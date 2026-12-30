@@ -83,9 +83,10 @@ palettes (see [DESIGN.md](DESIGN.md)).
   **Copy link** (or `Ctrl+Shift+C`) copies the current repository URL to the
   clipboard.
 - **In-app commit history and diff viewer.** The **Commits** tab lists the
-  repository history with author avatars, short SHAs, messages, and dates,
-  loading further pages with **Load more commits** until the full history is
-  loaded. Clicking a commit anywhere (latest commit bar, file table, or commit
+  repository history with author avatars, short SHAs, messages, dates, and an
+  inline diff preview under every commit (changed files, stats, and colored
+  hunk lines), loading further pages with **Load more commits** until the full
+  history is loaded. Clicking a commit anywhere (latest commit bar, file table, or commit
   list) opens an in-app diff instead of a browser page: commit message, author,
   date, additions/deletions, and per-file diffs with colored `+`/`-`/`@@`
   lines, status badges, renamed-file paths, truncation notice for huge diffs,
@@ -101,7 +102,10 @@ palettes (see [DESIGN.md](DESIGN.md)).
   page listing their public repositories — this works for both users and
   organizations. The **Releases** tab renders Markdown release notes with
   working in-app links and lists downloadable assets plus source ZIP/TAR
-  archives, saving downloads to the system Downloads folder. Track any repository to follow its issues
+  archives as full-width clickable rows, saving downloads to the system Downloads
+  folder. A dedicated **Downloads** tab shows active progress, completed files
+  (with Open file / Show folder), failed downloads with Retry, and Clear
+  finished. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
   **Last updates** (sortable by update time, name, stars, or forks; metadata
   and the latest commit for tracked repositories outside your own account list
@@ -157,12 +161,20 @@ or all defaults can be restored).
 
 | Default shortcut | Action |
 | --- | --- |
-| `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates |
+| `Ctrl+1` … `Ctrl+7` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates, Downloads |
 | `Ctrl+,` | Open Settings |
 | `Ctrl+R` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
 | `Ctrl+Shift+C` | Copy the current repository link |
 | `Esc` | Go back inside a repository / clear the search |
+
+### Vim mode
+
+Enable **Settings → Navigation → Enable Vim mode** for Vim-style scrolling
+when no text field is focused: `j`/`k` down/up, `h`/`l` left/right, `gg` top,
+`G` bottom, `Ctrl+D`/`Ctrl+U` half-page, and `Ctrl+F`/`Ctrl+B` page. The single
+contextual **< Back** button in the repository header does the same thing as
+the Back shortcut / `Esc` everywhere.
 
 Creating issues/PRs uses **New** in the top bar; themes and keybindings live
 under **Settings**, and account management is under **Manage accounts** at the

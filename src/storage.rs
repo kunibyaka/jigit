@@ -36,6 +36,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub keybindings: KeyBindings,
     #[serde(default)]
+    pub vim_mode: bool,
+    #[serde(default)]
     pub demo_enabled: bool,
     #[serde(default)]
     pub ui: UiPrefs,
@@ -243,6 +245,7 @@ mod tests {
             accounts: vec![account.clone()],
             theme: ThemeMode::Dark,
             keybindings,
+            vim_mode: true,
             demo_enabled: true,
             ui: UiPrefs {
                 view: "notifications".into(),
@@ -263,6 +266,7 @@ mod tests {
         assert_eq!(decoded.accounts.len(), 1);
         assert_eq!(decoded.accounts[0].id, account.id);
         assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert!(decoded.vim_mode);
         assert_eq!(
             decoded
                 .keybindings

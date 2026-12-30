@@ -3,7 +3,7 @@
 use super::JigitApp;
 use super::widgets::{
     badge, card, clickable_name, clickable_name_colored, clickable_name_sized, forge_dot,
-    link_button, state_badge, status_line,
+    full_row_button, link_button, state_badge, status_line,
 };
 use crate::demo;
 use crate::model::{
@@ -185,6 +185,9 @@ pub struct RepositoryState {
     pub pull_more_errors: HashMap<String, String>,
     pub issue_filters: ItemFilters,
     pub pull_filters: ItemFilters,
+    pub commit_details: HashMap<String, CommitDetail>,
+    pub commit_detail_loading: Vec<String>,
+    pub commit_detail_errors: HashMap<String, String>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
     pub pulls: HashMap<String, Vec<PullRequest>>,
@@ -273,6 +276,9 @@ impl RepositoryState {
         self.pull_more_errors.clear();
         self.issue_filters = ItemFilters::default();
         self.pull_filters = ItemFilters::default();
+        self.commit_details.clear();
+        self.commit_detail_loading.clear();
+        self.commit_detail_errors.clear();
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -331,6 +337,13 @@ impl RepositoryState {
         self.pull_loading_more.retain(|entry| entry != key);
         self.issue_more_errors.remove(key);
         self.pull_more_errors.remove(key);
+        let detail_prefix = format!("{key}::detail::");
+        self.commit_details
+            .retain(|entry, _| !entry.starts_with(&detail_prefix));
+        self.commit_detail_loading
+            .retain(|entry| !entry.starts_with(&detail_prefix));
+        self.commit_detail_errors
+            .retain(|entry, _| !entry.starts_with(&detail_prefix));
         if self
             .commit_list
             .as_ref()
@@ -488,6 +501,11 @@ impl JigitApp {
         }
         if self.repository_view.browser.file_path.is_some() {
             self.clear_repo_file();
+            return true;
+        }
+        if self.repository_view.selected_item.is_some() {
+            self.repository_view.selected_item = None;
+            self.repository_view.reset_item_forms();
             return true;
         }
         if !self.repository_view.browser.path.is_empty() {
@@ -836,6 +854,23 @@ impl JigitApp {
         if repo_items_key(&selection.account_id, &selection.full_name) != key {
             return;
         }
+        let cache_key = commit_detail_cache_key(&key, &sha);
+        self.repository_view
+            .commit_detail_loading
+            .retain(|entry| entry != &cache_key);
+        match &result {
+            Ok(detail) => {
+                self.repository_view.commit_detail_errors.remove(&cache_key);
+                self.repository_view
+                    .commit_details
+                    .insert(cache_key, detail.clone());
+            }
+            Err(err) => {
+                self.repository_view
+                    .commit_detail_errors
+                    .insert(cache_key, err.clone());
+            }
+        }
         let Some(state) = self.repository_view.commit_detail.as_mut() else {
             return;
         };
@@ -852,6 +887,53 @@ impl JigitApp {
                 state.detail = None;
                 state.error = Some(err);
             }
+        }
+    }
+
+    pub fn ensure_commit_list_details(&mut self, commits: &[RepoCommit]) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            for commit in commits {
+                let cache_key = commit_detail_cache_key(&repo_key, &commit.sha);
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    self.repository_view.commit_details.entry(cache_key)
+                {
+                    let detail = demo::commit_detail(&account, &selection.full_name, &commit.sha);
+                    slot.insert(detail);
+                }
+            }
+            return;
+        }
+        for commit in commits {
+            let cache_key = commit_detail_cache_key(&repo_key, &commit.sha);
+            if self.repository_view.commit_details.contains_key(&cache_key)
+                || self
+                    .repository_view
+                    .commit_detail_loading
+                    .contains(&cache_key)
+                || self
+                    .repository_view
+                    .commit_detail_errors
+                    .contains_key(&cache_key)
+            {
+                continue;
+            }
+            self.repository_view.commit_detail_loading.push(cache_key);
+            self.worker.send(Command::LoadCommitDetail {
+                account: account.clone(),
+                repo: selection.full_name.clone(),
+                sha: commit.sha.clone(),
+            });
         }
     }
 
@@ -2206,8 +2288,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.label(RichText::new("No repository selected.").color(p.muted));
         });
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Back to repositories")).clicked() {
-            app.set_view(super::View::Repositories);
+        if ui.add(subtle_button(p, "< Back")).clicked() {
+            app.go_back();
         }
         return;
     };
@@ -2595,6 +2677,10 @@ fn browser_overview(
     }
 }
 
+fn commit_detail_cache_key(repo_key: &str, sha: &str) -> String {
+    format!("{repo_key}::detail::{sha}")
+}
+
 fn commit_count_cache_key(repo_key: &str, branch: &str) -> String {
     format!("{repo_key}::count::{branch}")
 }
@@ -2699,12 +2785,7 @@ fn commit_avatar(
 }
 
 fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_path: &str) {
-    ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "< Back to files")).clicked() {
-            app.close_repo_file();
-        }
-        ui.label(RichText::new(file_path).strong().color(p.text));
-    });
+    ui.label(RichText::new(file_path).size(17.0).strong().color(p.text));
     ui.add_space(8.0);
 
     if let Some(error) = app.repository_view.browser.file_error.clone() {
@@ -3227,60 +3308,43 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     );
                 }
                 for asset in &release.assets {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&asset.name).monospace().small().color(p.text));
-                        ui.label(
-                            RichText::new(format_size(asset.size))
-                                .small()
-                                .color(p.muted),
-                        );
-                        if let Some(downloads) = asset.download_count {
-                            ui.label(
-                                RichText::new(format!("{downloads} downloads"))
-                                    .small()
-                                    .color(p.muted),
-                            );
+                    let meta = match asset.download_count {
+                        Some(downloads) => {
+                            format!("{} · {downloads} downloads", format_size(asset.size))
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !asset.download_url.is_empty()
-                                && ui
-                                    .add(subtle_button(p, "Download"))
-                                    .on_hover_text("Download asset into your Downloads folder")
-                                    .clicked()
-                            {
-                                app.download_release_asset(&asset.download_url, &asset.name);
-                            }
-                        });
-                    });
+                        None => format_size(asset.size),
+                    };
+                    if !asset.download_url.is_empty()
+                        && full_row_button(ui, p, &asset.name, &meta, "Download")
+                            .on_hover_text("Download asset into your Downloads folder")
+                            .clicked()
+                    {
+                        app.download_release_asset(&asset.download_url, &asset.name);
+                    }
+                    ui.add_space(4.0);
                 }
                 let source_repo = repo_name
                     .rsplit('/')
                     .next()
                     .unwrap_or(&repo_name)
                     .to_owned();
-                if release.source_zip.is_some() || release.source_tar.is_some() {
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(url) = &release.source_zip {
-                            let filename = format!("{source_repo}-{}.zip", release.tag);
-                            if ui
-                                .add(subtle_button(p, "Source ZIP"))
-                                .on_hover_text(format!("Download {filename}"))
-                                .clicked()
-                            {
-                                app.download_release_asset(url, &filename);
-                            }
-                        }
-                        if let Some(url) = &release.source_tar {
-                            let filename = format!("{source_repo}-{}.tar.gz", release.tag);
-                            if ui
-                                .add(subtle_button(p, "Source TAR.GZ"))
-                                .on_hover_text(format!("Download {filename}"))
-                                .clicked()
-                            {
-                                app.download_release_asset(url, &filename);
-                            }
-                        }
-                    });
+                if let Some(url) = &release.source_zip {
+                    let filename = format!("{source_repo}-{}.zip", release.tag);
+                    if full_row_button(ui, p, &filename, "Source archive (ZIP)", "Download")
+                        .clicked()
+                    {
+                        app.download_release_asset(url, &filename);
+                    }
+                    ui.add_space(4.0);
+                }
+                if let Some(url) = &release.source_tar {
+                    let filename = format!("{source_repo}-{}.tar.gz", release.tag);
+                    if full_row_button(ui, p, &filename, "Source archive (TAR.GZ)", "Download")
+                        .clicked()
+                    {
+                        app.download_release_asset(url, &filename);
+                    }
+                    ui.add_space(4.0);
                 }
             });
     }
@@ -3301,6 +3365,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(list) = app.repository_view.commit_list.clone() else {
         return;
     };
+    app.ensure_commit_list_details(&list.commits);
     if list.loading && list.commits.is_empty() {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
@@ -3396,14 +3461,36 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(subtle_button(p, "View diff"))
-                        .on_hover_text("Inspect this commit's changed files inside Jigit")
+                        .add(subtle_button(p, "Full diff"))
+                        .on_hover_text("Open the full commit diff page")
                         .clicked()
                     {
                         app.open_commit_detail(commit.sha.clone());
                     }
                 });
             });
+            let detail_key = commit_detail_cache_key(key, &commit.sha);
+            if let Some(detail) = app.repository_view.commit_details.get(&detail_key).cloned() {
+                ui.add_space(4.0);
+                inline_commit_diff(ui, p, &detail);
+            } else if app
+                .repository_view
+                .commit_detail_loading
+                .iter()
+                .any(|entry| entry == &detail_key)
+            {
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    ui.spinner();
+                    ui.label(RichText::new("Loading diff...").small().color(p.muted));
+                });
+            } else if let Some(error) = app.repository_view.commit_detail_errors.get(&detail_key) {
+                ui.label(
+                    RichText::new(format!("Diff unavailable: {error}"))
+                        .small()
+                        .color(p.muted),
+                );
+            }
         }
     });
     ui.add_space(8.0);
@@ -3474,18 +3561,9 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .map(|selection| app.forge_for(&selection.account_id))
         .unwrap_or_else(|| ForgeKind::GITHUB.into());
     let short: String = sha.chars().take(7).collect();
-    let mut go_back = false;
     let mut retry = false;
     let mut open_owner: Option<String> = None;
-    let previous_tab = app.repository_view.page_tab.label();
     ui.horizontal(|ui| {
-        if ui
-            .add(subtle_button(p, format!("< Back to {previous_tab}")))
-            .on_hover_text("Return to the previous repository view")
-            .clicked()
-        {
-            go_back = true;
-        }
         ui.label(RichText::new("Commit").size(18.0).strong().color(p.text));
         badge(ui, p, &short, p.canvas, p.muted);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3494,10 +3572,6 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
     });
-    if go_back {
-        app.close_commit_detail();
-        return;
-    }
     ui.add_space(10.0);
     if let Some(err) = error {
         status_line(ui, p, &format!("Could not load commit: {err}"), true);
@@ -3683,6 +3757,122 @@ fn diff_status_badge(ui: &mut egui::Ui, p: &Palette, status: &str) {
         other => (other, p.canvas, p.muted),
     };
     badge(ui, p, label, bg, fg);
+}
+
+fn inline_commit_diff(ui: &mut egui::Ui, p: &Palette, detail: &CommitDetail) {
+    if detail.files.is_empty() {
+        ui.label(
+            RichText::new("No changed files listed for this commit.")
+                .small()
+                .color(p.muted),
+        );
+        return;
+    }
+    egui::Frame::default()
+        .fill(p.field_bg)
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut remaining = 14_usize;
+            for (file_index, file) in detail.files.iter().enumerate() {
+                if remaining == 0 {
+                    break;
+                }
+                if file_index > 0 {
+                    ui.add_space(4.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&file.path)
+                            .monospace()
+                            .small()
+                            .strong()
+                            .color(p.text),
+                    );
+                    diff_status_badge(ui, p, &file.status);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if file.additions > 0 {
+                            ui.label(
+                                RichText::new(format!("+{}", file.additions))
+                                    .small()
+                                    .color(p.success),
+                            );
+                        }
+                        if file.deletions > 0 {
+                            ui.label(
+                                RichText::new(format!("-{}", file.deletions))
+                                    .small()
+                                    .color(p.danger),
+                            );
+                        }
+                    });
+                });
+                let Some(patch) = &file.patch else {
+                    ui.label(
+                        RichText::new("No textual diff (binary or omitted).")
+                            .small()
+                            .color(p.muted),
+                    );
+                    remaining = remaining.saturating_sub(1);
+                    continue;
+                };
+                let lines: Vec<&str> = patch.lines().collect();
+                let take = lines.len().min(remaining);
+                for line in lines.iter().take(take) {
+                    let (bg, fg) = if line.starts_with("@@") {
+                        (Some(p.brand_soft), p.brand_strong)
+                    } else if line.starts_with('+') {
+                        (Some(p.success_soft), p.success)
+                    } else if line.starts_with('-') {
+                        (Some(p.danger_soft), p.danger)
+                    } else {
+                        (None, p.text)
+                    };
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 17.0),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter_at(rect);
+                    if let Some(bg) = bg {
+                        painter.rect_filled(rect, 0.0, bg);
+                    }
+                    let display = if line.chars().count() > 150 {
+                        format!("{}…", line.chars().take(149).collect::<String>())
+                    } else {
+                        (*line).to_owned()
+                    };
+                    painter.text(
+                        egui::pos2(rect.left() + 6.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        display,
+                        egui::FontId::monospace(11.0),
+                        fg,
+                    );
+                }
+                remaining = remaining.saturating_sub(take);
+                if lines.len() > take {
+                    ui.label(
+                        RichText::new(format!(
+                            "… {} more lines — click Full diff to see all",
+                            lines.len() - take
+                        ))
+                        .small()
+                        .color(p.muted),
+                    );
+                }
+            }
+            if detail.files.len() > 3 && remaining == 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "… and {} more changed files — click Full diff",
+                        detail.files.len() - 3
+                    ))
+                    .small()
+                    .color(p.muted),
+                );
+            }
+        });
 }
 
 fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
@@ -4962,17 +5152,10 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
 }
 
 fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue) {
-    ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "< Back to issues")).clicked() {
-            app.repository_view.selected_item = None;
-            app.repository_view.reset_item_forms();
-            return;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, "Open on forge", &issue.html_url);
-        });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        link_button(ui, p, "Open on forge", &issue.html_url);
     });
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let forge = app.forge_for(&issue.account_id);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
@@ -5317,20 +5500,10 @@ fn more_items_footer(
 }
 
 fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &PullRequest) {
-    ui.horizontal(|ui| {
-        if ui
-            .add(subtle_button(p, "< Back to pull requests"))
-            .clicked()
-        {
-            app.repository_view.selected_item = None;
-            app.repository_view.reset_item_forms();
-            return;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, "Open on forge", &pull.html_url);
-        });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        link_button(ui, p, "Open on forge", &pull.html_url);
     });
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let forge = app.forge_for(&pull.account_id);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());

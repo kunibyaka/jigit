@@ -13,6 +13,7 @@ pub enum ShortcutAction {
     PullRequests,
     Notifications,
     LastUpdates,
+    Downloads,
     Settings,
     Refresh,
     Search,
@@ -21,13 +22,14 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Dashboard,
         Self::Repositories,
         Self::Issues,
         Self::PullRequests,
         Self::Notifications,
         Self::LastUpdates,
+        Self::Downloads,
         Self::Settings,
         Self::Refresh,
         Self::Search,
@@ -43,6 +45,7 @@ impl ShortcutAction {
             Self::PullRequests => "Open Pull requests",
             Self::Notifications => "Open Notifications",
             Self::LastUpdates => "Open Last updates",
+            Self::Downloads => "Open Downloads",
             Self::Settings => "Open Settings",
             Self::Refresh => "Refresh all accounts",
             Self::Search => "Focus search",
@@ -59,6 +62,7 @@ impl ShortcutAction {
             Self::PullRequests => "Ctrl+4",
             Self::Notifications => "Ctrl+5",
             Self::LastUpdates => "Ctrl+6",
+            Self::Downloads => "Ctrl+7",
             Self::Settings => "Ctrl+,",
             Self::Refresh => "Ctrl+R",
             Self::Search => "Ctrl+F",

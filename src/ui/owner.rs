@@ -174,11 +174,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.horizontal(|ui| {
         if ui
             .add(subtle_button(p, "< Back"))
-            .on_hover_text("Return to the previous page")
+            .on_hover_text("Go back (same as Escape)")
             .clicked()
         {
-            let view = app.owner.return_view;
-            app.set_view(view);
+            app.go_back();
         }
         ui.label(RichText::new("Profile").heading().color(p.text));
     });

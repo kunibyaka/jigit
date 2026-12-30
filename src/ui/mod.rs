@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod avatars;
 pub mod compose;
 pub mod dashboard;
+pub mod downloads;
 pub mod items;
 pub mod markdown;
 pub mod notifications;
@@ -44,6 +45,7 @@ pub enum View {
     PullRequests,
     Notifications,
     LastUpdates,
+    Downloads,
     Compose,
     Accounts,
     Settings,
@@ -60,6 +62,7 @@ impl View {
             Self::PullRequests => "Pull requests",
             Self::Notifications => "Notifications",
             Self::LastUpdates => "Last updates",
+            Self::Downloads => "Downloads",
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
             Self::Settings => "Settings",
@@ -75,6 +78,7 @@ impl View {
             Self::PullRequests => "pull-requests",
             Self::Notifications => "notifications",
             Self::LastUpdates => "last-updates",
+            Self::Downloads => "downloads",
             Self::Compose => "compose",
             Self::Accounts => "accounts",
             Self::Settings => "settings",
@@ -89,6 +93,7 @@ impl View {
             "pull-requests" => Self::PullRequests,
             "notifications" => Self::Notifications,
             "last-updates" => Self::LastUpdates,
+            "downloads" => Self::Downloads,
             "compose" => Self::Compose,
             "accounts" => Self::Accounts,
             "settings" => Self::Settings,
@@ -96,6 +101,22 @@ impl View {
             _ => Self::Dashboard,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum DownloadStatus {
+    Downloading { downloaded: u64, total: Option<u64> },
+    Done { path: String },
+    Failed { error: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct DownloadEntry {
+    pub id: u64,
+    pub account_id: String,
+    pub url: String,
+    pub filename: String,
+    pub status: DownloadStatus,
 }
 
 pub struct JigitApp {
@@ -127,6 +148,9 @@ pub struct JigitApp {
     pub latest_commits: HashMap<String, Option<crate::model::RepoCommit>>,
     pub latest_commit_loading: Vec<String>,
     pub latest_commit_errors: HashMap<String, String>,
+    pub downloads: Vec<DownloadEntry>,
+    next_download_id: u64,
+    vim_pending_g: bool,
     pub dashboard_profile: users::ProfileSlot,
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
     pub settings: settings::SettingsState,
@@ -183,6 +207,9 @@ impl JigitApp {
             latest_commits: HashMap::new(),
             latest_commit_loading: Vec::new(),
             latest_commit_errors: HashMap::new(),
+            downloads: Vec::new(),
+            next_download_id: 1,
+            vim_pending_g: false,
             dashboard_profile: users::ProfileSlot::default(),
             dashboard_overviews: HashMap::new(),
             settings: settings::SettingsState::default(),
@@ -638,6 +665,108 @@ impl JigitApp {
         }
     }
 
+    fn handle_vim_mode(&mut self, ctx: &egui::Context) {
+        if !self.config.vim_mode
+            || self.settings.capturing.is_some()
+            || ctx.egui_wants_keyboard_input()
+        {
+            self.vim_pending_g = false;
+            return;
+        }
+        let mut delta = egui::Vec2::ZERO;
+        let mut pending_g = self.vim_pending_g;
+        let mut handled = false;
+        ctx.input_mut(|input| {
+            let Some(index) = input
+                .events
+                .iter()
+                .position(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            else {
+                return;
+            };
+            let (key, modifiers) = match &input.events[index] {
+                egui::Event::Key { key, modifiers, .. } => (*key, *modifiers),
+                _ => return,
+            };
+            let ctrl = modifiers.ctrl || modifiers.command || modifiers.mac_cmd;
+            let alt = modifiers.alt;
+            let shift = modifiers.shift;
+            if ctrl && !alt {
+                match key {
+                    egui::Key::D => {
+                        delta.y += 420.0;
+                        handled = true;
+                    }
+                    egui::Key::U => {
+                        delta.y -= 420.0;
+                        handled = true;
+                    }
+                    egui::Key::F => {
+                        delta.y += 620.0;
+                        handled = true;
+                    }
+                    egui::Key::B => {
+                        delta.y -= 620.0;
+                        handled = true;
+                    }
+                    _ => {}
+                }
+                if handled {
+                    pending_g = false;
+                }
+            } else if !alt {
+                match key {
+                    egui::Key::J => {
+                        delta.y += 90.0;
+                        pending_g = false;
+                        handled = true;
+                    }
+                    egui::Key::K => {
+                        delta.y -= 90.0;
+                        pending_g = false;
+                        handled = true;
+                    }
+                    egui::Key::H => {
+                        delta.x -= 90.0;
+                        pending_g = false;
+                        handled = true;
+                    }
+                    egui::Key::L => {
+                        delta.x += 90.0;
+                        pending_g = false;
+                        handled = true;
+                    }
+                    egui::Key::G if shift => {
+                        delta.y += 100_000.0;
+                        pending_g = false;
+                        handled = true;
+                    }
+                    egui::Key::G => {
+                        if pending_g {
+                            delta.y -= 100_000.0;
+                            pending_g = false;
+                        } else {
+                            pending_g = true;
+                        }
+                        handled = true;
+                    }
+                    _ => {}
+                }
+            }
+            if handled {
+                input.events.remove(index);
+            } else {
+                pending_g = false;
+            }
+        });
+        self.vim_pending_g = pending_g;
+        if handled && delta != egui::Vec2::ZERO {
+            ctx.input_mut(|input| {
+                input.smooth_scroll_delta += delta;
+            });
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.settings.capturing.is_some() {
             return;
@@ -669,6 +798,7 @@ impl JigitApp {
             ShortcutAction::PullRequests => self.set_view(View::PullRequests),
             ShortcutAction::Notifications => self.set_view(View::Notifications),
             ShortcutAction::LastUpdates => self.set_view(View::LastUpdates),
+            ShortcutAction::Downloads => self.set_view(View::Downloads),
             ShortcutAction::Settings => self.set_view(View::Settings),
             ShortcutAction::Refresh => self.refresh_all(),
             ShortcutAction::Search => self.focus_search = true,
@@ -729,12 +859,59 @@ impl JigitApp {
             );
             return;
         }
+        let id = self.next_download_id;
+        self.next_download_id += 1;
+        self.downloads.insert(
+            0,
+            DownloadEntry {
+                id,
+                account_id: account.id.clone(),
+                url: url.to_owned(),
+                filename: filename.to_owned(),
+                status: DownloadStatus::Downloading {
+                    downloaded: 0,
+                    total: None,
+                },
+            },
+        );
         self.set_status(format!("Downloading {filename}..."), false);
         self.worker.send(Command::DownloadReleaseAsset {
+            id,
             account,
             url: url.to_owned(),
             filename: filename.to_owned(),
         });
+    }
+
+    pub fn retry_download(&mut self, id: u64) {
+        let Some(entry) = self.downloads.iter().find(|entry| entry.id == id).cloned() else {
+            return;
+        };
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == entry.account_id)
+        else {
+            return;
+        };
+        if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
+            slot.status = DownloadStatus::Downloading {
+                downloaded: 0,
+                total: None,
+            };
+        }
+        self.set_status(format!("Downloading {}...", entry.filename), false);
+        self.worker.send(Command::DownloadReleaseAsset {
+            id,
+            account,
+            url: entry.url,
+            filename: entry.filename,
+        });
+    }
+
+    pub fn clear_finished_downloads(&mut self) {
+        self.downloads
+            .retain(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }));
     }
 
     pub fn copy_repository_link(&mut self, ctx: &egui::Context) {
@@ -1141,11 +1318,34 @@ impl JigitApp {
                 } => {
                     self.apply_latest_commit(account_id, repo, result);
                 }
-                Event::ReleaseAssetDownloaded { filename, result } => match result {
+                Event::ReleaseAssetProgress {
+                    id,
+                    downloaded,
+                    total,
+                } => {
+                    if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                        && matches!(entry.status, DownloadStatus::Downloading { .. })
+                    {
+                        entry.status = DownloadStatus::Downloading { downloaded, total };
+                    }
+                }
+                Event::ReleaseAssetDownloaded {
+                    id,
+                    filename,
+                    result,
+                } => match result {
                     Ok(path) => {
+                        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                        {
+                            entry.status = DownloadStatus::Done { path: path.clone() };
+                        }
                         self.set_status(format!("Saved {filename} to {path}"), false);
                     }
                     Err(err) => {
+                        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                        {
+                            entry.status = DownloadStatus::Failed { error: err.clone() };
+                        }
                         self.set_status(format!("Failed to download {filename}: {err}"), true);
                     }
                 },
@@ -1199,6 +1399,7 @@ impl eframe::App for JigitApp {
         if self.view != View::Dashboard && !self.dashboard_overviews.is_empty() {
             self.dashboard_overviews.clear();
         }
+        self.handle_vim_mode(ui.ctx());
         self.handle_shortcuts(ui.ctx());
         self.maybe_auto_refresh(ui.ctx());
         self.render_sidebar(ui, &p);
@@ -1348,6 +1549,19 @@ impl JigitApp {
                     self.view == View::LastUpdates,
                     None,
                     || self.set_view(View::LastUpdates),
+                );
+                let active_downloads = self
+                    .downloads
+                    .iter()
+                    .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
+                    .count();
+                nav_item(
+                    ui,
+                    p,
+                    "Downloads",
+                    self.view == View::Downloads,
+                    (active_downloads > 0).then(|| active_downloads.to_string()),
+                    || self.set_view(View::Downloads),
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -1539,6 +1753,7 @@ impl JigitApp {
                                     View::PullRequests => items::show_pull_requests(self, ui, p),
                                     View::Notifications => notifications::show(self, ui, p),
                                     View::LastUpdates => updates::show(self, ui, p),
+                                    View::Downloads => downloads::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),
                                     View::Settings => settings::show(self, ui, p),

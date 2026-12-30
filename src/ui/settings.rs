@@ -108,6 +108,37 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     });
     ui.add_space(18.0);
 
+    section_title(
+        ui,
+        p,
+        "Navigation",
+        Some("optional keyboard-driven scrolling"),
+    );
+    ui.add_space(8.0);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        let mut vim_mode = app.config.vim_mode;
+        if ui
+            .checkbox(
+                &mut vim_mode,
+                RichText::new("Enable Vim mode").color(p.text),
+            )
+            .on_hover_text("Vim-style scrolling keys when no text field is focused")
+            .changed()
+        {
+            app.config.vim_mode = vim_mode;
+            app.save_config();
+        }
+        ui.label(
+            RichText::new(
+                "j / k — scroll down / up, h / l — scroll left / right, gg — top, G — bottom, Ctrl+D / Ctrl+U — half page, Ctrl+F / Ctrl+B — page.",
+            )
+            .small()
+            .color(p.muted),
+        );
+    });
+    ui.add_space(18.0);
+
     if let Some(action) = app.settings.capturing
         && let Some(chord) = shortcuts::capture_chord(ui.ctx())
     {

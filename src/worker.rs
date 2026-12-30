@@ -3,7 +3,7 @@
 //! UI code only sends [`Command`] values and drains [`Event`] values; no
 //! blocking network or keyring I/O ever happens inside `eframe::App::ui`.
 
-use crate::forge::{ForgeError, ForgeRegistry, http_client, send_with_retry};
+use crate::forge::{ForgeError, ForgeRegistry, download_http_client, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, CommitDetail, ForgeKind, Issue, ItemPage, ItemUpdate, Label, LanguageStat,
@@ -14,6 +14,8 @@ use crate::storage::TokenStore;
 use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 
 /// Optional local git push performed before a pull request is opened.
 #[derive(Clone, Debug)]
@@ -167,6 +169,7 @@ pub enum Command {
         repo: String,
     },
     DownloadReleaseAsset {
+        id: u64,
         account: Account,
         url: String,
         filename: String,
@@ -350,7 +353,13 @@ pub enum Event {
         repo: String,
         result: Result<Repo, String>,
     },
+    ReleaseAssetProgress {
+        id: u64,
+        downloaded: u64,
+        total: Option<u64>,
+    },
     ReleaseAssetDownloaded {
+        id: u64,
         filename: String,
         result: Result<String, String>,
     },
@@ -443,17 +452,32 @@ impl Worker {
                         return;
                     }
                 };
+                let download_http = match download_http_client() {
+                    Ok(client) => client,
+                    Err(err) => {
+                        eprintln!("jigit: failed to build download client: {err}");
+                        return;
+                    }
+                };
 
                 runtime.block_on(async move {
                     while let Some(command) = cmd_rx.recv().await {
                         let registry = registry.clone();
                         let tokens = tokens.clone();
                         let http = http.clone();
+                        let download_http = download_http.clone();
                         let events = event_tx.clone();
                         let wake = std::sync::Arc::clone(&wake);
                         tokio::spawn(async move {
-                            let event =
-                                handle_command(command, &registry, &tokens, &http, &events).await;
+                            let event = handle_command(
+                                command,
+                                &registry,
+                                &tokens,
+                                &http,
+                                &download_http,
+                                &events,
+                            )
+                            .await;
                             let _ = events.send(event);
                             wake();
                         });
@@ -531,6 +555,7 @@ async fn handle_command(
     registry: &ForgeRegistry,
     tokens: &TokenStore,
     http: &Client,
+    download_http: &Client,
     events: &Sender<Event>,
 ) -> Event {
     match command {
@@ -1103,6 +1128,7 @@ async fn handle_command(
             }
         }
         Command::DownloadReleaseAsset {
+            id,
             account,
             url,
             filename,
@@ -1110,30 +1136,57 @@ async fn handle_command(
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
-                let bytes = adapter
-                    .download_release_asset(http, &account, &token, &url)
+                let mut response = adapter
+                    .download_release_asset(download_http, &account, &token, &url)
                     .await?;
+                let total = response.content_length();
                 let safe_name = safe_filename(&filename);
-                tokio::task::spawn_blocking(move || -> Result<String, ForgeError> {
-                    let dir = dirs::download_dir()
-                        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-                        .unwrap_or_else(|| std::path::PathBuf::from("."));
-                    std::fs::create_dir_all(&dir).map_err(|err| {
-                        ForgeError::Unsupported(format!(
-                            "could not create download directory: {err}"
-                        ))
+                let dir = dirs::download_dir()
+                    .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                tokio::fs::create_dir_all(&dir).await.map_err(|err| {
+                    ForgeError::Unsupported(format!("could not create download directory: {err}"))
+                })?;
+                let path = unique_download_path(&dir, &safe_name);
+                let mut file = tokio::fs::File::create(&path).await.map_err(|err| {
+                    ForgeError::Unsupported(format!("could not create {safe_name}: {err}"))
+                })?;
+                let mut downloaded = 0_u64;
+                let mut last_report = Instant::now();
+                let _ = events.send(Event::ReleaseAssetProgress {
+                    id,
+                    downloaded: 0,
+                    total,
+                });
+                while let Some(chunk) = response.chunk().await.map_err(|err| {
+                    ForgeError::Unsupported(format!("download interrupted: {err}"))
+                })? {
+                    file.write_all(&chunk).await.map_err(|err| {
+                        ForgeError::Unsupported(format!("could not write download: {err}"))
                     })?;
-                    let path = unique_download_path(&dir, &safe_name);
-                    std::fs::write(&path, bytes).map_err(|err| {
-                        ForgeError::Unsupported(format!("could not save release asset: {err}"))
-                    })?;
-                    Ok(path.display().to_string())
-                })
-                .await
-                .map_err(|err| ForgeError::Unsupported(format!("download task failed: {err}")))?
+                    downloaded += chunk.len() as u64;
+                    if last_report.elapsed() >= Duration::from_millis(120) {
+                        let _ = events.send(Event::ReleaseAssetProgress {
+                            id,
+                            downloaded,
+                            total,
+                        });
+                        last_report = Instant::now();
+                    }
+                }
+                file.flush().await.map_err(|err| {
+                    ForgeError::Unsupported(format!("could not finish download: {err}"))
+                })?;
+                let _ = events.send(Event::ReleaseAssetProgress {
+                    id,
+                    downloaded,
+                    total,
+                });
+                Ok::<_, ForgeError>(path.display().to_string())
             }
             .await;
             Event::ReleaseAssetDownloaded {
+                id,
                 filename,
                 result: result.map_err(|e| e.to_string()),
             }

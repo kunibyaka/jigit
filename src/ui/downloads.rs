@@ -1,0 +1,147 @@
+//! Downloads tab: active, completed, and failed release asset downloads.
+
+use super::widgets::{badge, card, section_title};
+use super::{DownloadStatus, JigitApp};
+use crate::theme::Palette;
+use crate::theme::subtle_button;
+use egui::RichText;
+use std::path::Path;
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    ui.label(RichText::new("Downloads").heading().color(p.text));
+    ui.label(
+        RichText::new("Release assets and source archives downloaded by Jigit.").color(p.muted),
+    );
+    ui.add_space(12.0);
+
+    if app.downloads.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(
+                RichText::new(
+                    "No downloads yet. Open a release and click an asset or source archive to download it.",
+                )
+                .color(p.muted),
+            );
+        });
+        return;
+    }
+
+    let has_finished = app
+        .downloads
+        .iter()
+        .any(|entry| !matches!(entry.status, DownloadStatus::Downloading { .. }));
+    let active = app
+        .downloads
+        .iter()
+        .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
+        .count();
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("{} total · {} active", app.downloads.len(), active))
+                .small()
+                .color(p.muted),
+        );
+        if has_finished && ui.add(subtle_button(p, "Clear finished")).clicked() {
+            app.clear_finished_downloads();
+        }
+    });
+    ui.add_space(8.0);
+
+    section_title(ui, p, "History", None);
+    ui.add_space(6.0);
+    let entries = app.downloads.clone();
+    for entry in entries {
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&entry.filename)
+                        .monospace()
+                        .strong()
+                        .color(p.text),
+                );
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| match &entry.status {
+                        DownloadStatus::Downloading { .. } => {
+                            ui.spinner();
+                            ui.label(RichText::new("Downloading").small().color(p.brand_strong));
+                        }
+                        DownloadStatus::Done { .. } => {
+                            badge(ui, p, "saved", p.success_soft, p.success);
+                        }
+                        DownloadStatus::Failed { .. } => {
+                            badge(ui, p, "failed", p.danger_soft, p.danger);
+                        }
+                    },
+                );
+            });
+            ui.add_space(4.0);
+            match &entry.status {
+                DownloadStatus::Downloading { downloaded, total } => {
+                    if let Some(total) = total.filter(|total| *total > 0) {
+                        let fraction = (*downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .desired_width(ui.available_width())
+                                .text(format!(
+                                    "{} / {}",
+                                    format_bytes(*downloaded),
+                                    format_bytes(total)
+                                )),
+                        );
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} downloaded — waiting for size...",
+                                    format_bytes(*downloaded)
+                                ))
+                                .small()
+                                .color(p.muted),
+                            );
+                        });
+                    }
+                }
+                DownloadStatus::Done { path } => {
+                    ui.label(RichText::new(path).small().color(p.muted));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(subtle_button(p, "Open file")).clicked() {
+                            let _ = open::that(path);
+                        }
+                        if let Some(parent) = Path::new(path).parent()
+                            && ui.add(subtle_button(p, "Show folder")).clicked()
+                        {
+                            let _ = open::that(parent);
+                        }
+                    });
+                }
+                DownloadStatus::Failed { error } => {
+                    ui.label(
+                        RichText::new(format!("Download failed: {error}"))
+                            .small()
+                            .color(p.danger),
+                    );
+                    ui.add_space(4.0);
+                    if ui.add(subtle_button(p, "Retry")).clicked() {
+                        app.retry_download(entry.id);
+                    }
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+}

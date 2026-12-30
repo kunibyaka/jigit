@@ -117,14 +117,14 @@ pub trait ForgeAdapter: Send + Sync {
         path: &str,
     ) -> Result<RepoOverview, ForgeError>;
 
-    /// Download a release asset or source archive through the authenticated client.
+    /// Start downloading a release asset or source archive.
     async fn download_release_asset(
         &self,
         http: &Client,
         account: &Account,
         token: &str,
         url: &str,
-    ) -> Result<Vec<u8>, ForgeError>;
+    ) -> Result<reqwest::Response, ForgeError>;
 
     /// Fetch metadata for a single repository (used by tracked repositories
     /// that are not part of the account's own repository list).
@@ -459,6 +459,16 @@ pub fn http_client() -> Result<Client, ForgeError> {
     Client::builder()
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .map_err(ForgeError::Http)
+}
+
+/// Client for large streaming downloads: no total-request timeout (only a
+/// connect timeout), so slow multi-hundred-MB assets are not aborted.
+pub fn download_http_client() -> Result<Client, ForgeError> {
+    Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(ForgeError::Http)
 }

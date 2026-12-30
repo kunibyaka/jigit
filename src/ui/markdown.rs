@@ -651,11 +651,29 @@ fn render_inline_job(
     base_url: Option<&str>,
     repo: Option<&RepoLinkContext>,
 ) {
+    render_inline_job_ex(
+        app, ui, p, events, base_size, base_bold, wrap_width, base_url, repo, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_inline_job_ex(
+    app: &mut JigitApp,
+    ui: &mut Ui,
+    p: &Palette,
+    events: &[Event<'_>],
+    base_size: Option<f32>,
+    base_bold: usize,
+    wrap_width: f32,
+    base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
+    break_anywhere: bool,
+) {
     let heading = base_size.is_some();
     let style = InlineStyle::new(base_size.unwrap_or(BODY_SIZE), heading, base_bold);
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
-    job.wrap.break_anywhere = false;
+    job.wrap.break_anywhere = break_anywhere;
     let mut links = Vec::new();
     let mut images = Vec::new();
     let mut char_count = 0usize;
@@ -1063,10 +1081,14 @@ fn render_table(
         return;
     }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-    let spacing = 14.0_f32;
-    let available = ui.available_width().max(120.0);
-    let cell_width = ((available - spacing * (columns.saturating_sub(1)) as f32) / columns as f32)
-        .clamp(90.0, 360.0);
+    let spacing = 12.0_f32;
+    let outer_width = ui.available_width().max(120.0);
+    let inner_width = (outer_width - 24.0).max(80.0);
+    let cell_width = ((inner_width - spacing * (columns.saturating_sub(1)) as f32)
+        / columns as f32)
+        .clamp(64.0, 420.0);
+    let total_width = columns as f32 * cell_width + spacing * (columns.saturating_sub(1)) as f32;
+    let table_id = ui.next_auto_id();
     ui.add_space(6.0);
     egui::Frame::default()
         .fill(p.panel)
@@ -1074,42 +1096,75 @@ fn render_table(
         .corner_radius(8.0)
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            egui::Grid::new("markdown_table")
-                .num_columns(columns)
-                .spacing([spacing, 8.0])
-                .show(ui, |ui| {
-                    for (row_index, row) in rows.iter().enumerate() {
-                        for column in 0..columns {
-                            let cell = row.get(column);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(cell_width, 0.0),
-                                egui::Layout::top_down(egui::Align::LEFT),
-                                |ui| {
-                                    ui.set_width(cell_width);
-                                    ui.set_max_width(cell_width);
-                                    if let Some(cell_range) = cell {
-                                        render_inline_job(
-                                            app,
-                                            ui,
-                                            p,
-                                            &events[cell_range.clone()],
-                                            None,
-                                            usize::from(row_index == 0),
-                                            cell_width,
-                                            base_url,
-                                            repo,
-                                        );
-                                    } else {
-                                        ui.label(" ");
-                                    }
-                                },
-                            );
-                        }
-                        ui.end_row();
-                    }
-                });
+            ui.set_max_width(inner_width);
+            if total_width > inner_width + 0.5 {
+                egui::ScrollArea::horizontal()
+                    .id_salt(("markdown_table_scroll", table_id))
+                    .show(ui, |ui| {
+                        render_table_grid(
+                            app, ui, p, events, &rows, columns, cell_width, spacing, base_url,
+                            repo, table_id,
+                        );
+                    });
+            } else {
+                render_table_grid(
+                    app, ui, p, events, &rows, columns, cell_width, spacing, base_url, repo,
+                    table_id,
+                );
+            }
         });
     ui.add_space(6.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_table_grid(
+    app: &mut JigitApp,
+    ui: &mut Ui,
+    p: &Palette,
+    events: &[Event<'_>],
+    rows: &[Vec<Range<usize>>],
+    columns: usize,
+    cell_width: f32,
+    spacing: f32,
+    base_url: Option<&str>,
+    repo: Option<&RepoLinkContext>,
+    table_id: egui::Id,
+) {
+    egui::Grid::new(table_id)
+        .num_columns(columns)
+        .spacing([spacing, 8.0])
+        .show(ui, |ui| {
+            for (row_index, row) in rows.iter().enumerate() {
+                for column in 0..columns {
+                    let cell = row.get(column);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(cell_width, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.set_width(cell_width);
+                            ui.set_max_width(cell_width);
+                            if let Some(cell_range) = cell {
+                                render_inline_job_ex(
+                                    app,
+                                    ui,
+                                    p,
+                                    &events[cell_range.clone()],
+                                    None,
+                                    usize::from(row_index == 0),
+                                    cell_width,
+                                    base_url,
+                                    repo,
+                                    true,
+                                );
+                            } else {
+                                ui.label(" ");
+                            }
+                        },
+                    );
+                }
+                ui.end_row();
+            }
+        });
 }
 
 #[allow(clippy::too_many_arguments)]

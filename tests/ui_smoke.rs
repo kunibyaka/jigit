@@ -244,6 +244,7 @@ fn all_views_render_with_demo_data() {
         (View::Compose, "compose.png"),
         (View::Accounts, "accounts.png"),
         (View::Settings, "settings.png"),
+        (View::Downloads, "downloads.png"),
     ] {
         h.state_mut().view = view;
         h.run();

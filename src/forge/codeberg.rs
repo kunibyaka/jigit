@@ -583,17 +583,17 @@ impl ForgeAdapter for CodebergAdapter {
         _account: &Account,
         token: &str,
         url: &str,
-    ) -> Result<Vec<u8>, ForgeError> {
+    ) -> Result<reqwest::Response, ForgeError> {
         let response =
             send_with_retry(|| self.request(http, Method::GET, url.to_owned(), token)).await?;
         if let Some(length) = response.content_length()
-            && length > 512 * 1024 * 1024
+            && length > 1024 * 1024 * 1024
         {
             return Err(ForgeError::Unsupported(
-                "release asset is larger than 512 MB".into(),
+                "release asset is larger than 1 GB".into(),
             ));
         }
-        Ok(response.bytes().await?.to_vec())
+        Ok(response)
     }
 
     async fn repo_details(

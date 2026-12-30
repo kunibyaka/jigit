@@ -237,3 +237,51 @@ pub fn link_button(ui: &mut egui::Ui, p: &Palette, label: &str, url: &str) {
         eprintln!("jigit: failed to open {url}: {err}");
     }
 }
+
+/// Full-width clickable row button used for release assets and source archives.
+pub fn full_row_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    title: &str,
+    meta: &str,
+    action: &str,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), Sense::click());
+    let hovered = response.hovered();
+    let bg = if hovered { p.brand_soft } else { p.field_bg };
+    let stroke = if hovered {
+        Stroke::new(1.0, p.brand)
+    } else {
+        Stroke::new(1.0, p.border)
+    };
+    let title_color = if hovered { p.brand_strong } else { p.text };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(8),
+        bg,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(13.0),
+        title_color,
+    );
+    let right = if meta.is_empty() {
+        action.to_owned()
+    } else {
+        format!("{meta}   {action}")
+    };
+    painter.text(
+        egui::pos2(rect.right() - 12.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        right,
+        egui::FontId::proportional(11.5),
+        p.muted,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
