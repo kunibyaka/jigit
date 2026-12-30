@@ -8,6 +8,11 @@ The interface takes visual cues from Codeberg's clean, utilitarian web layout
 and Cinny's calm, rounded messenger surfaces while using its own **Fjord**
 palettes (see [DESIGN.md](DESIGN.md)).
 
+![Jigit repository page in the Orchid theme](docs/screenshot.png)
+
+*Repository page in the Orchid theme — language breakdown, avatars and last commits
+for every file, inline README with live SVG badges, and in-app navigation.*
+
 > **Status: early prototype.** The UI, theme, account storage, forge adapter
 > layer, and a built-in offline demo dataset are in place. Live API calls are
 > implemented for GitHub and Codeberg with personal access tokens or OAuth
