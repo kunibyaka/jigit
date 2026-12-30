@@ -243,6 +243,7 @@ fn all_views_render_with_demo_data() {
         (View::Notifications, "notifications.png"),
         (View::Compose, "compose.png"),
         (View::Accounts, "accounts.png"),
+        (View::Settings, "settings.png"),
     ] {
         h.state_mut().view = view;
         h.run();
@@ -383,6 +384,18 @@ fn all_views_render_with_demo_data() {
     h.run();
     let dark = h.render().expect("render dark dashboard");
     maybe_save(&dark, "dashboard-dark.png");
+
+    for (theme, name) in [
+        (ThemeMode::Midnight, "dashboard-midnight.png"),
+        (ThemeMode::Nord, "dashboard-nord.png"),
+        (ThemeMode::Orchid, "dashboard-orchid.png"),
+    ] {
+        h.state_mut().config.theme = theme;
+        h.run();
+        let themed = h.render().expect("render themed dashboard");
+        maybe_save(&themed, name);
+    }
+    h.state_mut().config.theme = ThemeMode::Light;
 
     // First-launch onboarding screen and the account setup form.
     h.state_mut().config.demo_enabled = false;

@@ -1,7 +1,7 @@
 //! Main page: Codeberg-style profile overview for the active account.
 
 use super::JigitApp;
-use super::widgets::{card, forge_dot, link_button, section_title, status_line};
+use super::widgets::{card, clickable_name, forge_dot, link_button, section_title, status_line};
 use crate::demo;
 use crate::model::{Account, ActivityDay, UserOverview};
 use crate::theme::{Palette, subtle_button};
@@ -198,8 +198,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                     ui.horizontal(|ui| {
                         forge_dot(ui, p, &repo.forge);
-                        if ui
-                            .button(RichText::new(&repo.full_name).strong().color(p.text))
+                        if clickable_name(ui, p, &repo.full_name, true)
                             .on_hover_text("Open repository")
                             .clicked()
                         {
@@ -355,8 +354,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.horizontal(|ui| {
                 forge_dot(ui, p, &repo.forge);
-                if ui
-                    .button(RichText::new(&repo.full_name).strong().color(p.text))
+                if clickable_name(ui, p, &repo.full_name, true)
                     .on_hover_text("Open repository")
                     .clicked()
                 {

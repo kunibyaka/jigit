@@ -1,7 +1,7 @@
 //! Last updates: tracked repositories sorted by their latest forge update.
 
 use super::JigitApp;
-use super::widgets::{card, forge_dot, link_button};
+use super::widgets::{card, clickable_name, forge_dot, link_button};
 use crate::model::{ForgeKind, RepoUpstream};
 use crate::theme::{Palette, subtle_button};
 use chrono::{DateTime, Utc};
@@ -168,11 +168,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 for row in &rows {
                     ui.horizontal(|ui| {
                         forge_dot(ui, p, &row.forge);
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(&row.repo).strong().color(p.text))
-                                    .frame(false),
-                            )
+                        if clickable_name(ui, p, &row.repo, true)
                             .on_hover_text("Open repository")
                             .clicked()
                         {

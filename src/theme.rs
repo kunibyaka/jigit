@@ -14,27 +14,59 @@ pub enum ThemeMode {
     Light,
     #[default]
     Dark,
+    Midnight,
+    Nord,
+    Orchid,
 }
 
 impl ThemeMode {
+    pub const ALL: [Self; 5] = [
+        Self::Dark,
+        Self::Light,
+        Self::Midnight,
+        Self::Nord,
+        Self::Orchid,
+    ];
+
     pub fn toggle(self) -> Self {
         match self {
             Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
+            Self::Dark => Self::Midnight,
+            Self::Midnight => Self::Nord,
+            Self::Nord => Self::Orchid,
+            Self::Orchid => Self::Light,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
+            Self::Light => "Fjord Light",
+            Self::Dark => "Fjord Dark",
+            Self::Midnight => "Midnight",
+            Self::Nord => "Nord",
+            Self::Orchid => "Orchid",
         }
     }
 
-    pub fn egui_theme(self) -> egui::Theme {
+    pub fn description(self) -> &'static str {
         match self {
-            Self::Light => egui::Theme::Light,
-            Self::Dark => egui::Theme::Dark,
+            Self::Light => "Bright neutral surfaces with a calm teal accent.",
+            Self::Dark => "Default slate workspace with soft cyan highlights.",
+            Self::Midnight => "Near-black OLED-friendly surfaces with violet accents.",
+            Self::Nord => "Cool arctic blue-grays inspired by the Nord palette.",
+            Self::Orchid => "Cinny-inspired plum dark theme with lavender accents.",
+        }
+    }
+
+    pub fn is_dark(self) -> bool {
+        !matches!(self, Self::Light)
+    }
+
+    pub fn egui_theme(self) -> egui::Theme {
+        if self.is_dark() {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
         }
     }
 }
@@ -69,50 +101,119 @@ impl Palette {
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Light => Self {
-                canvas: hex(0xF3F7F9),
+                canvas: hex(0xF3F5F8),
                 panel: hex(0xFFFFFF),
-                sidebar: hex(0x0F2C3B),
-                sidebar_hover: hex(0x1A4154),
-                sidebar_text: hex(0xE6F2F6),
-                sidebar_muted: hex(0x8CAAB8),
-                brand: hex(0x27859C),
-                brand_strong: hex(0x1A6A80),
-                brand_soft: hex(0xD8EEF3),
-                text: hex(0x152E3B),
-                muted: hex(0x5E7986),
-                border: hex(0xD2E0E6),
-                field_bg: hex(0xFFFFFF),
-                gold: hex(0xD99A2E),
-                gold_soft: hex(0xFBF0D6),
-                success: hex(0x2F8E6C),
-                success_soft: hex(0xDDF1E9),
-                warning: hex(0xC8763A),
-                danger: hex(0xC8524B),
-                danger_soft: hex(0xF9E5E4),
+                sidebar: hex(0xF7F8FA),
+                sidebar_hover: hex(0xE9EEF3),
+                sidebar_text: hex(0x16242D),
+                sidebar_muted: hex(0x697B87),
+                brand: hex(0x1F8AA6),
+                brand_strong: hex(0x136C84),
+                brand_soft: hex(0xDFF0F5),
+                text: hex(0x17252E),
+                muted: hex(0x647682),
+                border: hex(0xE2E8ED),
+                field_bg: hex(0xF2F5F7),
+                gold: hex(0xC8871F),
+                gold_soft: hex(0xFAEFD8),
+                success: hex(0x278063),
+                success_soft: hex(0xDFF2EA),
+                warning: hex(0xB96A2E),
+                danger: hex(0xC24B4C),
+                danger_soft: hex(0xF9E4E5),
                 on_brand: hex(0xFFFFFF),
             },
             ThemeMode::Dark => Self {
-                canvas: hex(0x0B1820),
-                panel: hex(0x112430),
-                sidebar: hex(0x07131A),
-                sidebar_hover: hex(0x152D3A),
-                sidebar_text: hex(0xE5F0F4),
-                sidebar_muted: hex(0x7E9BA9),
-                brand: hex(0x3DAFC7),
-                brand_strong: hex(0x64C8DB),
-                brand_soft: hex(0x183B47),
-                text: hex(0xE8F1F5),
-                muted: hex(0x91A9B5),
-                border: hex(0x223D4A),
-                field_bg: hex(0x0D1D26),
-                gold: hex(0xE8B64F),
-                gold_soft: hex(0x3A321D),
-                success: hex(0x58C493),
-                success_soft: hex(0x1B3D33),
-                warning: hex(0xE8A25F),
-                danger: hex(0xF08A85),
-                danger_soft: hex(0x402526),
-                on_brand: hex(0x071319),
+                canvas: hex(0x11161C),
+                panel: hex(0x1A2028),
+                sidebar: hex(0x151B22),
+                sidebar_hover: hex(0x232D38),
+                sidebar_text: hex(0xE8EEF3),
+                sidebar_muted: hex(0x8898A5),
+                brand: hex(0x4CA8C4),
+                brand_strong: hex(0x76C6DF),
+                brand_soft: hex(0x1D3541),
+                text: hex(0xE9F0F5),
+                muted: hex(0x95A5B1),
+                border: hex(0x293540),
+                field_bg: hex(0x131920),
+                gold: hex(0xE9B64D),
+                gold_soft: hex(0x3A311E),
+                success: hex(0x5DC596),
+                success_soft: hex(0x1B3A30),
+                warning: hex(0xE8A05E),
+                danger: hex(0xF08A88),
+                danger_soft: hex(0x402428),
+                on_brand: hex(0x07161C),
+            },
+            ThemeMode::Midnight => Self {
+                canvas: hex(0x07070B),
+                panel: hex(0x111118),
+                sidebar: hex(0x0A0A10),
+                sidebar_hover: hex(0x1D1D2A),
+                sidebar_text: hex(0xF0EFF7),
+                sidebar_muted: hex(0x8A88A2),
+                brand: hex(0x8B7CF6),
+                brand_strong: hex(0xB0A4FF),
+                brand_soft: hex(0x27214B),
+                text: hex(0xF2F0FA),
+                muted: hex(0x9795B0),
+                border: hex(0x252538),
+                field_bg: hex(0x14141E),
+                gold: hex(0xF0C15B),
+                gold_soft: hex(0x3B311C),
+                success: hex(0x62D2A2),
+                success_soft: hex(0x153A2D),
+                warning: hex(0xF0A25F),
+                danger: hex(0xF68088),
+                danger_soft: hex(0x402027),
+                on_brand: hex(0x0B0817),
+            },
+            ThemeMode::Nord => Self {
+                canvas: hex(0x242933),
+                panel: hex(0x2E3440),
+                sidebar: hex(0x292F3A),
+                sidebar_hover: hex(0x3B4252),
+                sidebar_text: hex(0xECEFF4),
+                sidebar_muted: hex(0x9BA7BA),
+                brand: hex(0x88C0D0),
+                brand_strong: hex(0xA3D4E1),
+                brand_soft: hex(0x364553),
+                text: hex(0xECEFF4),
+                muted: hex(0xA9B4C5),
+                border: hex(0x3B4252),
+                field_bg: hex(0x272C36),
+                gold: hex(0xEBCB8B),
+                gold_soft: hex(0x4A4231),
+                success: hex(0xA3BE8C),
+                success_soft: hex(0x34402F),
+                warning: hex(0xD99A78),
+                danger: hex(0xE07A83),
+                danger_soft: hex(0x472D33),
+                on_brand: hex(0x1C2530),
+            },
+            ThemeMode::Orchid => Self {
+                canvas: hex(0x14111B),
+                panel: hex(0x1E1928),
+                sidebar: hex(0x181420),
+                sidebar_hover: hex(0x2B2439),
+                sidebar_text: hex(0xF1ECFA),
+                sidebar_muted: hex(0xA79EB9),
+                brand: hex(0xB17CFF),
+                brand_strong: hex(0xD0AEFF),
+                brand_soft: hex(0x35274F),
+                text: hex(0xF3EFFB),
+                muted: hex(0xA79EB9),
+                border: hex(0x342B44),
+                field_bg: hex(0x231E2E),
+                gold: hex(0xF3C56E),
+                gold_soft: hex(0x443522),
+                success: hex(0x7CD6A9),
+                success_soft: hex(0x1D3A30),
+                warning: hex(0xF2A86C),
+                danger: hex(0xF38B9D),
+                danger_soft: hex(0x442431),
+                on_brand: hex(0x180F26),
             },
         }
     }
@@ -139,16 +240,25 @@ pub const fn hex(rgb: u32) -> Color32 {
 
 /// Install Fjord visuals for both egui themes and activate `mode`.
 pub fn install(ctx: &egui::Context, mode: ThemeMode) {
-    for theme in [ThemeMode::Light, ThemeMode::Dark] {
-        let p = Palette::for_mode(theme);
-        let mut visuals = if theme == ThemeMode::Dark {
-            Visuals::dark()
+    for egui_theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let theme = if egui_theme == mode.egui_theme() {
+            mode
+        } else if egui_theme == egui::Theme::Dark {
+            ThemeMode::Dark
         } else {
-            Visuals::light()
+            ThemeMode::Light
+        };
+        let p = Palette::for_mode(theme);
+        let mut visuals = match egui_theme {
+            egui::Theme::Dark => Visuals::dark(),
+            egui::Theme::Light => Visuals::light(),
         };
 
         visuals.window_fill = p.canvas;
         visuals.panel_fill = p.canvas;
+        visuals.window_stroke = Stroke::new(1.0, p.border);
+        visuals.window_corner_radius = CornerRadius::same(12);
+        visuals.menu_corner_radius = CornerRadius::same(10);
         visuals.extreme_bg_color = p.field_bg;
         visuals.text_edit_bg_color = Some(p.field_bg);
         visuals.faint_bg_color = p.canvas;
@@ -156,7 +266,7 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
         visuals.hyperlink_color = p.brand;
         visuals.warn_fg_color = p.warning;
         visuals.error_fg_color = p.danger;
-        visuals.dark_mode = theme == ThemeMode::Dark;
+        visuals.dark_mode = egui_theme == egui::Theme::Dark;
         visuals.override_text_color = Some(p.text);
         visuals.selection = Selection {
             bg_fill: p.brand_soft,
@@ -164,10 +274,10 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
         };
 
         let inactive = WidgetVisuals {
-            bg_fill: p.panel,
-            weak_bg_fill: p.panel,
+            bg_fill: p.field_bg,
+            weak_bg_fill: p.field_bg,
             bg_stroke: Stroke::new(1.0, p.border),
-            corner_radius: CornerRadius::same(5),
+            corner_radius: CornerRadius::same(8),
             fg_stroke: Stroke::new(1.0, p.text),
             expansion: 0.0,
         };
@@ -175,7 +285,7 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
             bg_fill: p.brand_soft,
             weak_bg_fill: p.brand_soft,
             bg_stroke: Stroke::new(1.0, p.brand),
-            corner_radius: CornerRadius::same(5),
+            corner_radius: CornerRadius::same(8),
             ..inactive
         };
         let active = WidgetVisuals {
@@ -190,7 +300,7 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
             bg_fill: p.panel,
             weak_bg_fill: p.canvas,
             bg_stroke: Stroke::NONE,
-            corner_radius: CornerRadius::same(5),
+            corner_radius: CornerRadius::same(8),
             fg_stroke: Stroke::new(1.0, p.muted),
             expansion: 0.0,
         };
@@ -201,17 +311,17 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
 
         let style = Style {
             spacing: egui::Spacing {
-                item_spacing: egui::vec2(8.0, 6.0),
+                item_spacing: egui::vec2(8.0, 7.0),
                 window_margin: egui::Margin::same(0),
-                button_padding: egui::vec2(10.0, 6.0),
+                button_padding: egui::vec2(11.0, 7.0),
                 ..Default::default()
             },
             override_font_id: Some(FontId::new(13.0, FontFamily::Proportional)),
             text_styles: text_styles(),
             visuals,
-            ..ctx.style_of(theme.egui_theme()).as_ref().clone()
+            ..ctx.style_of(egui_theme).as_ref().clone()
         };
-        ctx.set_style_of(theme.egui_theme(), style);
+        ctx.set_style_of(egui_theme, style);
     }
     ctx.set_theme(mode.egui_theme());
 }
@@ -232,29 +342,29 @@ fn text_styles() -> BTreeMap<TextStyle, FontId> {
     .collect()
 }
 
-/// A rounded, flat card frame matching the Fjord geometry.
+/// A rounded, flat card frame matching the Cinny-inspired Fjord geometry.
 pub fn card_frame(p: &Palette) -> egui::Frame {
     egui::Frame::default()
         .fill(p.panel)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(16, 14))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(18, 16))
 }
 
-/// Accent button with guaranteed contrast in both modes.
+/// Accent button with guaranteed contrast in all themes.
 pub fn primary_button(p: &Palette, text: impl Into<egui::WidgetText>) -> egui::Button<'_> {
     let text = text.into().color(p.on_brand);
     egui::Button::new(text)
         .fill(p.brand)
-        .stroke(Stroke::new(1.0, p.brand_strong))
-        .corner_radius(5.0)
+        .stroke(Stroke::new(1.0, p.brand))
+        .corner_radius(8.0)
 }
 
 pub fn subtle_button(p: &Palette, text: impl Into<egui::WidgetText>) -> egui::Button<'_> {
     egui::Button::new(text)
-        .fill(p.panel)
+        .fill(p.field_bg)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(5.0)
+        .corner_radius(8.0)
 }
 
 #[cfg(test)]
@@ -263,6 +373,17 @@ mod tests {
 
     #[test]
     fn palettes_are_distinct_and_forges_have_distinct_dots() {
+        for (index, theme) in ThemeMode::ALL.iter().enumerate() {
+            let palette = Palette::for_mode(*theme);
+            for other in ThemeMode::ALL.iter().skip(index + 1) {
+                let other_palette = Palette::for_mode(*other);
+                assert_ne!(palette.canvas, other_palette.canvas);
+                assert_ne!(palette.brand, other_palette.brand);
+                assert_ne!(palette.sidebar, other_palette.sidebar);
+            }
+            assert_ne!(palette.text, palette.muted);
+            assert_ne!(palette.panel, palette.canvas);
+        }
         let light = Palette::for_mode(ThemeMode::Light);
         let dark = Palette::for_mode(ThemeMode::Dark);
         assert_ne!(light.canvas, dark.canvas);
@@ -271,5 +392,30 @@ mod tests {
             light.forge_dot(&ForgeKind::CODEBERG.into())
         );
         assert_ne!(light.brand, hex(0x2185D0)); // not Codeberg's exact blue
+    }
+
+    #[test]
+    fn theme_toggle_cycles_through_every_theme() {
+        let mut theme = ThemeMode::Dark;
+        for _ in 0..ThemeMode::ALL.len() {
+            let next = theme.toggle();
+            assert_ne!(theme, next);
+            theme = next;
+        }
+        assert_eq!(theme, ThemeMode::Dark);
+        assert!(!ThemeMode::Light.is_dark());
+        assert!(ThemeMode::Orchid.is_dark());
+    }
+
+    #[test]
+    fn every_theme_roundtrips_through_json() {
+        for theme in ThemeMode::ALL {
+            let json = serde_json::to_string(&theme).unwrap();
+            assert_eq!(serde_json::from_str::<ThemeMode>(&json).unwrap(), theme);
+        }
+        assert_eq!(
+            serde_json::from_str::<ThemeMode>(r#""Light""#).unwrap(),
+            ThemeMode::Light
+        );
     }
 }

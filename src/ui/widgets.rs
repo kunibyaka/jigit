@@ -64,12 +64,117 @@ pub fn avatar(ui: &mut egui::Ui, p: &Palette, initials: &str, kind: &ForgeKind) 
 pub fn badge(ui: &mut egui::Ui, _p: &Palette, text: &str, bg: Color32, fg: Color32) {
     let font = egui::FontId::proportional(10.5);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
-    let padding = egui::vec2(7.0, 3.0);
+    let padding = egui::vec2(8.0, 3.0);
     let size = galley.size() + padding * 2.0;
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let paint = ui.painter();
-    paint.rect_filled(rect, 3.0, bg);
+    paint.rect_filled(rect, 6.0, bg);
     paint.add(egui::Shape::galley(rect.left_top() + padding, galley, fg));
+}
+
+/// A text label that clearly reads as a link on hover: the text shifts to
+/// the accent color, gains an underline, and gets a soft pill background.
+pub fn clickable_name(ui: &mut egui::Ui, p: &Palette, text: &str, strong: bool) -> egui::Response {
+    clickable_name_impl(ui, p, text, p.text, strong, None)
+}
+
+/// Like [`clickable_name`], with a custom resting text color (for example a
+/// selected issue title).
+pub fn clickable_name_colored(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    text: &str,
+    base_color: Color32,
+    strong: bool,
+) -> egui::Response {
+    clickable_name_impl(ui, p, text, base_color, strong, None)
+}
+
+/// A fixed-width clickable name used in tables; long text is ellipsized.
+pub fn clickable_name_sized(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    text: &str,
+    base_color: Color32,
+    strong: bool,
+    width: f32,
+) -> egui::Response {
+    clickable_name_impl(ui, p, text, base_color, strong, Some(width))
+}
+
+fn clickable_name_impl(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    text: &str,
+    base_color: Color32,
+    strong: bool,
+    fixed_width: Option<f32>,
+) -> egui::Response {
+    let font = egui::FontId::proportional(if strong { 13.5 } else { 13.0 });
+    let full = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), base_color);
+    let available = fixed_width.unwrap_or_else(|| full.size().x + 6.0);
+    let shown = if full.size().x + 6.0 > available {
+        fit_with_ellipsis(ui, &font, text, base_color, (available - 6.0).max(8.0))
+    } else {
+        text.to_owned()
+    };
+    let measured = ui
+        .painter()
+        .layout_no_wrap(shown.clone(), font.clone(), base_color);
+    let desired = egui::vec2(available, measured.size().y + 5.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    let hovered = response.hovered();
+    let color = if hovered { p.brand_strong } else { base_color };
+    let galley = ui.painter().layout_no_wrap(shown, font, color);
+    let galley_size = galley.size();
+    let text_pos = rect.left_top() + egui::vec2(3.0, 1.5);
+    let painter = ui.painter();
+    if hovered {
+        painter.rect_filled(rect, 6.0, p.brand_soft);
+    }
+    painter.add(egui::Shape::galley(text_pos, galley, color));
+    if hovered {
+        painter.line_segment(
+            [
+                egui::pos2(text_pos.x, text_pos.y + galley_size.y + 1.0),
+                egui::pos2(text_pos.x + galley_size.x, text_pos.y + galley_size.y + 1.0),
+            ],
+            Stroke::new(1.0, p.brand_strong),
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn fit_with_ellipsis(
+    ui: &egui::Ui,
+    font: &egui::FontId,
+    text: &str,
+    color: Color32,
+    max_width: f32,
+) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut low = 0usize;
+    let mut high = chars.len();
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        let width = ui
+            .painter()
+            .layout_no_wrap(candidate, font.clone(), color)
+            .size()
+            .x;
+        if width <= max_width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let mut result: String = chars[..low].iter().collect();
+    result.push('…');
+    result
 }
 
 pub fn state_badge(ui: &mut egui::Ui, p: &Palette, state: ItemState) {

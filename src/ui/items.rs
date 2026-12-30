@@ -2,7 +2,7 @@
 
 use super::JigitApp;
 use super::repository::RepositoryTab;
-use super::widgets::{badge, card, link_button, state_badge, status_line};
+use super::widgets::{badge, card, clickable_name, link_button, state_badge, status_line};
 use crate::demo;
 use crate::model::ItemState;
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -276,12 +276,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             }
             ui.horizontal(|ui| {
                 state_badge(ui, p, row.state);
-                if ui
-                    .button(
-                        RichText::new(format!("#{} {}", row.number, row.title))
-                            .strong()
-                            .color(p.text),
-                    )
+                if clickable_name(ui, p, &format!("#{} {}", row.number, row.title), true)
                     .on_hover_text("Open in repository")
                     .clicked()
                 {

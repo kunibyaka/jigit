@@ -5,7 +5,8 @@ Codeberg side by side, browse repositories, triage notifications, and create
 issues or pull requests from one interface.
 
 The interface takes visual cues from Codeberg's clean, utilitarian web layout
-while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
+and Cinny's calm, rounded messenger surfaces while using its own **Fjord**
+palettes (see [DESIGN.md](DESIGN.md)).
 
 > **Status: early prototype.** The UI, theme, account storage, forge adapter
 > layer, and a built-in offline demo dataset are in place. Live API calls are
@@ -35,16 +36,23 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
   refetched; all adapters share one cache bounded to 6 MiB, and the cache is
   cleared after any write.
-- **Codeberg-inspired workspace.** Dark Fjord theme by default, a full-screen
+- **Cinny-inspired workspace.** Dark Fjord theme by default, a full-screen
   **Add account** call to action on first launch, a left sidebar with
   Dashboard, Repositories, Issues, Pull requests, Notifications, and Last
   updates, and clickable account buttons at the bottom with real avatars
   loaded through the worker thread and sync status dots (green connected, red
   error, gold syncing, plus an All accounts mode). Selecting an account filters
   repositories, issues, pull requests, notifications, and tracked updates to
-  it. Bios, descriptions, and READMEs render Markdown (headings, links, code,
-  lists, quotes, remote raster images, and SVG badges), and loading states use
-  skeletons, spinners, and an animated top progress bar.
+  it. Cards, fields and buttons use soft rounded surfaces inspired by Cinny,
+  while clickable repository, issue and file names highlight with an accent
+  pill, underline and pointer cursor on hover so links are obvious before
+  clicking. Bios, descriptions, and READMEs render Markdown (headings, links,
+  code, lists, quotes, remote raster images, and SVG badges), and loading
+  states use skeletons, spinners, and an animated top progress bar.
+- **Five built-in themes.** Open **Settings** in the sidebar (**Ctrl+,**) to
+  switch between Fjord Light, Fjord Dark, Midnight, Nord, and Orchid. Each
+  theme ships a full palette (surfaces, accent, borders, status colors) shown
+  as a live preview card, and the choice is saved automatically.
 - **Profile-style dashboard.** With an active account the main page shows a
   large 256×256 avatar as the centrepiece of its profile card, beside a
   greeting, summary tiles, repositories, and the yearly activity heatmap.
@@ -108,12 +116,14 @@ fallback file in a custom directory (useful for portable installs and tests).
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates |
+| `Ctrl+,` | Open Settings and theme selection |
 | `Ctrl+R` or `F5` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
 | `Esc` | Go back from a repository or clear the search |
 
-Creating issues/PRs uses **New** in the top bar; account management is under
-**Manage accounts** at the bottom of the sidebar.
+Creating issues/PRs uses **New** in the top bar; themes live under
+**Settings** and account management is under **Manage accounts** at the bottom
+of the sidebar.
 
 ## Adding an account
 
@@ -161,7 +171,7 @@ src/
   storage.rs       account metadata + keyring token store
   demo.rs          offline sample workspace
   worker.rs        async command bridge (UI thread -> tokio runtime)
-  theme.rs         Fjord palette and egui Visuals
+  theme.rs         Fjord theme palettes (five themes) and egui Visuals
   ui/
     mod.rs         application shell, top bar, sidebar, view routing
     widgets.rs     shared styled widgets
@@ -176,6 +186,7 @@ src/
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
     accounts.rs    account management
+    settings.rs    appearance settings and theme picker
 ```
 
 The GUI thread never performs network I/O. It sends `Command` values to
@@ -192,6 +203,7 @@ or tracked repositories.
 - [x] Multi-account model and pluggable forge registry
 - [x] GitHub and Codeberg read/write adapters for PATs
 - [x] Fjord light/dark theme and Codeberg-inspired layout
+- [x] Cinny-inspired rounded surfaces, hover-highlighted clickable names, and five selectable themes
 - [x] Demo workspace, repository browser, unified notifications, issue/PR composer
 - [x] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE (with your own OAuth app client ID)
 - [x] Pagination, rate-limit awareness, retry with backoff, and `ETag` page cache

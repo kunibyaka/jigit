@@ -2,7 +2,7 @@
 
 use super::JigitApp;
 use super::repository::RepositoryTab;
-use super::widgets::{badge, card, forge_dot, link_button, section_title};
+use super::widgets::{badge, card, clickable_name, forge_dot, link_button, section_title};
 use crate::model::{ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::Command;
@@ -164,11 +164,7 @@ fn repo_matches(repo: &Repo, query: &str) -> bool {
 fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
     ui.horizontal(|ui| {
         forge_dot(ui, p, &repo.forge);
-        if ui
-            .add(
-                egui::Button::new(RichText::new(&repo.full_name).strong().color(p.text))
-                    .frame(false),
-            )
+        if clickable_name(ui, p, &repo.full_name, true)
             .on_hover_text("Open repository code page")
             .clicked()
         {

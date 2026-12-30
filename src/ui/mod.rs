@@ -9,6 +9,7 @@ pub mod markdown;
 pub mod notifications;
 pub mod repos;
 pub mod repository;
+pub mod settings;
 pub mod updates;
 pub mod users;
 pub mod widgets;
@@ -39,6 +40,7 @@ pub enum View {
     LastUpdates,
     Compose,
     Accounts,
+    Settings,
 }
 
 impl View {
@@ -53,6 +55,7 @@ impl View {
             Self::LastUpdates => "Last updates",
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
+            Self::Settings => "Settings",
         }
     }
 
@@ -66,6 +69,7 @@ impl View {
             Self::LastUpdates => "last-updates",
             Self::Compose => "compose",
             Self::Accounts => "accounts",
+            Self::Settings => "settings",
         }
     }
 
@@ -78,6 +82,7 @@ impl View {
             "last-updates" => Self::LastUpdates,
             "compose" => Self::Compose,
             "accounts" => Self::Accounts,
+            "settings" => Self::Settings,
             _ => Self::Dashboard,
         }
     }
@@ -480,6 +485,7 @@ impl JigitApp {
             (Key::Num4, View::PullRequests),
             (Key::Num5, View::Notifications),
             (Key::Num6, View::LastUpdates),
+            (Key::Comma, View::Settings),
         ] {
             let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
@@ -982,11 +988,11 @@ impl JigitApp {
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
-            .exact_size(232.0)
+            .exact_size(236.0)
             .frame(
                 egui::Frame::default()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(12, 16)),
+                    .inner_margin(egui::Margin::symmetric(12, 18)),
             )
             .show(ui, |ui| {
                 ui.label(
@@ -1048,20 +1054,9 @@ impl JigitApp {
                             .small()
                             .color(p.sidebar_muted),
                     );
-                    let theme_label = format!("{} mode", self.config.theme.label());
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(theme_label).small().color(p.sidebar_muted),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        self.config.theme = self.config.theme.toggle();
-                        self.save_config();
-                    }
-                    ui.add_space(4.0);
+                    nav_item(ui, p, "Settings", self.view == View::Settings, None, || {
+                        self.set_view(View::Settings)
+                    });
                     nav_item(
                         ui,
                         p,
@@ -1116,12 +1111,17 @@ impl JigitApp {
                 // Top bar.
                 egui::Frame::default()
                     .fill(p.panel)
-                    .inner_margin(egui::Margin::symmetric(20, 10))
+                    .inner_margin(egui::Margin::symmetric(24, 12))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("jigit").small().color(p.muted));
                             ui.label(RichText::new("/").small().color(p.border));
-                            ui.label(RichText::new(self.view.label()).strong().color(p.text));
+                            ui.label(
+                                RichText::new(self.view.label())
+                                    .size(16.0)
+                                    .strong()
+                                    .color(p.text),
+                            );
 
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1147,7 +1147,7 @@ impl JigitApp {
                                         .add(
                                             egui::TextEdit::singleline(&mut self.search)
                                                 .hint_text("Search…")
-                                                .desired_width(200.0),
+                                                .desired_width(220.0),
                                         )
                                         .accessible_name("Search repositories and notifications")
                                         .on_hover_text(
@@ -1213,7 +1213,7 @@ impl JigitApp {
                     .id_salt("main_scroll")
                     .show(ui, |ui| {
                         egui::Frame::default()
-                            .inner_margin(egui::Margin::symmetric(24, 20))
+                            .inner_margin(egui::Margin::symmetric(28, 24))
                             .show(ui, |ui| {
                                 let full_width = ui.available_width();
                                 ui.set_min_width(full_width);
@@ -1231,6 +1231,7 @@ impl JigitApp {
                                     View::LastUpdates => updates::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),
+                                    View::Settings => settings::show(self, ui, p),
                                 }
                             });
                     });
@@ -1269,7 +1270,7 @@ fn account_row(
     } else {
         lerp_color(p.sidebar, p.sidebar_hover, hover_t)
     };
-    ui.painter().rect_filled(rect, 6.0, fill);
+    ui.painter().rect_filled(rect, 10.0, fill);
     let avatar_rect = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 8.0, rect.center().y - 13.0),
         egui::vec2(26.0, 26.0),
@@ -1347,11 +1348,15 @@ fn nav_item(
         0.14,
     );
     let fill = if selected {
-        p.brand
+        p.brand_soft
     } else {
         lerp_color(p.sidebar, p.sidebar_hover, hover_t)
     };
-    let text_color = if selected { p.on_brand } else { p.sidebar_text };
+    let text_color = if selected {
+        p.brand_strong
+    } else {
+        p.sidebar_text
+    };
     let hint = match label {
         "Dashboard" => "Ctrl+1",
         "Repositories" => "Ctrl+2",
@@ -1363,13 +1368,23 @@ fn nav_item(
     };
     {
         let painter = ui.painter();
-        painter.rect_filled(rect, 5.0, fill);
+        painter.rect_filled(rect, 8.0, fill);
+        if selected {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 4.0, rect.center().y - 7.0),
+                    egui::vec2(3.0, 14.0),
+                ),
+                2.0,
+                p.brand,
+            );
+        }
         let galley = painter.layout_no_wrap(
             label.to_owned(),
             egui::FontId::proportional(14.0),
             text_color,
         );
-        let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
+        let text_pos = egui::pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0);
         painter.add(egui::Shape::galley(text_pos, galley, text_color));
         if let Some(badge_text) = &badge {
             let pos = rect.right_center() + egui::vec2(-14.0, 0.0);
@@ -1379,7 +1394,7 @@ fn nav_item(
                 egui::Align2::CENTER_CENTER,
                 badge_text,
                 egui::FontId::proportional(10.0),
-                p.sidebar,
+                p.on_brand,
             );
         }
     }

@@ -1,7 +1,10 @@
 //! Repository detail: browse issues and pull requests with an inline preview.
 
 use super::JigitApp;
-use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
+use super::widgets::{
+    badge, card, clickable_name_colored, clickable_name_sized, forge_dot, link_button, state_badge,
+    status_line,
+};
 use crate::demo;
 use crate::model::{
     Comment, ForgeKind, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
@@ -2004,7 +2007,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     ui.label(RichText::new(&commit.author).strong().color(p.text));
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
-                    ui.label(RichText::new(&commit.message).color(p.text));
+                    let clicked = clickable_name_colored(ui, p, &commit.message, p.text, false)
+                        .on_hover_text("Open commit on forge")
+                        .clicked();
+                    if clicked && let Some(url) = &commit.html_url {
+                        let _ = open::that(url);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(date) = commit.date {
                             ui.label(
@@ -2061,28 +2069,14 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 } else {
                     badge(ui, p, "file", p.canvas, p.muted);
                 }
-                let name_clicked = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(name_width, 24.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(name_width);
-                            ui.add(
-                                egui::Button::new(
-                                    RichText::new(&entry.name).strong().color(p.text),
-                                )
-                                .frame(false)
-                                .truncate(),
-                            )
-                            .on_hover_text(if entry.is_dir {
-                                format!("Open directory {}", entry.path)
-                            } else {
-                                format!("Read {} in Jigit", entry.path)
-                            })
-                            .clicked()
-                        },
-                    )
-                    .inner;
+                let name_clicked =
+                    clickable_name_sized(ui, p, &entry.name, p.text, true, name_width)
+                        .on_hover_text(if entry.is_dir {
+                            format!("Open directory {}", entry.path)
+                        } else {
+                            format!("Read {} in Jigit", entry.path)
+                        })
+                        .clicked();
                 if name_clicked {
                     if entry.is_dir {
                         app.open_repo_path(entry.path.clone());
@@ -2113,36 +2107,23 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             .map(|date| format!(" · {}", date.format("%Y-%m-%d %H:%M UTC")))
                             .unwrap_or_default()
                     );
-                    let clicked = ui
-                        .allocate_ui_with_layout(
-                            egui::vec2(commit_width, 22.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(commit_width);
-                                ui.add(
-                                    egui::Button::new(
-                                        RichText::new(&commit.message).small().color(p.muted),
-                                    )
-                                    .frame(false)
-                                    .truncate(),
-                                )
-                                .on_hover_text(tooltip)
-                                .clicked()
-                            },
-                        )
-                        .inner;
+                    let clicked =
+                        clickable_name_sized(ui, p, &commit.message, p.muted, false, commit_width)
+                            .on_hover_text(tooltip)
+                            .clicked();
                     if clicked && let Some(url) = &commit.html_url {
                         let _ = open::that(url);
                     }
                 } else {
                     ui.add_space(22.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(commit_width, 22.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(commit_width);
-                            ui.label(RichText::new("—").small().color(p.muted));
-                        },
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::vec2(commit_width, 20.0), egui::Sense::hover());
+                    ui.painter().text(
+                        rect.left_center() + egui::vec2(3.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        "—",
+                        egui::FontId::proportional(13.0),
+                        p.muted,
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3120,10 +3101,18 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                 let is_selected = selected_id.as_deref() == Some(issue.id.as_str());
                 ui.horizontal(|ui| {
                     state_badge(ui, p, issue.state);
-                    let label = RichText::new(format!("#{} {}", issue.number, issue.title))
-                        .strong()
-                        .color(if is_selected { p.brand_strong } else { p.text });
-                    if ui.selectable_label(is_selected, label).clicked() && !is_selected {
+                    let base = if is_selected { p.brand_strong } else { p.text };
+                    if clickable_name_colored(
+                        ui,
+                        p,
+                        &format!("#{} {}", issue.number, issue.title),
+                        base,
+                        true,
+                    )
+                    .on_hover_text("Open issue details")
+                    .clicked()
+                        && !is_selected
+                    {
                         app.repository_view.selected_item = Some(issue.id.clone());
                         app.repository_view.reset_item_forms();
                     }
@@ -3304,10 +3293,18 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                 let is_selected = selected_id.as_deref() == Some(pull.id.as_str());
                 ui.horizontal(|ui| {
                     state_badge(ui, p, pull.state);
-                    let label = RichText::new(format!("#{} {}", pull.number, pull.title))
-                        .strong()
-                        .color(if is_selected { p.brand_strong } else { p.text });
-                    if ui.selectable_label(is_selected, label).clicked() && !is_selected {
+                    let base = if is_selected { p.brand_strong } else { p.text };
+                    if clickable_name_colored(
+                        ui,
+                        p,
+                        &format!("#{} {}", pull.number, pull.title),
+                        base,
+                        true,
+                    )
+                    .on_hover_text("Open pull request details")
+                    .clicked()
+                        && !is_selected
+                    {
                         app.repository_view.selected_item = Some(pull.id.clone());
                         app.repository_view.reset_item_forms();
                     }
