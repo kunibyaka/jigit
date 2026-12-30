@@ -229,6 +229,46 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             );
         });
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Interface scale").color(p.text));
+            let mut zoom = app.config.ui_zoom;
+            if ui
+                .add(
+                    egui::Slider::new(&mut zoom, 0.8..=1.4)
+                        .step_by(0.05)
+                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                )
+                .on_hover_text("Zoom the whole interface; native pixel density is preserved")
+                .changed()
+            {
+                app.config.ui_zoom = zoom.clamp(0.8, 1.4);
+                changed = true;
+            }
+            ui.label(RichText::new("Wheel scroll speed").color(p.text));
+            let mut speed = app.config.scroll_speed;
+            if ui
+                .add(egui::Slider::new(&mut speed, 30.0..=120.0).step_by(2.0))
+                .on_hover_text("Points scrolled per mouse wheel notch")
+                .changed()
+            {
+                app.config.scroll_speed = speed.clamp(30.0, 120.0);
+                changed = true;
+            }
+        });
+        ui.add_space(4.0);
+        let mut follow_system = app.config.follow_system_theme;
+        if ui
+            .checkbox(
+                &mut follow_system,
+                RichText::new("Follow system light/dark theme").color(p.text),
+            )
+            .on_hover_text("Use the operating system appearance instead of the selected theme")
+            .changed()
+        {
+            app.config.follow_system_theme = follow_system;
+            changed = true;
+        }
+        ui.add_space(4.0);
         let mut desktop = app.config.desktop_notifications;
         if ui
             .checkbox(

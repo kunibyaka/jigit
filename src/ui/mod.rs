@@ -141,6 +141,8 @@ pub struct JigitApp {
     pub worker: Worker,
     pub view: View,
     pub applied_theme: ThemeMode,
+    applied_zoom: f32,
+    applied_scroll_speed: f32,
     pub search: String,
     pub focus_search: bool,
     pub status: Option<(String, bool)>,
@@ -215,6 +217,8 @@ impl JigitApp {
             worker,
             view,
             applied_theme: ThemeMode::Light,
+            applied_zoom: 0.0,
+            applied_scroll_speed: 0.0,
             search,
             focus_search: false,
             status: None,
@@ -1768,11 +1772,32 @@ impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.avatars.begin_frame();
         self.drain_events(ui.ctx());
-        if self.applied_theme != self.config.theme {
-            theme::install(ui.ctx(), self.config.theme);
-            self.applied_theme = self.config.theme;
+        let zoom = self.config.ui_zoom.clamp(0.7, 1.6);
+        if (self.applied_zoom - zoom).abs() > 0.001 {
+            ui.ctx().set_zoom_factor(zoom);
+            self.applied_zoom = zoom;
         }
-        let p = Palette::for_mode(self.config.theme);
+        let scroll_speed = self.config.scroll_speed.clamp(25.0, 160.0);
+        if (self.applied_scroll_speed - scroll_speed).abs() > 0.01 {
+            ui.ctx().options_mut(|options| {
+                options.input_options.line_scroll_speed = scroll_speed;
+            });
+            self.applied_scroll_speed = scroll_speed;
+        }
+        let effective_theme = if self.config.follow_system_theme {
+            match ui.ctx().system_theme() {
+                Some(egui::Theme::Dark) => ThemeMode::Dark,
+                Some(egui::Theme::Light) => ThemeMode::Light,
+                None => self.config.theme,
+            }
+        } else {
+            self.config.theme
+        };
+        if self.applied_theme != effective_theme {
+            theme::install(ui.ctx(), effective_theme);
+            self.applied_theme = effective_theme;
+        }
+        let p = Palette::for_mode(effective_theme);
 
         // First launch: no connected accounts and no demo workspace yet.
         if self.config.accounts.is_empty() && !self.config.demo_enabled {

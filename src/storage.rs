@@ -66,6 +66,15 @@ pub struct AppConfig {
     /// Interface language.
     #[serde(default)]
     pub language: Language,
+    /// Mouse wheel scrolling speed in points per notch.
+    #[serde(default = "default_scroll_speed")]
+    pub scroll_speed: f32,
+    /// Interface zoom factor (1.0 = 100%).
+    #[serde(default = "default_ui_zoom")]
+    pub ui_zoom: f32,
+    /// Follow the operating system's light/dark theme preference.
+    #[serde(default)]
+    pub follow_system_theme: bool,
 }
 
 impl Default for AppConfig {
@@ -85,6 +94,9 @@ impl Default for AppConfig {
             desktop_notifications: false,
             proxy: String::new(),
             language: Language::English,
+            scroll_speed: default_scroll_speed(),
+            ui_zoom: default_ui_zoom(),
+            follow_system_theme: false,
         }
     }
 }
@@ -107,6 +119,14 @@ fn default_image_cache_entries() -> usize {
 
 fn default_image_cache_mb() -> usize {
     16
+}
+
+fn default_scroll_speed() -> f32 {
+    64.0
+}
+
+fn default_ui_zoom() -> f32 {
+    1.0
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.
