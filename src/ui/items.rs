@@ -36,6 +36,7 @@ impl JigitApp {
                 continue;
             };
             let key = repo_items_key(&account.id, &tracked_repo.full_name);
+            self.touch_repo_cache(&key);
             if self.is_demo(&account.id) {
                 self.repository_view
                     .issues

@@ -397,7 +397,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(10.0);
 
     let query = app.search.trim().to_ascii_lowercase();
-    let mut repos = app.combined_repos();
+    let all_repos = app.combined_repos_shared();
+    let mut repos: Vec<&Repo> = all_repos.iter().collect();
     let total_loaded = repos.len();
     if let Some(kind) = &app.repo_filter {
         repos.retain(|r| &r.forge == kind);
@@ -528,7 +529,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             });
             ui.add_space(6.0);
         }
-        let loaded = app.combined_repos();
+        let loaded = app.combined_repos_shared();
         let remote: Vec<Repo> = app
             .repo_search
             .results

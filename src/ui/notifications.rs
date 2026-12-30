@@ -45,7 +45,7 @@ impl NotificationFilter {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    let all_notes = app.combined_notifications();
+    let all_notes = app.combined_notifications_shared();
     let unread = all_notes.iter().filter(|n| n.unread).count();
     ui.horizontal(|ui| {
         ui.label(RichText::new("Notifications").heading().color(p.text));
@@ -134,7 +134,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let has_custom_filter = app.notification_filter != NotificationFilter::All
         || app.notification_forge.is_some()
         || !query.is_empty();
-    let mut notes = all_notes;
+    let mut notes: Vec<&crate::model::Notification> = all_notes.iter().collect();
     match app.notification_filter {
         NotificationFilter::All => {}
         NotificationFilter::Unread => notes.retain(|n| n.unread),

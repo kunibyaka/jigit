@@ -33,7 +33,8 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   Rate limits (`429`, `Retry-After`, `X-RateLimit-Reset`) and transient server
   errors are retried with capped backoff; authentication failures are not.
   List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
-  refetched, and the cache is cleared after any write.
+  refetched; all adapters share one cache bounded to 6 MiB, and the cache is
+  cleared after any write.
 - **Codeberg-inspired workspace.** Dark Fjord theme by default, a full-screen
   **Add account** call to action on first launch, a left sidebar with
   Dashboard, Repositories, Issues, Pull requests, Notifications, and Last
@@ -172,10 +173,13 @@ src/
 ```
 
 The GUI thread never performs network I/O. It sends `Command` values to
-`worker.rs`, which runs each command as an independent task on a Tokio runtime
-and returns `Event` values that the UI consumes on its next frame. Long-running
-flows such as OAuth polling and local `git push` therefore never block other
-requests.
+`worker.rs`, which runs each command as an independent task on a single-threaded
+Tokio runtime and returns `Event` values that the UI consumes on its next
+frame. Blocking keyring and token operations are moved to Tokio's blocking
+pool, so long-running flows such as OAuth polling and local `git push` never
+block other requests. Remote avatars and Markdown images share a bounded LRU
+texture cache, and repository details are kept only for a few recently viewed
+or tracked repositories.
 
 ## Roadmap
 
@@ -199,6 +203,7 @@ requests.
 - [x] Real avatar loading, Markdown bios and READMEs, loading skeletons, and UI animations
 - [x] Fork upstream navigation, wide README with SVG images, large underline repository tabs
 - [x] 256px profile avatar, aggregated All accounts dashboard, and sortable Last updates page
+- [x] Memory optimizations: shared bounded HTTP cache, LRU image cache, capped repository caches, single-threaded worker runtime, stripped release build
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

@@ -33,6 +33,10 @@ impl CodebergAdapter {
         }
     }
 
+    pub fn with_cache(cache: ResponseCache) -> Self {
+        Self { cache }
+    }
+
     fn cached_get(
         &self,
         http: &Client,

@@ -293,7 +293,7 @@ pub enum Event {
 }
 
 pub struct Worker {
-    tx: Sender<Command>,
+    tx: tokio::sync::mpsc::UnboundedSender<Command>,
     rx: Receiver<Event>,
 }
 
@@ -308,16 +308,14 @@ impl Worker {
         registry: ForgeRegistry,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let (tx, cmd_rx) = mpsc::channel::<Command>();
+        let (tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Command>();
         let (event_tx, rx) = mpsc::channel::<Event>();
         let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(wake);
 
         thread::Builder::new()
             .name("jigit-worker".into())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .max_blocking_threads(2)
+                let runtime = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                 {
@@ -336,20 +334,21 @@ impl Worker {
                     }
                 };
 
-                let handle = runtime.handle().clone();
-                for command in cmd_rx {
-                    let registry = registry.clone();
-                    let tokens = tokens.clone();
-                    let http = http.clone();
-                    let events = event_tx.clone();
-                    let wake = std::sync::Arc::clone(&wake);
-                    handle.spawn(async move {
-                        let event =
-                            handle_command(command, &registry, &tokens, &http, &events).await;
-                        let _ = events.send(event);
-                        wake();
-                    });
-                }
+                runtime.block_on(async move {
+                    while let Some(command) = cmd_rx.recv().await {
+                        let registry = registry.clone();
+                        let tokens = tokens.clone();
+                        let http = http.clone();
+                        let events = event_tx.clone();
+                        let wake = std::sync::Arc::clone(&wake);
+                        tokio::spawn(async move {
+                            let event =
+                                handle_command(command, &registry, &tokens, &http, &events).await;
+                            let _ = events.send(event);
+                            wake();
+                        });
+                    }
+                });
                 runtime.shutdown_timeout(std::time::Duration::from_millis(500));
             })
             .expect("spawn jigit worker thread");
@@ -384,10 +383,25 @@ pub fn user_key(account_id: &str, username: &str) -> String {
     )
 }
 
-fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
-    tokens.get(account_id).ok_or_else(|| {
+async fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
+    let tokens = tokens.clone();
+    let account_id = account_id.to_owned();
+    let found = tokio::task::spawn_blocking(move || tokens.get(&account_id))
+        .await
+        .map_err(|err| ForgeError::Unsupported(format!("token lookup failed: {err}")))?;
+    found.ok_or_else(|| {
         ForgeError::Unsupported("token not found in keyring for this account".to_owned())
     })
+}
+
+async fn store_token(tokens: &TokenStore, account_id: &str, token: &str) -> Result<(), ForgeError> {
+    let tokens = tokens.clone();
+    let account_id = account_id.to_owned();
+    let token = token.to_owned();
+    tokio::task::spawn_blocking(move || tokens.set(&account_id, &token))
+        .await
+        .map_err(|err| ForgeError::Unsupported(format!("token storage failed: {err}")))?
+        .map_err(|err| ForgeError::Unsupported(format!("token storage failed: {err}")))
 }
 
 fn notification_warning(forge: &ForgeKind, error: &str) -> String {
@@ -432,9 +446,7 @@ async fn handle_command(
                 .await?;
                 let user = adapter.verify(http, &host, &token).await?;
                 let account = Account::from_remote(kind, host, user);
-                tokens.set(&account.id, &token).map_err(|err| {
-                    ForgeError::Unsupported(format!("token storage failed: {err}"))
-                })?;
+                store_token(tokens, &account.id, &token).await?;
                 Ok::<_, ForgeError>(account)
             }
             .await;
@@ -478,9 +490,7 @@ async fn handle_command(
                 .await?;
                 let user = adapter.verify(http, &host, &token).await?;
                 let account = Account::from_remote(kind, host, user);
-                tokens.set(&account.id, &token).map_err(|err| {
-                    ForgeError::Unsupported(format!("token storage failed: {err}"))
-                })?;
+                store_token(tokens, &account.id, &token).await?;
                 Ok::<_, ForgeError>(account)
             }
             .await;
@@ -491,9 +501,7 @@ async fn handle_command(
                 let adapter = registry.adapter_for(&forge)?;
                 let user = adapter.verify(http, &host, &token).await?;
                 let account = Account::from_remote(forge, host, user);
-                tokens
-                    .set(&account.id, &token)
-                    .map_err(|e| ForgeError::Unsupported(format!("token storage failed: {e}")))?;
+                store_token(tokens, &account.id, &token).await?;
                 Ok::<_, ForgeError>(account)
             }
             .await;
@@ -501,7 +509,7 @@ async fn handle_command(
         }
         Command::LoadWorkspace { account } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 let repos = adapter.list_repos(http, &account, &token).await?;
                 let mut warnings = Vec::new();
@@ -531,7 +539,7 @@ async fn handle_command(
         Command::LoadIssues { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter.list_issues(http, &account, &token, &repo).await
             }
@@ -544,7 +552,7 @@ async fn handle_command(
         Command::LoadPullRequests { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .list_pull_requests(http, &account, &token, &repo)
@@ -563,7 +571,7 @@ async fn handle_command(
         } => {
             let key = comments_key(&account.id, &repo, number);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .list_comments(http, &account, &token, &repo, number)
@@ -583,7 +591,7 @@ async fn handle_command(
         } => {
             let key = comments_key(&account.id, &repo, number);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .create_comment(http, &account, &token, &repo, number, &body)
@@ -603,7 +611,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .update_issue(http, &account, &token, &repo, number, &update)
@@ -624,7 +632,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .update_pull_request(http, &account, &token, &repo, number, &update)
@@ -640,7 +648,7 @@ async fn handle_command(
         Command::LoadLabels { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter.list_labels(http, &account, &token, &repo).await
             }
@@ -659,7 +667,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .set_labels(http, &account, &token, &repo, number, &labels)
@@ -682,7 +690,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .merge_pull_request(http, &account, &token, &repo, number, method)
@@ -698,7 +706,7 @@ async fn handle_command(
         Command::LoadAssignees { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter.list_assignees(http, &account, &token, &repo).await
             }
@@ -711,7 +719,7 @@ async fn handle_command(
         Command::LoadMilestones { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter.list_milestones(http, &account, &token, &repo).await
             }
@@ -730,7 +738,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .set_assignees(http, &account, &token, &repo, number, &assignees)
@@ -754,7 +762,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .set_milestone(http, &account, &token, &repo, number, milestone.as_ref())
@@ -776,7 +784,7 @@ async fn handle_command(
         } => {
             let key = comments_key(&account.id, &repo, number);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .list_reviews(http, &account, &token, &repo, number)
@@ -798,7 +806,7 @@ async fn handle_command(
         } => {
             let key = comments_key(&account.id, &repo, number);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .submit_review(
@@ -820,7 +828,7 @@ async fn handle_command(
             body,
         } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .create_issue(http, &account, &token, &repo, &title, &body)
@@ -840,7 +848,7 @@ async fn handle_command(
             local,
         } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 let head = if let Some(local) = local {
                     let expected = (!head.trim().is_empty()).then_some(head.as_str());
@@ -866,7 +874,7 @@ async fn handle_command(
         Command::LoadUserOverview { account, username } => {
             let key = user_key(&account.id, &username);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .user_overview(http, &account, &token, &username)
@@ -880,7 +888,7 @@ async fn handle_command(
         }
         Command::SearchRepositories { account, query } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .search_repositories(http, &account, &token, &query, 30)
@@ -901,7 +909,7 @@ async fn handle_command(
         } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .repo_overview(http, &account, &token, &repo, &branch, &path)
@@ -937,7 +945,7 @@ async fn handle_command(
             notification_id,
         } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .mark_notification_read(http, &account, &token, &notification_id)
@@ -952,7 +960,7 @@ async fn handle_command(
         }
         Command::MarkAllNotificationsRead { account } => {
             let result = async {
-                let token = token_for(tokens, &account.id)?;
+                let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .mark_all_notifications_read(http, &account, &token)
@@ -965,7 +973,12 @@ async fn handle_command(
             }
         }
         Command::DeleteAccount { account_id } => {
-            let result = tokens.delete(&account_id).map_err(|e| e.to_string());
+            let tokens = tokens.clone();
+            let id = account_id.clone();
+            let result = tokio::task::spawn_blocking(move || tokens.delete(&id))
+                .await
+                .map_err(|err| format!("token deletion failed: {err}"))
+                .and_then(|result| result.map_err(|err| err.to_string()));
             Event::AccountDeleted { account_id, result }
         }
     }

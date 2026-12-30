@@ -239,13 +239,11 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     for account in &accounts {
         app.ensure_avatar(account.avatar_url.as_deref());
     }
-    let mut repos = app.combined_repos();
+    let all_repos = app.combined_repos_shared();
+    let mut repos: Vec<&crate::model::Repo> = all_repos.iter().collect();
     repos.sort_by_key(|repo| std::cmp::Reverse(repo.updated_at));
-    let unread = app
-        .combined_notifications()
-        .iter()
-        .filter(|note| note.unread)
-        .count();
+    let all_notifications = app.combined_notifications_shared();
+    let unread = all_notifications.iter().filter(|note| note.unread).count();
     let tracked = app
         .config
         .ui
@@ -311,23 +309,30 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         Some("select an account to open its profile card"),
     );
     ui.add_space(6.0);
+    let mut selected_account = None;
     ui.columns(2, |columns| {
         for (index, account) in accounts.iter().enumerate() {
             let key = user_key(&account.id, &account.username);
+            let texture = app.avatar_texture(account.avatar_url.as_deref());
             let slot = app.dashboard_overviews.get(&key);
-            let overview = slot.and_then(|slot| slot.overview.clone());
+            let overview = slot.and_then(|slot| slot.overview.as_ref());
             let loading = slot.is_some_and(|slot| slot.loading);
-            account_summary_card(
-                app,
+            if account_summary_card(
                 &mut columns[index % 2],
                 p,
                 account,
-                overview.as_ref(),
+                overview,
                 loading,
-            );
+                texture.as_ref(),
+            ) {
+                selected_account = Some(account.id.clone());
+            }
             columns[index % 2].add_space(10.0);
         }
     });
+    if let Some(account_id) = selected_account {
+        app.set_active_account(Some(account_id));
+    }
     ui.add_space(8.0);
 
     section_title(
@@ -425,14 +430,14 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 }
 
 fn account_summary_card(
-    app: &mut JigitApp,
     ui: &mut egui::Ui,
     p: &Palette,
     account: &Account,
     overview: Option<&UserOverview>,
     loading: bool,
-) {
-    let texture = app.avatar_texture(account.avatar_url.as_deref());
+    texture: Option<&egui::TextureHandle>,
+) -> bool {
+    let mut selected = false;
     egui::Frame::default()
         .fill(p.panel)
         .stroke(egui::Stroke::new(1.0, p.border))
@@ -448,7 +453,7 @@ fn account_summary_card(
                     p,
                     &account.initials(),
                     &account.forge,
-                    texture.as_ref(),
+                    texture,
                     12.0,
                     24.0,
                 );
@@ -486,13 +491,14 @@ fn account_summary_card(
                     .on_hover_text("Select this account for the Dashboard")
                     .clicked()
                 {
-                    app.set_active_account(Some(account.id.clone()));
+                    selected = true;
                 }
                 if let Some(overview) = overview {
                     link_button(ui, p, "Open on forge", &overview.profile.html_url);
                 }
             });
         });
+    selected
 }
 
 fn stat_tile(ui: &mut egui::Ui, p: &Palette, width: f32, label: &str, value: &str) {

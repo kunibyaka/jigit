@@ -5,18 +5,58 @@ use crate::model::ForgeKind;
 use crate::theme::Palette;
 use crate::worker::Command;
 use egui::{ColorImage, CornerRadius, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-enum AvatarEntry {
+const MAX_IMAGE_ENTRIES: usize = 64;
+const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+enum ImageEntry {
     Loading,
-    Ready(TextureHandle),
+    Ready {
+        texture: TextureHandle,
+        bytes: usize,
+    },
     Failed,
 }
 
-/// Shared cache for avatars and Markdown images, keyed by absolute URL.
+/// Shared LRU cache for avatars and Markdown images, keyed by absolute URL.
 #[derive(Default)]
 pub struct AvatarCache {
-    entries: HashMap<String, AvatarEntry>,
+    entries: HashMap<String, ImageEntry>,
+    order: VecDeque<String>,
+    total_bytes: usize,
+}
+
+impl AvatarCache {
+    fn touch(&mut self, url: &str) {
+        if let Some(position) = self.order.iter().position(|entry| entry == url) {
+            self.order.remove(position);
+        }
+        self.order.push_back(url.to_owned());
+    }
+
+    fn remove(&mut self, url: &str) {
+        if let Some(entry) = self.entries.remove(url)
+            && let ImageEntry::Ready { bytes, .. } = entry
+        {
+            self.total_bytes = self.total_bytes.saturating_sub(bytes);
+        }
+    }
+
+    fn evict(&mut self) {
+        while self.entries.len() > MAX_IMAGE_ENTRIES || self.total_bytes > MAX_IMAGE_BYTES {
+            // Keep in-flight requests so they are not requested again and again.
+            let Some(index) = self
+                .order
+                .iter()
+                .position(|url| !matches!(self.entries.get(url), Some(ImageEntry::Loading)))
+            else {
+                break;
+            };
+            let oldest = self.order.remove(index).expect("index came from order");
+            self.remove(&oldest);
+        }
+    }
 }
 
 impl JigitApp {
@@ -25,14 +65,14 @@ impl JigitApp {
         self.ensure_avatar(url);
     }
 
-    pub fn image_texture(&self, url: Option<&str>) -> Option<TextureHandle> {
+    pub fn image_texture(&mut self, url: Option<&str>) -> Option<TextureHandle> {
         self.avatar_texture(url)
     }
 
     pub fn image_loading(&self, url: &str) -> bool {
         matches!(
             self.avatars.entries.get(url.trim()),
-            Some(AvatarEntry::Loading)
+            Some(ImageEntry::Loading)
         )
     }
 }
@@ -44,22 +84,29 @@ impl JigitApp {
             return;
         };
         if self.avatars.entries.contains_key(url) {
+            self.avatars.touch(url);
             return;
         }
         self.avatars
             .entries
-            .insert(url.to_owned(), AvatarEntry::Loading);
+            .insert(url.to_owned(), ImageEntry::Loading);
+        self.avatars.order.push_back(url.to_owned());
+        self.avatars.evict();
         self.worker.send(Command::LoadAvatar {
             url: url.to_owned(),
         });
     }
 
-    pub fn avatar_texture(&self, url: Option<&str>) -> Option<TextureHandle> {
-        let url = url?.trim();
-        match self.avatars.entries.get(url) {
-            Some(AvatarEntry::Ready(texture)) => Some(texture.clone()),
+    pub fn avatar_texture(&mut self, url: Option<&str>) -> Option<TextureHandle> {
+        let url = url?.trim().to_owned();
+        let texture = match self.avatars.entries.get(&url) {
+            Some(ImageEntry::Ready { texture, .. }) => Some(texture.clone()),
             _ => None,
+        };
+        if texture.is_some() {
+            self.avatars.touch(&url);
         }
+        texture
     }
 
     pub fn apply_avatar_loaded(
@@ -78,13 +125,20 @@ impl JigitApp {
                         color_image,
                         TextureOptions::LINEAR,
                     );
-                    AvatarEntry::Ready(texture)
+                    let bytes = texture.byte_size();
+                    ImageEntry::Ready { texture, bytes }
                 }
-                None => AvatarEntry::Failed,
+                None => ImageEntry::Failed,
             },
-            Err(_) => AvatarEntry::Failed,
+            Err(_) => ImageEntry::Failed,
         };
-        self.avatars.entries.insert(url, entry);
+        self.avatars.remove(&url);
+        if let ImageEntry::Ready { bytes, .. } = &entry {
+            self.avatars.total_bytes += bytes;
+        }
+        self.avatars.entries.insert(url.clone(), entry);
+        self.avatars.touch(&url);
+        self.avatars.evict();
     }
 }
 
@@ -97,8 +151,23 @@ fn decode_image(bytes: &[u8]) -> Option<image::RgbaImage> {
 
 fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
     static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
-    let font_resolver = FONTS.get_or_init(resvg::usvg::FontdbResolver::system);
-    let options = resvg::usvg::Options::default();
+    let font_resolver = FONTS.get_or_init(|| {
+        resvg::usvg::FontdbResolver::new(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            db.load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+            db.load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
+            db.set_sans_serif_family("Ubuntu");
+            db.set_serif_family("Ubuntu");
+            db.set_monospace_family("Hack");
+            db.set_cursive_family("Ubuntu");
+            db.set_fantasy_family("Ubuntu");
+            db
+        })
+    });
+    let options = resvg::usvg::Options {
+        font_family: "Ubuntu".to_owned(),
+        ..Default::default()
+    };
     let resolvers = resvg::usvg::Resolvers {
         font: font_resolver,
         ..Default::default()
@@ -164,6 +233,26 @@ pub fn paint_avatar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evicts_completed_images_before_inflight_requests() {
+        let mut cache = AvatarCache::default();
+        for index in 0..MAX_IMAGE_ENTRIES {
+            let url = format!("https://example.test/{index}.png");
+            cache.entries.insert(url.clone(), ImageEntry::Loading);
+            cache.order.push_back(url);
+        }
+        let first = "https://example.test/0.png".to_owned();
+        cache.entries.insert(first.clone(), ImageEntry::Failed);
+        cache.touch(&first);
+        let newest = "https://example.test/new.png".to_owned();
+        cache.entries.insert(newest.clone(), ImageEntry::Loading);
+        cache.order.push_back(newest.clone());
+        cache.evict();
+        assert!(!cache.entries.contains_key(&first));
+        assert!(cache.entries.contains_key(&newest));
+        assert_eq!(cache.entries.len(), MAX_IMAGE_ENTRIES);
+    }
 
     #[test]
     fn decodes_svg_badges_without_panicking() {

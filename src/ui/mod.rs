@@ -15,13 +15,14 @@ pub mod widgets;
 
 use crate::demo;
 use crate::forge::ForgeRegistry;
-use crate::model::{Account, ForgeCapabilities, ForgeKind, Workspace};
+use crate::model::{Account, ForgeCapabilities, ForgeKind, Notification, Repo, Workspace};
 use crate::storage::{AppConfig, TrackedRepo};
 use crate::theme::{self, Palette, ThemeMode};
 use crate::worker::{Command, Event, Worker};
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Background refresh interval for connected (non-demo) accounts.
@@ -92,6 +93,9 @@ pub struct JigitApp {
     pub focus_search: bool,
     pub status: Option<(String, bool)>,
     pub workspaces: HashMap<String, Workspace>,
+    combined_repos_cache: Arc<Vec<Repo>>,
+    combined_notifications_cache: Arc<Vec<Notification>>,
+    combined_cache_dirty: bool,
     pub loading: Vec<String>,
     pub account_form: accounts::AccountForm,
     pub compose: compose::ComposeForm,
@@ -137,6 +141,9 @@ impl JigitApp {
             focus_search: false,
             status: None,
             workspaces: HashMap::new(),
+            combined_repos_cache: Arc::new(Vec::new()),
+            combined_notifications_cache: Arc::new(Vec::new()),
+            combined_cache_dirty: true,
             loading: Vec::new(),
             account_form: accounts::AccountForm::default(),
             compose: compose::ComposeForm::default(),
@@ -225,8 +232,13 @@ impl JigitApp {
     }
 
     pub fn set_active_account(&mut self, account_id: Option<String>) {
-        self.config.ui.active_account = account_id;
-        self.save_config();
+        if self.config.ui.active_account != account_id {
+            self.config.ui.active_account = account_id;
+            self.repository_view.clear_caches();
+            self.dashboard_overviews.clear();
+            self.invalidate_combined_cache();
+            self.save_config();
+        }
     }
 
     pub fn is_tracked(&self, account_id: &str, full_name: &str) -> bool {
@@ -313,6 +325,31 @@ impl JigitApp {
         result
     }
 
+    pub fn invalidate_combined_cache(&mut self) {
+        self.combined_cache_dirty = true;
+    }
+
+    fn ensure_combined_cache(&mut self) {
+        if !self.combined_cache_dirty {
+            return;
+        }
+        let repos = self.combined_repos();
+        let notifications = self.combined_notifications();
+        self.combined_repos_cache = Arc::new(repos);
+        self.combined_notifications_cache = Arc::new(notifications);
+        self.combined_cache_dirty = false;
+    }
+
+    pub fn combined_repos_shared(&mut self) -> Arc<Vec<Repo>> {
+        self.ensure_combined_cache();
+        Arc::clone(&self.combined_repos_cache)
+    }
+
+    pub fn combined_notifications_shared(&mut self) -> Arc<Vec<Notification>> {
+        self.ensure_combined_cache();
+        Arc::clone(&self.combined_notifications_cache)
+    }
+
     /// Count unread notifications without cloning every workspace list.
     pub fn unread_notification_count(&self) -> usize {
         let mut count = 0;
@@ -348,6 +385,8 @@ impl JigitApp {
     pub fn enable_demo(&mut self) {
         self.config.demo_enabled = true;
         self.load_demo_workspaces();
+        self.repository_view.clear_caches();
+        self.invalidate_combined_cache();
         self.save_config();
         self.set_status("Offline demo workspace loaded.", false);
     }
@@ -357,6 +396,9 @@ impl JigitApp {
         for account in demo::accounts() {
             self.workspaces.remove(&account.id);
         }
+        self.repository_view.clear_caches();
+        self.dashboard_overviews.clear();
+        self.invalidate_combined_cache();
         self.save_config();
         self.set_status("Demo workspace unloaded.", false);
     }
@@ -485,6 +527,9 @@ impl JigitApp {
         self.workspaces.remove(account_id);
         self.account_errors.remove(account_id);
         self.loading.retain(|id| id != account_id);
+        self.repository_view.clear_caches();
+        self.dashboard_overviews.clear();
+        self.invalidate_combined_cache();
         self.save_config();
         self.worker.send(Command::DeleteAccount {
             account_id: account_id.to_owned(),
@@ -501,6 +546,7 @@ impl JigitApp {
         {
             note.unread = false;
         }
+        self.invalidate_combined_cache();
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
             return;
         };
@@ -536,6 +582,7 @@ impl JigitApp {
                 .send(Command::MarkAllNotificationsRead { account });
             live_sent += 1;
         }
+        self.invalidate_combined_cache();
         if live_sent > 0 {
             self.set_status("Marking all notifications read...", false);
         } else {
@@ -593,6 +640,7 @@ impl JigitApp {
                             self.account_form.token_visible = false;
                             if !self.config.accounts.iter().any(|a| a.id == account.id) {
                                 self.config.accounts.push(account.clone());
+                                self.invalidate_combined_cache();
                                 self.save_config();
                             }
                             self.set_status(
@@ -642,6 +690,7 @@ impl JigitApp {
                             let warning = ws.warnings.first().cloned();
                             self.account_errors.remove(&account_id);
                             self.workspaces.insert(account_id, ws);
+                            self.invalidate_combined_cache();
                             match warning {
                                 Some(warning) => self.set_status(
                                     format!("Synced {repo_count} repositories; {warning}"),
@@ -797,6 +846,7 @@ impl JigitApp {
                                 note.unread = false;
                             }
                         }
+                        self.invalidate_combined_cache();
                         self.set_status("All notifications marked read.", false);
                     }
                     Err(err) => {
@@ -829,6 +879,9 @@ impl eframe::App for JigitApp {
             return;
         }
 
+        if self.view != View::Dashboard && !self.dashboard_overviews.is_empty() {
+            self.dashboard_overviews.clear();
+        }
         self.handle_shortcuts(ui.ctx());
         self.maybe_auto_refresh(ui.ctx());
         self.render_sidebar(ui, &p);

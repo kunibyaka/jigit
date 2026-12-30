@@ -105,9 +105,73 @@ pub struct RepositoryState {
     pub review_comment_body: String,
     pub review_comments: Vec<ReviewCommentInput>,
     pub review_busy: bool,
+    pub recent_repos: Vec<String>,
 }
 
 impl RepositoryState {
+    pub fn clear_caches(&mut self) {
+        self.issues.clear();
+        self.pulls.clear();
+        self.loading.clear();
+        self.errors.clear();
+        self.comments.clear();
+        self.comment_loading.clear();
+        self.comment_errors.clear();
+        self.labels.clear();
+        self.label_loading.clear();
+        self.label_errors.clear();
+        self.assignees.clear();
+        self.assignee_loading.clear();
+        self.assignee_errors.clear();
+        self.milestones.clear();
+        self.milestone_loading.clear();
+        self.milestone_errors.clear();
+        self.reviews.clear();
+        self.review_loading.clear();
+        self.review_errors.clear();
+        self.recent_repos.clear();
+        self.comment_draft.clear();
+        self.comment_pending = false;
+        self.labels_busy = false;
+        self.meta_busy = false;
+        self.review_busy = false;
+        self.reset_item_forms();
+        self.browser = RepoBrowserState::default();
+        self.selected_item = None;
+    }
+
+    fn evict_repo(&mut self, key: &str) {
+        self.issues.remove(key);
+        self.pulls.remove(key);
+        self.labels.remove(key);
+        self.assignees.remove(key);
+        self.milestones.remove(key);
+        let item_prefix = format!("{key}#");
+        self.comments
+            .retain(|entry, _| !entry.starts_with(&item_prefix));
+        self.comment_loading
+            .retain(|entry| !entry.starts_with(&item_prefix));
+        self.comment_errors
+            .retain(|entry, _| !entry.starts_with(&item_prefix));
+        self.reviews
+            .retain(|entry, _| !entry.starts_with(&item_prefix));
+        self.review_loading
+            .retain(|entry| !entry.starts_with(&item_prefix));
+        self.review_errors
+            .retain(|entry, _| !entry.starts_with(&item_prefix));
+        let slot_prefix = format!("{key}:");
+        self.loading
+            .retain(|entry| !entry.starts_with(&slot_prefix));
+        self.errors
+            .retain(|entry, _| !entry.starts_with(&slot_prefix));
+        self.label_loading.retain(|entry| entry != key);
+        self.label_errors.remove(key);
+        self.assignee_loading.retain(|entry| entry != key);
+        self.assignee_errors.remove(key);
+        self.milestone_loading.retain(|entry| entry != key);
+        self.milestone_errors.remove(key);
+    }
+
     pub fn reset_item_forms(&mut self) {
         self.editing = false;
         self.edit_title.clear();
@@ -175,6 +239,38 @@ impl JigitApp {
         self.ensure_repo_items(true);
     }
 
+    /// Remember a repository as recently viewed and evict old untracked
+    /// repository caches beyond the small recency budget.
+    pub fn touch_repo_cache(&mut self, key: &str) {
+        const MAX_RECENT_REPOS: usize = 6;
+        let mut order = std::mem::take(&mut self.repository_view.recent_repos);
+        order.retain(|entry| entry != key);
+        order.push(key.to_owned());
+        let selected_key = self
+            .repository_view
+            .selection
+            .as_ref()
+            .map(|selection| repo_items_key(&selection.account_id, &selection.full_name));
+        while order.len() > MAX_RECENT_REPOS {
+            let tracked_keys: Vec<String> = self
+                .config
+                .ui
+                .tracked_repos
+                .iter()
+                .map(|tracked| repo_items_key(&tracked.account_id, &tracked.full_name))
+                .collect();
+            let victim = order.iter().position(|candidate| {
+                Some(candidate) != selected_key.as_ref() && !tracked_keys.contains(candidate)
+            });
+            let Some(index) = victim else {
+                break;
+            };
+            let old = order.remove(index);
+            self.repository_view.evict_repo(&old);
+        }
+        self.repository_view.recent_repos = order;
+    }
+
     pub fn retry_repo_browser(&mut self) {
         self.repository_view.browser.error = None;
         self.repository_view.browser.overview = None;
@@ -216,6 +312,7 @@ impl JigitApp {
             return;
         };
         let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+        self.touch_repo_cache(&repo_key);
         if self.repository_view.browser.repo_key.as_deref() != Some(repo_key.as_str()) {
             let default_branch = self
                 .find_repo(&selection.account_id, &selection.full_name)
@@ -1159,6 +1256,7 @@ impl JigitApp {
         else {
             return;
         };
+        self.touch_repo_cache(&key);
 
         if self.is_demo(&account.id) {
             self.repository_view

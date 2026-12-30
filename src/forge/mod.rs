@@ -321,8 +321,9 @@ pub struct ForgeRegistry {
 impl ForgeRegistry {
     pub fn with_defaults() -> Self {
         let mut registry = Self::default();
-        registry.register(github::GithubAdapter::new());
-        registry.register(codeberg::CodebergAdapter::new());
+        let cache = ResponseCache::new();
+        registry.register(github::GithubAdapter::with_cache(cache.clone()));
+        registry.register(codeberg::CodebergAdapter::with_cache(cache));
         registry
     }
 
@@ -500,10 +501,10 @@ struct CachedPage {
     total: Option<usize>,
 }
 
-/// Maximum number of pages kept per adapter cache.
-pub const MAX_CACHE_ENTRIES: usize = 128;
-/// Maximum total response body bytes kept per adapter cache.
-pub const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum number of pages kept in the shared HTTP response cache.
+pub const MAX_CACHE_ENTRIES: usize = 256;
+/// Maximum total response body bytes kept in the shared HTTP response cache.
+pub const MAX_CACHE_BYTES: usize = 6 * 1024 * 1024;
 
 #[derive(Default)]
 struct CacheInner {
@@ -514,14 +515,15 @@ struct CacheInner {
 
 /// In-memory conditional-GET cache keyed by full request URL.
 ///
-/// Adapters keep one instance per forge. A cached page is revalidated with
+/// The default registry shares one instance between adapters so all forges
+/// stay inside a single memory budget. A cached page is revalidated with
 /// `If-None-Match`; a `304 Not Modified` answer reuses the stored body and
 /// pagination headers instead of consuming the rate limit. The cache is
 /// bounded by entry count and total body bytes, evicting the oldest pages.
 /// Any successful write clears the cache.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ResponseCache {
-    inner: Mutex<CacheInner>,
+    inner: Arc<Mutex<CacheInner>>,
 }
 
 impl ResponseCache {
