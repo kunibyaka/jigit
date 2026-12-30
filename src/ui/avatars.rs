@@ -160,3 +160,16 @@ pub fn paint_avatar(
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_svg_badges_without_panicking() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#2a869c"/><text x="4" y="14" font-size="10">ok</text></svg>"##;
+        let image = decode_image(svg).expect("SVG should rasterize");
+        assert!(image.width() >= 40 && image.height() >= 20);
+        assert!(image.pixels().any(|pixel| pixel.0[3] > 0));
+    }
+}
