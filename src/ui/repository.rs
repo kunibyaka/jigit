@@ -8,8 +8,8 @@ use super::widgets::{
 use crate::demo;
 use crate::model::{
     COMMITS_PER_PAGE, Comment, CommitDetail, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit, RepoFile, RepoOverview, Review,
-    ReviewCommentInput, ReviewEvent,
+    LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit, RepoFile, RepoOverview,
+    RepoRelease, Review, ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -188,6 +188,9 @@ pub struct RepositoryState {
     pub commit_details: HashMap<String, CommitDetail>,
     pub commit_detail_loading: Vec<String>,
     pub commit_detail_errors: HashMap<String, String>,
+    pub releases: HashMap<String, Vec<RepoRelease>>,
+    pub release_loading: Vec<String>,
+    pub release_errors: HashMap<String, String>,
     pub return_view: Option<super::View>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
@@ -280,6 +283,9 @@ impl RepositoryState {
         self.commit_details.clear();
         self.commit_detail_loading.clear();
         self.commit_detail_errors.clear();
+        self.releases.clear();
+        self.release_loading.clear();
+        self.release_errors.clear();
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -345,6 +351,9 @@ impl RepositoryState {
             .retain(|entry| !entry.starts_with(&detail_prefix));
         self.commit_detail_errors
             .retain(|entry, _| !entry.starts_with(&detail_prefix));
+        self.releases.remove(key);
+        self.release_loading.retain(|entry| entry != key);
+        self.release_errors.remove(key);
         if self
             .commit_list
             .as_ref()
@@ -604,9 +613,16 @@ impl JigitApp {
             .all_accounts()
             .into_iter()
             .find(|account| account.id == selection.account_id)?;
+        let branch = if !self.repository_view.browser.branch.is_empty() {
+            self.repository_view.browser.branch.clone()
+        } else {
+            self.find_repo(&selection.account_id, &selection.full_name)
+                .map(|repo| repo.default_branch)
+                .unwrap_or_default()
+        };
         Some(super::markdown::RepoLinkContext {
             full_name: selection.full_name.clone(),
-            branch: self.repository_view.browser.branch.clone(),
+            branch,
             web_base: account.web_base(),
             forge: account.forge.clone(),
             base_dir: base_dir.to_owned(),
@@ -786,6 +802,56 @@ impl JigitApp {
             Err(err) => {
                 browser.error = Some(err);
                 browser.overview = None;
+            }
+        }
+    }
+
+    pub fn ensure_repo_releases(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = repo_items_key(&selection.account_id, &selection.full_name);
+        if self.repository_view.releases.contains_key(&key)
+            || self.repository_view.release_loading.contains(&key)
+            || self.repository_view.release_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let branch = self
+                .find_repo(&selection.account_id, &selection.full_name)
+                .map(|repo| repo.default_branch)
+                .unwrap_or_else(|| "main".into());
+            let releases =
+                demo::repo_overview(&account, &selection.full_name, &branch, "").releases;
+            self.repository_view.releases.insert(key, releases);
+            return;
+        }
+        self.repository_view.release_loading.push(key);
+        self.worker.send(Command::LoadReleases {
+            account,
+            repo: selection.full_name,
+        });
+    }
+
+    pub fn apply_repo_releases(&mut self, key: String, result: Result<Vec<RepoRelease>, String>) {
+        self.repository_view
+            .release_loading
+            .retain(|entry| entry != &key);
+        match result {
+            Ok(releases) => {
+                self.repository_view.release_errors.remove(&key);
+                self.repository_view.releases.insert(key, releases);
+            }
+            Err(err) => {
+                self.repository_view.release_errors.insert(key, err);
             }
         }
     }
@@ -2302,7 +2368,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     app.ensure_repo_items(false);
     if matches!(
         app.repository_view.page_tab,
-        RepoPageTab::Code | RepoPageTab::Releases | RepoPageTab::Activity
+        RepoPageTab::Code | RepoPageTab::Activity
     ) {
         app.ensure_repo_browser();
     }
@@ -2478,13 +2544,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     // Codeberg-style repository tabs.
     let issue_count = app.repository_view.issues.get(&key).map(Vec::len);
     let pull_count = app.repository_view.pulls.get(&key).map(Vec::len);
-    let release_count = app
-        .repository_view
-        .browser
-        .overview
-        .as_ref()
-        .filter(|_| app.repository_view.browser.repo_key.as_deref() == Some(key.as_str()))
-        .map(|overview| overview.releases.len());
+    let release_count = app.repository_view.releases.get(&key).map(Vec::len);
     let tabs = [
         (RepoPageTab::Code, "Code".to_owned()),
         (
@@ -3216,29 +3276,49 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
 }
 
 fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
-    let Some(overview) = browser_overview(app, ui, p, key) else {
+    app.ensure_repo_releases();
+    if let Some(error) = app.repository_view.release_errors.get(key).cloned() {
+        status_line(ui, p, &format!("Could not load releases: {error}"), true);
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            app.repository_view.release_errors.remove(key);
+        }
+        return;
+    }
+    let Some(releases) = app.repository_view.releases.get(key).cloned() else {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Loading releases...").color(p.muted));
+            });
+        });
         return;
     };
-    let raw_base = raw_base_for(app, &overview.branch);
-    let link_context =
-        app.markdown_link_context("")
-            .map(|context| super::markdown::RepoLinkContext {
-                branch: overview.branch.clone(),
-                ..context
-            });
+    let branch = if !app.repository_view.browser.branch.is_empty() {
+        app.repository_view.browser.branch.clone()
+    } else {
+        app.repository_view
+            .selection
+            .as_ref()
+            .and_then(|selection| app.find_repo(&selection.account_id, &selection.full_name))
+            .map(|repo| repo.default_branch)
+            .unwrap_or_default()
+    };
+    let raw_base = raw_base_for(app, &branch);
+    let link_context = app.markdown_link_context("");
     let repo_name = app
         .repository_view
         .selection
         .as_ref()
         .map(|selection| selection.full_name.clone())
         .unwrap_or_default();
-    if overview.releases.is_empty() {
+    if releases.is_empty() {
         card(ui, p, |ui| {
             ui.label(RichText::new("No releases published yet.").color(p.muted));
         });
         return;
     }
-    for (index, release) in overview.releases.iter().enumerate() {
+    for (index, release) in releases.iter().enumerate() {
         if index > 0 {
             ui.add_space(12.0);
         }

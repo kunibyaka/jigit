@@ -1355,13 +1355,18 @@ async fn github_repo_overview_loads_code_page_data() {
         .expect("GitHub entry last commit");
     assert_eq!(entry_commit.sha, "abcdef1234567890");
     assert_eq!(entry_commit.message, "Initial commit");
-    assert_eq!(overview.releases[0].tag, "v1.0");
-    assert_eq!(overview.releases[0].name, "Version 1");
-    assert_eq!(overview.releases[0].assets[0].name, "app.tar.gz");
-    assert_eq!(overview.releases[0].assets[0].size, 123);
-    assert_eq!(overview.releases[0].assets[0].download_count, Some(5));
-    assert!(overview.releases[0].source_zip.is_some());
-    assert!(overview.releases[0].source_tar.is_some());
+    let releases = adapter
+        .repo_releases(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert!(overview.releases.is_empty());
+    assert_eq!(releases[0].tag, "v1.0");
+    assert_eq!(releases[0].name, "Version 1");
+    assert_eq!(releases[0].assets[0].name, "app.tar.gz");
+    assert_eq!(releases[0].assets[0].size, 123);
+    assert_eq!(releases[0].assets[0].download_count, Some(5));
+    assert!(releases[0].source_zip.is_some());
+    assert!(releases[0].source_tar.is_some());
     let upstream = overview.upstream.as_ref().expect("GitHub fork upstream");
     assert_eq!(upstream.full_name, "upstream/demo");
     assert_eq!(upstream.html_url, "https://github.com/upstream/demo");
@@ -1438,12 +1443,17 @@ async fn forgejo_repo_overview_loads_code_page_data() {
         .expect("Forgejo entry last commit");
     assert_eq!(entry_commit.sha, "abcdef1234567890");
     assert_eq!(entry_commit.message, "Initial commit");
-    assert_eq!(overview.releases[0].tag, "v2.0");
-    assert_eq!(overview.releases[0].name, "v2.0");
-    assert!(overview.releases[0].prerelease);
-    assert_eq!(overview.releases[0].assets[0].name, "app.zip");
-    assert_eq!(overview.releases[0].assets[0].size, 456);
-    assert!(overview.releases[0].source_zip.is_some());
+    let releases = adapter
+        .repo_releases(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert!(overview.releases.is_empty());
+    assert_eq!(releases[0].tag, "v2.0");
+    assert_eq!(releases[0].name, "v2.0");
+    assert!(releases[0].prerelease);
+    assert_eq!(releases[0].assets[0].name, "app.zip");
+    assert_eq!(releases[0].assets[0].size, 456);
+    assert!(releases[0].source_zip.is_some());
     let upstream = overview.upstream.as_ref().expect("Forgejo fork upstream");
     assert_eq!(upstream.full_name, "upstream/demo");
     assert_eq!(upstream.html_url, "https://codeberg.org/upstream/demo");

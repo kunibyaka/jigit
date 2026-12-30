@@ -1315,6 +1315,9 @@ impl JigitApp {
                 } => {
                     self.apply_repo_details(account_id, repo, result);
                 }
+                Event::ReleasesLoaded { key, result } => {
+                    self.apply_repo_releases(key, result);
+                }
                 Event::LatestCommitLoaded {
                     account_id,
                     repo,

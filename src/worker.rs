@@ -8,7 +8,7 @@ use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, CommitDetail, ForgeKind, Issue, ItemPage, ItemUpdate, Label, LanguageStat,
     MergeMethod, Milestone, OwnerProfile, PullRequest, Repo, RepoCommit, RepoFile, RepoOverview,
-    Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    RepoRelease, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -165,6 +165,10 @@ pub enum Command {
         path: String,
     },
     LoadRepoDetails {
+        account: Account,
+        repo: String,
+    },
+    LoadReleases {
         account: Account,
         repo: String,
     },
@@ -352,6 +356,10 @@ pub enum Event {
         account_id: String,
         repo: String,
         result: Result<Repo, String>,
+    },
+    ReleasesLoaded {
+        key: String,
+        result: Result<Vec<RepoRelease>, String>,
     },
     ReleaseAssetProgress {
         id: u64,
@@ -1208,6 +1216,19 @@ async fn handle_command(
             Event::LatestCommitLoaded {
                 account_id: account.id,
                 repo,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadReleases { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.repo_releases(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::ReleasesLoaded {
+                key,
                 result: result.map_err(|e| e.to_string()),
             }
         }

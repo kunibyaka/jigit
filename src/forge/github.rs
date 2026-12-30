@@ -507,44 +507,6 @@ impl ForgeAdapter for GithubAdapter {
             None
         };
 
-        let mut releases_url = reqwest::Url::parse(&format!("{repo_url}/releases"))
-            .map_err(|err| ForgeError::Unsupported(format!("invalid releases URL: {err}")))?;
-        releases_url.query_pairs_mut().append_pair("per_page", "10");
-        let releases = match send_with_retry(|| {
-            self.request(http, Method::GET, releases_url.to_string(), token)
-        })
-        .await
-        {
-            Ok(response) => match response.json::<Vec<GhRelease>>().await {
-                Ok(raw) => raw
-                    .into_iter()
-                    .take(10)
-                    .map(|release| RepoRelease {
-                        name: release.name.unwrap_or_else(|| release.tag_name.clone()),
-                        tag: release.tag_name,
-                        body: release.body,
-                        published_at: release.published_at,
-                        html_url: release.html_url,
-                        prerelease: release.prerelease,
-                        assets: release
-                            .assets
-                            .into_iter()
-                            .map(|asset| ReleaseAsset {
-                                name: asset.name,
-                                size: asset.size,
-                                download_count: asset.download_count,
-                                download_url: asset.url.unwrap_or(asset.browser_download_url),
-                            })
-                            .collect(),
-                        source_zip: release.zipball_url,
-                        source_tar: release.tarball_url,
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
-            },
-            Err(_) => Vec::new(),
-        };
-
         Ok(RepoOverview {
             branch: branch.to_owned(),
             branches,
@@ -552,9 +514,50 @@ impl ForgeAdapter for GithubAdapter {
             entries,
             readme,
             commits,
-            releases,
+            releases: Vec::new(),
             upstream,
         })
+    }
+
+    async fn repo_releases(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<RepoRelease>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut releases_url = reqwest::Url::parse(&format!("{repo_url}/releases"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid releases URL: {err}")))?;
+        releases_url.query_pairs_mut().append_pair("per_page", "10");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, releases_url.to_string(), token))
+                .await?;
+        let raw: Vec<GhRelease> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .take(10)
+            .map(|release| RepoRelease {
+                name: release.name.unwrap_or_else(|| release.tag_name.clone()),
+                tag: release.tag_name,
+                body: release.body,
+                published_at: release.published_at,
+                html_url: release.html_url,
+                prerelease: release.prerelease,
+                assets: release
+                    .assets
+                    .into_iter()
+                    .map(|asset| ReleaseAsset {
+                        name: asset.name,
+                        size: asset.size,
+                        download_count: asset.download_count,
+                        download_url: asset.url.unwrap_or(asset.browser_download_url),
+                    })
+                    .collect(),
+                source_zip: release.zipball_url,
+                source_tar: release.tarball_url,
+            })
+            .collect())
     }
 
     async fn download_release_asset(

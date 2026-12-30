@@ -11,8 +11,8 @@ pub mod github;
 use crate::model::{
     Account, Comment, CommitDetail, ForgeCapabilities, ForgeKind, Issue, ItemPage, ItemState,
     ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile,
-    PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput,
-    ReviewEvent, UserOverview,
+    PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, Review,
+    ReviewCommentInput, ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -135,6 +135,15 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
         repo_full_name: &str,
     ) -> Result<Repo, ForgeError>;
+
+    /// Load releases lazily when the Releases tab is opened.
+    async fn repo_releases(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<RepoRelease>, ForgeError>;
 
     /// Load a single file from a repository for the in-app file reader.
     async fn repo_file(
