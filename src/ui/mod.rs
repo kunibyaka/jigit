@@ -106,7 +106,7 @@ impl View {
 #[derive(Clone, Debug)]
 pub enum DownloadStatus {
     Downloading { downloaded: u64, total: Option<u64> },
-    Done { path: String },
+    Done { path: String, bytes: u64 },
     Failed { error: String },
 }
 
@@ -817,7 +817,11 @@ impl JigitApp {
             if self.go_back_in_repository() {
                 return;
             }
-            self.set_view(View::Repositories);
+            let return_view = self
+                .repository_view
+                .return_view
+                .unwrap_or(View::Repositories);
+            self.set_view(return_view);
             return;
         }
         if !self.search.is_empty() {
@@ -1337,7 +1341,14 @@ impl JigitApp {
                     Ok(path) => {
                         if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         {
-                            entry.status = DownloadStatus::Done { path: path.clone() };
+                            let bytes = match entry.status {
+                                DownloadStatus::Downloading { downloaded, .. } => downloaded,
+                                _ => 0,
+                            };
+                            entry.status = DownloadStatus::Done {
+                                path: path.clone(),
+                                bytes,
+                            };
                         }
                         self.set_status(format!("Saved {filename} to {path}"), false);
                     }

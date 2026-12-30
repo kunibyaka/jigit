@@ -115,8 +115,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         });
                     }
                 }
-                DownloadStatus::Done { path } => {
-                    ui.label(RichText::new(path).small().color(p.muted));
+                DownloadStatus::Done { path, bytes } => {
+                    ui.label(
+                        RichText::new(format!("{} · {path}", format_bytes(*bytes)))
+                            .small()
+                            .color(p.muted),
+                    );
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if ui.add(subtle_button(p, "Open file")).clicked() {

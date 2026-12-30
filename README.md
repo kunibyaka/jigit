@@ -78,8 +78,9 @@ palettes (see [DESIGN.md](DESIGN.md)).
   in-app file reader with line numbers, horizontal scrolling, copy, and an
   **Open on forge** fallback for binary or oversized files, so browsing text
   files does not require a browser. A contextual **< Back** button in the
-  repository header walks back through commit diffs, file viewers, parent
-  directories, and repository tabs before returning to the repository list;
+  repository header walks back through commit diffs, file viewers, issue/PR
+  details, parent directories, and repository tabs before returning to the
+  page you opened the repository from (for example Last updates);
   **Copy link** (or `Ctrl+Shift+C`) copies the current repository URL to the
   clipboard.
 - **In-app commit history and diff viewer.** The **Commits** tab lists the

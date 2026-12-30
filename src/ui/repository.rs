@@ -188,6 +188,7 @@ pub struct RepositoryState {
     pub commit_details: HashMap<String, CommitDetail>,
     pub commit_detail_loading: Vec<String>,
     pub commit_detail_errors: HashMap<String, String>,
+    pub return_view: Option<super::View>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
     pub pulls: HashMap<String, Vec<PullRequest>>,
@@ -408,6 +409,9 @@ impl JigitApp {
             RepositoryTab::Issues => RepoPageTab::Issues,
             RepositoryTab::PullRequests => RepoPageTab::PullRequests,
         };
+        if self.view != super::View::Repository {
+            self.repository_view.return_view = Some(self.view);
+        }
         self.repository_view.selected_item = item_id;
         self.repository_view.reset_item_forms();
         self.repository_view.commit_detail = None;

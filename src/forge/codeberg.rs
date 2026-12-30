@@ -585,7 +585,8 @@ impl ForgeAdapter for CodebergAdapter {
         url: &str,
     ) -> Result<reqwest::Response, ForgeError> {
         let response =
-            send_with_retry(|| self.request(http, Method::GET, url.to_owned(), token)).await?;
+            send_with_retry(|| with_auth(http.request(Method::GET, url.to_owned()), token, self))
+                .await?;
         if let Some(length) = response.content_length()
             && length > 1024 * 1024 * 1024
         {

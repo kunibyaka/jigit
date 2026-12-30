@@ -565,10 +565,20 @@ impl ForgeAdapter for GithubAdapter {
         url: &str,
     ) -> Result<reqwest::Response, ForgeError> {
         let response = send_with_retry(|| {
-            self.request(http, Method::GET, url.to_owned(), token)
+            with_auth(http.request(Method::GET, url.to_owned()), token, self)
                 .header(header::ACCEPT, "application/octet-stream")
         })
         .await?;
+        if response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("application/json"))
+        {
+            return Err(ForgeError::Unsupported(
+                "the forge returned JSON metadata instead of file data".into(),
+            ));
+        }
         if let Some(length) = response.content_length()
             && length > 1024 * 1024 * 1024
         {
