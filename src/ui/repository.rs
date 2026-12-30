@@ -3086,24 +3086,36 @@ fn language_bar(ui: &mut egui::Ui, p: &Palette, languages: &[LanguageStat]) {
         .iter()
         .map(|language| width * language.bytes as f32 / total as f32)
         .collect();
-    // Keep every language visible (so the final rounded cap is always drawn),
-    // taking the extra pixels proportionally from the wider segments.
-    let min_width = 2.0_f32;
-    if languages.len() as f32 * min_width <= width {
+    // Keep every language visible and make sure the first/last segments are
+    // at least a full rounded cap wide (2 * radius), so both ends of the bar
+    // are always visibly rounded even when the last language is tiny.
+    let cap_width = 10.0_f32;
+    let minima: Vec<f32> = (0..languages.len())
+        .map(|index| {
+            if index == 0 || index + 1 == languages.len() {
+                cap_width
+            } else {
+                2.0
+            }
+        })
+        .collect();
+    let total_minimum: f32 = minima.iter().sum();
+    if total_minimum <= width {
         let mut deficit = 0.0_f32;
-        for segment in &mut widths {
-            if *segment > 0.0 && *segment < min_width {
-                deficit += min_width - *segment;
-                *segment = min_width;
+        for (segment, minimum) in widths.iter_mut().zip(minima.iter()) {
+            if *segment < *minimum {
+                deficit += *minimum - *segment;
+                *segment = *minimum;
             }
         }
         let surplus: f32 = widths
             .iter()
-            .map(|segment| (segment - min_width).max(0.0))
+            .zip(minima.iter())
+            .map(|(segment, minimum)| (segment - minimum).max(0.0))
             .sum();
         if deficit > 0.0 && surplus > 0.0 {
-            for segment in &mut widths {
-                let flexible = (*segment - min_width).max(0.0);
+            for (segment, minimum) in widths.iter_mut().zip(minima.iter()) {
+                let flexible = (*segment - *minimum).max(0.0);
                 *segment -= deficit * flexible / surplus;
             }
         }
