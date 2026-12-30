@@ -10,7 +10,7 @@ use crate::forge::{
 };
 use crate::model::{
     Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Notification, PullRequest, RemoteUser, Repo, SubjectType,
+    Milestone, Notification, PullRequest, RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -437,6 +437,102 @@ impl ForgeAdapter for CodebergAdapter {
         Ok(())
     }
 
+    async fn list_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!(
+            "{}/assignees",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<CbUserShort> =
+            collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
+        Ok(raw.into_iter().map(|user| user.login).collect())
+    }
+
+    async fn list_milestones(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Milestone>, ForgeError> {
+        let url = format!(
+            "{}/milestones?state=open",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<CbMilestone> =
+            collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
+        Ok(raw
+            .into_iter()
+            .map(|milestone| Milestone {
+                id: milestone.id.to_string(),
+                title: milestone.title,
+            })
+            .collect())
+    }
+
+    async fn set_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        assignees: &[String],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "assignees": assignees });
+        send_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn set_milestone(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        milestone: Option<&Milestone>,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let milestone_id = match milestone {
+            Some(milestone) => milestone.id.parse::<u64>().map_err(|_| {
+                ForgeError::Unsupported(format!("invalid Forgejo milestone id '{}'", milestone.id))
+            })?,
+            None => 0,
+        };
+        let payload = json!({ "milestone": milestone_id });
+        send_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn merge_pull_request(
         &self,
         http: &Client,
@@ -567,10 +663,19 @@ fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue 
         },
         author: raw.user.login,
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
+        assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
+        milestone: merge_milestone(raw.milestone),
         comments: raw.comments.unwrap_or_default(),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
+}
+
+fn merge_milestone(raw: Option<CbMilestone>) -> Option<Milestone> {
+    raw.map(|milestone| Milestone {
+        id: milestone.id.to_string(),
+        title: milestone.title,
+    })
 }
 
 fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequest {
@@ -595,6 +700,8 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
         base: raw.base.ref_name,
         author: raw.user.login,
         labels: raw.labels.into_iter().map(|label| label.name).collect(),
+        assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
+        milestone: merge_milestone(raw.milestone),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
@@ -662,6 +769,12 @@ struct CbNotification {
 }
 
 #[derive(Debug, Deserialize)]
+struct CbMilestone {
+    id: u64,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct CbUserShort {
     login: String,
 }
@@ -686,6 +799,10 @@ struct CbIssue {
     user: CbUserShort,
     #[serde(default)]
     labels: Vec<CbLabel>,
+    #[serde(default)]
+    assignees: Vec<CbUserShort>,
+    #[serde(default)]
+    milestone: Option<CbMilestone>,
     comments: Option<u64>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
@@ -725,6 +842,10 @@ struct CbPull {
     user: CbUserShort,
     #[serde(default)]
     labels: Vec<CbLabel>,
+    #[serde(default)]
+    assignees: Vec<CbUserShort>,
+    #[serde(default)]
+    milestone: Option<CbMilestone>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
 }

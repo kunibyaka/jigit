@@ -511,6 +511,30 @@ impl JigitApp {
                 } => {
                     self.apply_labels_updated(key, number, labels, is_pull, result);
                 }
+                Event::AssigneesLoaded { key, result } => {
+                    self.apply_assignees_loaded(key, result);
+                }
+                Event::MilestonesLoaded { key, result } => {
+                    self.apply_milestones_loaded(key, result);
+                }
+                Event::AssigneesUpdated {
+                    key,
+                    number,
+                    assignees,
+                    is_pull,
+                    result,
+                } => {
+                    self.apply_assignees_updated(key, number, assignees, is_pull, result);
+                }
+                Event::MilestoneUpdated {
+                    key,
+                    number,
+                    milestone,
+                    is_pull,
+                    result,
+                } => {
+                    self.apply_milestone_updated(key, number, milestone, is_pull, result);
+                }
                 Event::IssueUpdated {
                     key,
                     number,

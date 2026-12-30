@@ -2,7 +2,7 @@
 //! tiny loopback HTTP server. No external forge credentials are needed.
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
-use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate, MergeMethod};
+use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate, MergeMethod, Milestone};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -302,7 +302,8 @@ async fn github_lists_issues_and_pull_requests() {
             json_response(
                 r#"[
                   {"number":1,"title":"Bug","body":null,"state":"open","user":{"login":"alice"},
-                   "labels":[{"name":"bug"}],"comments":2,
+                   "labels":[{"name":"bug"}],"assignees":[{"login":"bob"}],
+                   "milestone":{"number":3,"title":"v1.0"},"comments":2,
                    "html_url":"https://github.com/alice/demo/issues/1",
                    "created_at":"2026-01-01T00:00:00Z"},
                   {"number":2,"title":"PR masquerading as issue","state":"open",
@@ -340,6 +341,10 @@ async fn github_lists_issues_and_pull_requests() {
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].number, 1);
     assert_eq!(issues[0].labels, vec!["bug".to_string()]);
+    assert_eq!(issues[0].assignees, vec!["bob".to_string()]);
+    let milestone = issues[0].milestone.as_ref().unwrap();
+    assert_eq!(milestone.id, "3");
+    assert_eq!(milestone.title, "v1.0");
     assert!(issues[0].body.is_none());
 
     let pulls = adapter
@@ -794,4 +799,130 @@ async fn forgejo_marks_only_unread_notifications() {
         .await
         .unwrap();
     assert_eq!(patches.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn github_lists_and_sets_assignees_and_milestones() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/assignees") {
+            json_response(r#"[{"login":"alice"},{"login":"bob"}]"#, "")
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/milestones") {
+            json_response(r#"[{"number":3,"title":"v1.0"}]"#, "")
+        } else if request.starts_with("PATCH /api/v3/repos/alice/demo/issues/1") {
+            json_response("{}", "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-meta");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let assignees = adapter
+        .list_assignees(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(assignees, vec!["alice".to_string(), "bob".to_string()]);
+    let milestones = adapter
+        .list_milestones(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(
+        milestones,
+        vec![Milestone {
+            id: "3".into(),
+            title: "v1.0".into()
+        }]
+    );
+
+    adapter
+        .set_assignees(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &["alice".to_string()],
+        )
+        .await
+        .unwrap();
+    adapter
+        .set_milestone(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            Some(&milestones[0]),
+        )
+        .await
+        .unwrap();
+    adapter
+        .set_milestone(&http, &account, "token", "alice/demo", 1, None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn forgejo_lists_and_sets_assignees_and_milestones() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/assignees") {
+            json_response(r#"[{"login":"alice"}]"#, "")
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/milestones") {
+            json_response(r#"[{"id":7,"title":"v2"}]"#, "")
+        } else if request.starts_with("PATCH /api/v1/repos/alice/demo/issues/1") {
+            json_response("{}", "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-meta");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let assignees = adapter
+        .list_assignees(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(assignees, vec!["alice".to_string()]);
+    let milestones = adapter
+        .list_milestones(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(
+        milestones,
+        vec![Milestone {
+            id: "7".into(),
+            title: "v2".into()
+        }]
+    );
+
+    adapter
+        .set_assignees(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &["alice".to_string()],
+        )
+        .await
+        .unwrap();
+    adapter
+        .set_milestone(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            Some(&milestones[0]),
+        )
+        .await
+        .unwrap();
+    adapter
+        .set_milestone(&http, &account, "token", "alice/demo", 1, None)
+        .await
+        .unwrap();
 }

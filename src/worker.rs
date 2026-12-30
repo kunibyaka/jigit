@@ -6,7 +6,8 @@
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, PullRequest, Workspace,
+    Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
+    Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -77,6 +78,28 @@ pub enum Command {
         repo: String,
         number: u64,
         method: MergeMethod,
+    },
+    LoadAssignees {
+        account: Account,
+        repo: String,
+    },
+    LoadMilestones {
+        account: Account,
+        repo: String,
+    },
+    SetAssignees {
+        account: Account,
+        repo: String,
+        number: u64,
+        assignees: Vec<String>,
+        is_pull: bool,
+    },
+    SetMilestone {
+        account: Account,
+        repo: String,
+        number: u64,
+        milestone: Option<Milestone>,
+        is_pull: bool,
     },
     CreateIssue {
         account: Account,
@@ -166,6 +189,28 @@ pub enum Event {
         key: String,
         number: u64,
         result: Result<PullRequest, String>,
+    },
+    AssigneesLoaded {
+        key: String,
+        result: Result<Vec<String>, String>,
+    },
+    MilestonesLoaded {
+        key: String,
+        result: Result<Vec<Milestone>, String>,
+    },
+    AssigneesUpdated {
+        key: String,
+        number: u64,
+        assignees: Vec<String>,
+        is_pull: bool,
+        result: Result<(), String>,
+    },
+    MilestoneUpdated {
+        key: String,
+        number: u64,
+        milestone: Option<Milestone>,
+        is_pull: bool,
+        result: Result<(), String>,
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
@@ -555,6 +600,80 @@ async fn handle_command(
             Event::PullRequestMerged {
                 key,
                 number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadAssignees { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.list_assignees(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::AssigneesLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadMilestones { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.list_milestones(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::MilestonesLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetAssignees {
+            account,
+            repo,
+            number,
+            assignees,
+            is_pull,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_assignees(http, &account, &token, &repo, number, &assignees)
+                    .await
+            }
+            .await;
+            Event::AssigneesUpdated {
+                key,
+                number,
+                assignees,
+                is_pull,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetMilestone {
+            account,
+            repo,
+            number,
+            milestone,
+            is_pull,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_milestone(http, &account, &token, &repo, number, milestone.as_ref())
+                    .await
+            }
+            .await;
+            Event::MilestoneUpdated {
+                key,
+                number,
+                milestone,
+                is_pull,
                 result: result.map_err(|e| e.to_string()),
             }
         }

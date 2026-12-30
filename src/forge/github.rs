@@ -6,7 +6,7 @@ use crate::forge::{
 };
 use crate::model::{
     Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Notification, PullRequest, RemoteUser, Repo, SubjectType,
+    Milestone, Notification, PullRequest, RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -399,6 +399,106 @@ impl ForgeAdapter for GithubAdapter {
         Ok(())
     }
 
+    async fn list_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!(
+            "{}/assignees?per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhUserShort> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw.into_iter().map(|user| user.login).collect())
+    }
+
+    async fn list_milestones(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Milestone>, ForgeError> {
+        let url = format!(
+            "{}/milestones?state=open&per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhMilestone> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|milestone| Milestone {
+                id: milestone.number.to_string(),
+                title: milestone.title,
+            })
+            .collect())
+    }
+
+    async fn set_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        assignees: &[String],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "assignees": assignees });
+        send_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn set_milestone(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        milestone: Option<&Milestone>,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let milestone = match milestone {
+            Some(milestone) => {
+                let id = milestone.id.parse::<u64>().map_err(|_| {
+                    ForgeError::Unsupported(format!(
+                        "invalid GitHub milestone id '{}'",
+                        milestone.id
+                    ))
+                })?;
+                json!(id)
+            }
+            None => serde_json::Value::Null,
+        };
+        let payload = json!({ "milestone": milestone });
+        send_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn merge_pull_request(
         &self,
         http: &Client,
@@ -559,10 +659,19 @@ fn merge_issue(raw: GhIssue, account_id: String, repo_full_name: &str) -> Issue 
         },
         author: raw.user.login,
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
+        assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
+        milestone: merge_milestone(raw.milestone),
         comments: raw.comments.unwrap_or_default(),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
+}
+
+fn merge_milestone(raw: Option<GhMilestone>) -> Option<Milestone> {
+    raw.map(|milestone| Milestone {
+        id: milestone.number.to_string(),
+        title: milestone.title,
+    })
 }
 
 fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequest {
@@ -587,6 +696,8 @@ fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequ
         base: raw.base.ref_name,
         author: raw.user.login,
         labels: raw.labels.into_iter().map(|label| label.name).collect(),
+        assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
+        milestone: merge_milestone(raw.milestone),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
@@ -660,6 +771,12 @@ struct GhLabel {
 }
 
 #[derive(Debug, Deserialize)]
+struct GhMilestone {
+    number: u64,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct GhUserShort {
     login: String,
 }
@@ -673,6 +790,10 @@ struct GhIssue {
     user: GhUserShort,
     #[serde(default)]
     labels: Vec<GhLabel>,
+    #[serde(default)]
+    assignees: Vec<GhUserShort>,
+    #[serde(default)]
+    milestone: Option<GhMilestone>,
     comments: Option<u64>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
@@ -712,6 +833,10 @@ struct GhPull {
     user: GhUserShort,
     #[serde(default)]
     labels: Vec<GhLabel>,
+    #[serde(default)]
+    assignees: Vec<GhUserShort>,
+    #[serde(default)]
+    milestone: Option<GhMilestone>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
 }

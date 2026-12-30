@@ -222,6 +222,13 @@ impl MergeMethod {
     }
 }
 
+/// A milestone that can be attached to issues and pull requests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Milestone {
+    pub id: String,
+    pub title: String,
+}
+
 /// A label defined on a repository and applied to issues/pull requests by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
@@ -259,6 +266,10 @@ pub struct Issue {
     pub state: ItemState,
     pub author: String,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub assignees: Vec<String>,
+    #[serde(default)]
+    pub milestone: Option<Milestone>,
     pub comments: u64,
     pub html_url: String,
     pub created_at: Option<DateTime<Utc>>,
@@ -278,6 +289,10 @@ pub struct PullRequest {
     pub author: String,
     #[serde(default)]
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub assignees: Vec<String>,
+    #[serde(default)]
+    pub milestone: Option<Milestone>,
     pub html_url: String,
     pub created_at: Option<DateTime<Utc>>,
 }

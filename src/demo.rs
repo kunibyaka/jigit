@@ -1,8 +1,8 @@
 //! Offline demo workspace for exploring the UI without credentials.
 
 use crate::model::{
-    Account, Comment, ForgeKind, Issue, ItemState, Label, Notification, PullRequest, RemoteUser,
-    Repo, SubjectType, Workspace,
+    Account, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification, PullRequest,
+    RemoteUser, Repo, SubjectType, Workspace,
 };
 use chrono::{Duration, Utc};
 
@@ -252,6 +252,8 @@ pub fn demo_issue(repo_full_name: &str, title: &str, body: &str, account_id: &st
         state: ItemState::Open,
         author: "mira".into(),
         labels: vec!["demo".into()],
+        assignees: Vec::new(),
+        milestone: None,
         comments: 0,
         html_url: "#".into(),
         created_at: Some(Utc::now()),
@@ -283,6 +285,8 @@ pub fn demo_pull(
         base: base.to_owned(),
         author: "mira".into(),
         labels: Vec::new(),
+        assignees: Vec::new(),
+        milestone: None,
         html_url: "#".into(),
         created_at: Some(Utc::now()),
     }
@@ -311,6 +315,26 @@ pub fn labels_for() -> Vec<Label> {
     .collect()
 }
 
+pub fn assignees_for() -> Vec<String> {
+    ["mira", "jules", "devon"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn milestones_for() -> Vec<Milestone> {
+    vec![
+        Milestone {
+            id: "1".into(),
+            title: "v0.5".into(),
+        },
+        Milestone {
+            id: "2".into(),
+            title: "Backlog".into(),
+        },
+    ]
+}
+
 /// Sample issues for a demo repository. Unknown repositories get an empty list.
 pub fn issues_for(account: &Account, repo_full_name: &str) -> Vec<Issue> {
     let now = Utc::now();
@@ -327,6 +351,8 @@ pub fn issues_for(account: &Account, repo_full_name: &str) -> Vec<Issue> {
                 state,
                 author: author.to_owned(),
                 labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+                assignees: Vec::new(),
+                milestone: None,
                 comments,
                 html_url,
                 created_at: Some(now - Duration::hours(hours)),
@@ -483,6 +509,8 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
                 base: base.to_owned(),
                 author: author.to_owned(),
                 labels: Vec::new(),
+                assignees: Vec::new(),
+                milestone: None,
                 html_url,
                 created_at: Some(now - Duration::hours(hours)),
             }

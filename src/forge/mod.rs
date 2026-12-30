@@ -10,7 +10,7 @@ pub mod github;
 
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Notification, PullRequest, RemoteUser, Repo,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -157,6 +157,46 @@ pub trait ForgeAdapter: Send + Sync {
         repo_full_name: &str,
         number: u64,
         labels: &[String],
+    ) -> Result<(), ForgeError>;
+
+    /// List users who can be assigned to issues and pull requests.
+    async fn list_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<String>, ForgeError>;
+
+    /// List milestones defined on a repository.
+    async fn list_milestones(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Milestone>, ForgeError>;
+
+    /// Replace the assignees of an issue or pull request.
+    async fn set_assignees(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        assignees: &[String],
+    ) -> Result<(), ForgeError>;
+
+    /// Set or clear the milestone of an issue or pull request.
+    async fn set_milestone(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        milestone: Option<&Milestone>,
     ) -> Result<(), ForgeError>;
 
     /// Merge a pull request and return its refreshed merged state.

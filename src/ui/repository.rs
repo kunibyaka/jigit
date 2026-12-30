@@ -3,7 +3,9 @@
 use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
-use crate::model::{Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, PullRequest};
+use crate::model::{
+    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
+};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
 use chrono::Utc;
@@ -56,6 +58,17 @@ pub struct RepositoryState {
     pub editing_labels: bool,
     pub label_draft: Vec<String>,
     pub labels_busy: bool,
+    pub assignees: HashMap<String, Vec<String>>,
+    pub assignee_loading: Vec<String>,
+    pub assignee_errors: HashMap<String, String>,
+    pub editing_assignees: bool,
+    pub assignee_draft: Vec<String>,
+    pub milestones: HashMap<String, Vec<Milestone>>,
+    pub milestone_loading: Vec<String>,
+    pub milestone_errors: HashMap<String, String>,
+    pub editing_milestone: bool,
+    pub milestone_draft: Option<String>,
+    pub meta_busy: bool,
     pub merge_open: bool,
     pub merge_method: MergeMethod,
 }
@@ -68,6 +81,10 @@ impl RepositoryState {
         self.comment_draft.clear();
         self.editing_labels = false;
         self.label_draft.clear();
+        self.editing_assignees = false;
+        self.assignee_draft.clear();
+        self.editing_milestone = false;
+        self.milestone_draft = None;
         self.merge_open = false;
     }
 }
@@ -156,6 +173,8 @@ impl JigitApp {
             self.repository_view.editing_labels = false;
             return;
         }
+        self.repository_view.editing_assignees = false;
+        self.repository_view.editing_milestone = false;
         self.repository_view.editing_labels = true;
         self.repository_view.label_draft = current.to_vec();
         self.ensure_labels(account_id, repo);
@@ -234,6 +253,269 @@ impl JigitApp {
                 self.set_status("Labels updated.", false);
             }
             Err(err) => self.set_status(format!("Failed to update labels: {err}"), true),
+        }
+    }
+
+    fn ensure_assignees(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .assignees
+                .entry(key)
+                .or_insert_with(demo::assignees_for);
+            return;
+        }
+        if self.repository_view.assignees.contains_key(&key)
+            || self.repository_view.assignee_loading.contains(&key)
+            || self.repository_view.assignee_errors.contains_key(&key)
+        {
+            return;
+        }
+        self.repository_view.assignee_loading.push(key);
+        self.worker.send(Command::LoadAssignees {
+            account,
+            repo: repo.to_owned(),
+        });
+    }
+
+    pub fn retry_assignees(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        self.repository_view.assignee_errors.remove(&key);
+        self.ensure_assignees(account_id, repo);
+    }
+
+    fn toggle_assignee_editor(&mut self, account_id: &str, repo: &str, current: &[String]) {
+        if self.repository_view.editing_assignees {
+            self.repository_view.editing_assignees = false;
+            return;
+        }
+        self.repository_view.editing_labels = false;
+        self.repository_view.editing_milestone = false;
+        self.repository_view.editing_assignees = true;
+        self.repository_view.assignee_draft = current.to_vec();
+        self.ensure_assignees(account_id, repo);
+    }
+
+    fn submit_assignees(&mut self, account_id: &str, repo: &str, number: u64, is_pull: bool) {
+        let assignees = self.repository_view.assignee_draft.clone();
+        if self.is_demo(account_id) {
+            let key = repo_items_key(account_id, repo);
+            if is_pull {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                {
+                    item.assignees = assignees;
+                }
+            } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+            {
+                item.assignees = assignees;
+            }
+            self.repository_view.editing_assignees = false;
+            self.set_status(
+                "Demo: assignees updated locally (no network request).",
+                false,
+            );
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        self.repository_view.meta_busy = true;
+        self.worker.send(Command::SetAssignees {
+            account,
+            repo: repo.to_owned(),
+            number,
+            assignees,
+            is_pull,
+        });
+        self.set_status("Saving assignees...", false);
+    }
+
+    fn ensure_milestones(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .milestones
+                .entry(key)
+                .or_insert_with(demo::milestones_for);
+            return;
+        }
+        if self.repository_view.milestones.contains_key(&key)
+            || self.repository_view.milestone_loading.contains(&key)
+            || self.repository_view.milestone_errors.contains_key(&key)
+        {
+            return;
+        }
+        self.repository_view.milestone_loading.push(key);
+        self.worker.send(Command::LoadMilestones {
+            account,
+            repo: repo.to_owned(),
+        });
+    }
+
+    pub fn retry_milestones(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        self.repository_view.milestone_errors.remove(&key);
+        self.ensure_milestones(account_id, repo);
+    }
+
+    fn toggle_milestone_editor(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        current: Option<&Milestone>,
+    ) {
+        if self.repository_view.editing_milestone {
+            self.repository_view.editing_milestone = false;
+            return;
+        }
+        self.repository_view.editing_labels = false;
+        self.repository_view.editing_assignees = false;
+        self.repository_view.editing_milestone = true;
+        self.repository_view.milestone_draft = current.map(|milestone| milestone.id.clone());
+        self.ensure_milestones(account_id, repo);
+    }
+
+    fn submit_milestone(&mut self, account_id: &str, repo: &str, number: u64, is_pull: bool) {
+        let key = repo_items_key(account_id, repo);
+        let milestone = self
+            .repository_view
+            .milestone_draft
+            .as_deref()
+            .and_then(|id| {
+                self.repository_view
+                    .milestones
+                    .get(&key)
+                    .and_then(|milestones| milestones.iter().find(|milestone| milestone.id == id))
+            })
+            .cloned();
+        if self.is_demo(account_id) {
+            if is_pull {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                {
+                    item.milestone = milestone;
+                }
+            } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+            {
+                item.milestone = milestone;
+            }
+            self.repository_view.editing_milestone = false;
+            self.set_status(
+                "Demo: milestone updated locally (no network request).",
+                false,
+            );
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        self.repository_view.meta_busy = true;
+        self.worker.send(Command::SetMilestone {
+            account,
+            repo: repo.to_owned(),
+            number,
+            milestone,
+            is_pull,
+        });
+        self.set_status("Saving milestone...", false);
+    }
+
+    pub fn apply_assignees_loaded(&mut self, key: String, result: Result<Vec<String>, String>) {
+        self.repository_view
+            .assignee_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(assignees) => {
+                self.repository_view.assignee_errors.remove(&key);
+                self.repository_view.assignees.insert(key, assignees);
+            }
+            Err(err) => {
+                self.repository_view.assignee_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_milestones_loaded(&mut self, key: String, result: Result<Vec<Milestone>, String>) {
+        self.repository_view
+            .milestone_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(milestones) => {
+                self.repository_view.milestone_errors.remove(&key);
+                self.repository_view.milestones.insert(key, milestones);
+            }
+            Err(err) => {
+                self.repository_view.milestone_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_assignees_updated(
+        &mut self,
+        key: String,
+        number: u64,
+        assignees: Vec<String>,
+        is_pull: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.meta_busy = false;
+        match result {
+            Ok(()) => {
+                if is_pull {
+                    if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                        && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                    {
+                        item.assignees = assignees;
+                    }
+                } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+                {
+                    item.assignees = assignees;
+                }
+                self.repository_view.editing_assignees = false;
+                self.set_status("Assignees updated.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to update assignees: {err}"), true),
+        }
+    }
+
+    pub fn apply_milestone_updated(
+        &mut self,
+        key: String,
+        number: u64,
+        milestone: Option<Milestone>,
+        is_pull: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.meta_busy = false;
+        match result {
+            Ok(()) => {
+                if is_pull {
+                    if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                        && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                    {
+                        item.milestone = milestone;
+                    }
+                } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+                {
+                    item.milestone = milestone;
+                }
+                self.repository_view.editing_milestone = false;
+                self.set_status("Milestone updated.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to update milestone: {err}"), true),
         }
     }
 
@@ -735,6 +1017,8 @@ fn action_buttons(
     title: &str,
     body: Option<&str>,
     labels: &[String],
+    assignees: &[String],
+    milestone: Option<&Milestone>,
 ) {
     ui.horizontal(|ui| {
         match state {
@@ -777,6 +1061,22 @@ fn action_buttons(
         };
         if ui.add(subtle_button(p, labels_label)).clicked() {
             app.toggle_label_editor(account_id, repo, labels);
+        }
+        let assignees_label = if app.repository_view.editing_assignees {
+            "Close assignees"
+        } else {
+            "Assignees"
+        };
+        if ui.add(subtle_button(p, assignees_label)).clicked() {
+            app.toggle_assignee_editor(account_id, repo, assignees);
+        }
+        let milestone_label = if app.repository_view.editing_milestone {
+            "Close milestone"
+        } else {
+            "Milestone"
+        };
+        if ui.add(subtle_button(p, milestone_label)).clicked() {
+            app.toggle_milestone_editor(account_id, repo, milestone);
         }
     });
 }
@@ -877,6 +1177,231 @@ fn label_editor(
             }
         }
     }
+}
+
+fn assignee_editor(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    is_pull: bool,
+) {
+    let key = repo_items_key(account_id, repo);
+    ui.add_space(8.0);
+    ui.label(RichText::new("Assignees").small().strong().color(p.muted));
+    match app.repository_view.assignees.get(&key).cloned() {
+        Some(candidates) => {
+            if candidates.is_empty() {
+                ui.label(
+                    RichText::new("No assignable users returned by the forge.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                for login in &candidates {
+                    let selected = app.repository_view.assignee_draft.contains(login);
+                    let text = if selected {
+                        format!("x @{login}")
+                    } else {
+                        format!("@{login}")
+                    };
+                    let fill = if selected { p.brand } else { p.panel };
+                    let color = if selected { p.on_brand } else { p.text };
+                    if ui
+                        .add(subtle_button(p, RichText::new(text).color(color)).fill(fill))
+                        .clicked()
+                    {
+                        if selected {
+                            app.repository_view
+                                .assignee_draft
+                                .retain(|entry| entry != login);
+                        } else {
+                            app.repository_view.assignee_draft.push(login.clone());
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !app.repository_view.meta_busy,
+                        primary_button(p, "Save assignees"),
+                    )
+                    .clicked()
+                {
+                    app.submit_assignees(account_id, repo, number, is_pull);
+                }
+                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    app.repository_view.editing_assignees = false;
+                }
+            });
+        }
+        None => {
+            if app
+                .repository_view
+                .assignee_loading
+                .iter()
+                .any(|entry| entry == &key)
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Loading assignees...").small().color(p.muted));
+                });
+            } else if let Some(error) = app.repository_view.assignee_errors.get(&key).cloned() {
+                status_line(ui, p, &format!("Could not load assignees: {error}"), true);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_assignees(account_id, repo);
+                }
+            } else {
+                ui.label(
+                    RichText::new("No assignees loaded yet.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+        }
+    }
+}
+
+fn milestone_editor(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    is_pull: bool,
+) {
+    let key = repo_items_key(account_id, repo);
+    ui.add_space(8.0);
+    ui.label(RichText::new("Milestone").small().strong().color(p.muted));
+    match app.repository_view.milestones.get(&key).cloned() {
+        Some(milestones) => {
+            if milestones.is_empty() {
+                ui.label(
+                    RichText::new("This repository has no open milestones.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                let none_selected = app.repository_view.milestone_draft.is_none();
+                let text = if none_selected {
+                    "x No milestone".to_owned()
+                } else {
+                    "No milestone".to_owned()
+                };
+                let fill = if none_selected { p.brand } else { p.panel };
+                let color = if none_selected { p.on_brand } else { p.text };
+                if ui
+                    .add(subtle_button(p, RichText::new(text).color(color)).fill(fill))
+                    .clicked()
+                    && !none_selected
+                {
+                    app.repository_view.milestone_draft = None;
+                }
+                for milestone in &milestones {
+                    let selected = app.repository_view.milestone_draft.as_deref()
+                        == Some(milestone.id.as_str());
+                    let text = if selected {
+                        format!("x {}", milestone.title)
+                    } else {
+                        milestone.title.clone()
+                    };
+                    let fill = if selected { p.brand } else { p.panel };
+                    let color = if selected { p.on_brand } else { p.text };
+                    if ui
+                        .add(subtle_button(p, RichText::new(text).color(color)).fill(fill))
+                        .clicked()
+                        && !selected
+                    {
+                        app.repository_view.milestone_draft = Some(milestone.id.clone());
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !app.repository_view.meta_busy,
+                        primary_button(p, "Save milestone"),
+                    )
+                    .clicked()
+                {
+                    app.submit_milestone(account_id, repo, number, is_pull);
+                }
+                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    app.repository_view.editing_milestone = false;
+                }
+            });
+        }
+        None => {
+            if app
+                .repository_view
+                .milestone_loading
+                .iter()
+                .any(|entry| entry == &key)
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new("Loading milestones...")
+                            .small()
+                            .color(p.muted),
+                    );
+                });
+            } else if let Some(error) = app.repository_view.milestone_errors.get(&key).cloned() {
+                status_line(ui, p, &format!("Could not load milestones: {error}"), true);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_milestones(account_id, repo);
+                }
+            } else {
+                ui.label(
+                    RichText::new("No milestones loaded yet.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+        }
+    }
+}
+
+fn item_meta_line(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    assignees: &[String],
+    milestone: Option<&Milestone>,
+) {
+    if assignees.is_empty() && milestone.is_none() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        if !assignees.is_empty() {
+            let names = assignees
+                .iter()
+                .map(|login| format!("@{login}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.label(
+                RichText::new(format!("Assigned to {names}"))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+        if let Some(milestone) = milestone {
+            badge(
+                ui,
+                p,
+                &format!("Milestone: {}", milestone.title),
+                p.brand_soft,
+                p.brand_strong,
+            );
+        }
+    });
 }
 
 fn edit_form(
@@ -1105,6 +1630,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                         }
                     });
                 }
+                item_meta_line(ui, p, &issue.assignees, issue.milestone.as_ref());
                 ui.add_space(6.0);
                 action_buttons(
                     app,
@@ -1118,9 +1644,33 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                     &issue.title,
                     issue.body.as_deref(),
                     &issue.labels,
+                    &issue.assignees,
+                    issue.milestone.as_ref(),
                 );
                 if app.repository_view.editing_labels {
                     label_editor(
+                        app,
+                        ui,
+                        p,
+                        &issue.account_id,
+                        &issue.repo_full_name,
+                        issue.number,
+                        false,
+                    );
+                }
+                if app.repository_view.editing_assignees {
+                    assignee_editor(
+                        app,
+                        ui,
+                        p,
+                        &issue.account_id,
+                        &issue.repo_full_name,
+                        issue.number,
+                        false,
+                    );
+                }
+                if app.repository_view.editing_milestone {
+                    milestone_editor(
                         app,
                         ui,
                         p,
@@ -1266,6 +1816,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         }
                     });
                 }
+                item_meta_line(ui, p, &pull.assignees, pull.milestone.as_ref());
                 ui.add_space(6.0);
                 action_buttons(
                     app,
@@ -1279,9 +1830,33 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                     &pull.title,
                     pull.body.as_deref(),
                     &pull.labels,
+                    &pull.assignees,
+                    pull.milestone.as_ref(),
                 );
                 if app.repository_view.editing_labels {
                     label_editor(
+                        app,
+                        ui,
+                        p,
+                        &pull.account_id,
+                        &pull.repo_full_name,
+                        pull.number,
+                        true,
+                    );
+                }
+                if app.repository_view.editing_assignees {
+                    assignee_editor(
+                        app,
+                        ui,
+                        p,
+                        &pull.account_id,
+                        &pull.repo_full_name,
+                        pull.number,
+                        true,
+                    );
+                }
+                if app.repository_view.editing_milestone {
+                    milestone_editor(
                         app,
                         ui,
                         p,
