@@ -2,7 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{card, forge_dot, link_button, subject_badge};
-use crate::model::SubjectType;
+use crate::model::{ForgeKind, SubjectType};
 use crate::theme::{Palette, subtle_button};
 use egui::RichText;
 
@@ -24,14 +24,29 @@ impl NotificationFilter {
             Self::Pulls => "Pull requests",
         }
     }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Unread => "unread",
+            Self::Issues => "issues",
+            Self::Pulls => "pulls",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "unread" => Self::Unread,
+            "issues" => Self::Issues,
+            "pulls" => Self::Pulls,
+            _ => Self::All,
+        }
+    }
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    let unread = app
-        .combined_notifications()
-        .iter()
-        .filter(|n| n.unread)
-        .count();
+    let all_notes = app.combined_notifications();
+    let unread = all_notes.iter().filter(|n| n.unread).count();
     ui.horizontal(|ui| {
         ui.label(RichText::new("Notifications").heading().color(p.text));
         if unread > 0 {
@@ -62,41 +77,114 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .fill(if selected { p.brand } else { p.panel }),
                 )
                 .clicked()
+                && !selected
             {
                 app.notification_filter = filter;
+                app.persist_ui_prefs();
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    });
+    ui.add_space(6.0);
+
+    ui.horizontal(|ui| {
+        let all = app.notification_forge.is_none();
+        if ui
+            .add(
+                subtle_button(
+                    p,
+                    RichText::new("All forges").color(if all { p.on_brand } else { p.text }),
+                )
+                .fill(if all { p.brand } else { p.panel }),
+            )
+            .clicked()
+            && !all
+        {
+            app.notification_forge = None;
+            app.persist_ui_prefs();
+        }
+        let mut kinds: Vec<ForgeKind> = app.all_accounts().into_iter().map(|a| a.forge).collect();
+        kinds.sort_by_key(|k| k.to_string());
+        kinds.dedup();
+        for kind in kinds {
+            let label = match kind.as_str() {
+                ForgeKind::GITHUB => "GitHub",
+                ForgeKind::CODEBERG => "Codeberg",
+                other => other,
+            };
+            let selected = app.notification_forge.as_ref() == Some(&kind);
             if ui
-                .button(RichText::new("Mark all read").small().color(p.brand_strong))
+                .add(
+                    subtle_button(
+                        p,
+                        RichText::new(label).color(if selected { p.on_brand } else { p.text }),
+                    )
+                    .fill(if selected { p.brand } else { p.panel }),
+                )
                 .clicked()
+                && !selected
             {
-                let ids: Vec<(String, String)> = app
-                    .combined_notifications()
-                    .into_iter()
-                    .filter(|n| n.unread)
-                    .map(|n| (n.account_id, n.id))
-                    .collect();
-                for (account_id, id) in ids {
-                    app.mark_notification_read(&account_id, &id);
-                }
+                app.notification_forge = Some(kind);
+                app.persist_ui_prefs();
             }
-        });
+        }
     });
     ui.add_space(10.0);
 
-    let mut notes = app.combined_notifications();
+    let query = app.search.trim().to_ascii_lowercase();
+    let has_custom_filter = app.notification_filter != NotificationFilter::All
+        || app.notification_forge.is_some()
+        || !query.is_empty();
+    let mut notes = all_notes;
     match app.notification_filter {
         NotificationFilter::All => {}
         NotificationFilter::Unread => notes.retain(|n| n.unread),
         NotificationFilter::Issues => notes.retain(|n| n.subject_type == SubjectType::Issue),
         NotificationFilter::Pulls => notes.retain(|n| n.subject_type == SubjectType::PullRequest),
     }
+    if let Some(kind) = &app.notification_forge {
+        notes.retain(|n| &app.forge_for(&n.account_id) == kind);
+    }
+    if !query.is_empty() {
+        notes.retain(|n| {
+            n.subject_title.to_ascii_lowercase().contains(&query)
+                || n.repo_full_name.to_ascii_lowercase().contains(&query)
+                || n.reason.to_ascii_lowercase().contains(&query)
+        });
+    }
     notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+
+    if notes.iter().any(|n| n.unread) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = if has_custom_filter {
+                "Mark shown read"
+            } else {
+                "Mark all read"
+            };
+            if ui
+                .button(RichText::new(label).small().color(p.brand_strong))
+                .clicked()
+            {
+                let ids: Vec<(String, String)> = notes
+                    .iter()
+                    .filter(|n| n.unread)
+                    .map(|n| (n.account_id.clone(), n.id.clone()))
+                    .collect();
+                for (account_id, id) in ids {
+                    app.mark_notification_read(&account_id, &id);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
 
     if notes.is_empty() {
         card(ui, p, |ui| {
-            ui.label(RichText::new("Nothing here. You are all caught up.").color(p.muted));
+            let message = if has_custom_filter {
+                "No notifications match the current filters."
+            } else {
+                "Nothing here. You are all caught up."
+            };
+            ui.label(RichText::new(message).color(p.muted));
         });
         return;
     }

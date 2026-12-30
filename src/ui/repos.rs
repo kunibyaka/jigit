@@ -23,8 +23,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .fill(if all { p.brand } else { p.panel }),
             )
             .clicked()
+            && !all
         {
             app.repo_filter = None;
+            app.persist_ui_prefs();
         }
         let mut kinds: Vec<ForgeKind> = app.all_accounts().into_iter().map(|a| a.forge).collect();
         kinds.sort_by_key(|k| k.to_string());
@@ -45,8 +47,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .fill(if selected { p.brand } else { p.panel }),
                 )
                 .clicked()
+                && !selected
             {
                 app.repo_filter = Some(kind);
+                app.persist_ui_prefs();
             }
         }
     });

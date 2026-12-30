@@ -36,6 +36,26 @@ impl View {
             Self::Accounts => "Accounts",
         }
     }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Dashboard => "dashboard",
+            Self::Repositories => "repositories",
+            Self::Notifications => "notifications",
+            Self::Compose => "compose",
+            Self::Accounts => "accounts",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "repositories" => Self::Repositories,
+            "notifications" => Self::Notifications,
+            "compose" => Self::Compose,
+            "accounts" => Self::Accounts,
+            _ => Self::Dashboard,
+        }
+    }
 }
 
 pub struct JigitApp {
@@ -53,6 +73,7 @@ pub struct JigitApp {
     pub created_items: Vec<compose::CreatedItem>,
     pub repo_filter: Option<ForgeKind>,
     pub notification_filter: notifications::NotificationFilter,
+    pub notification_forge: Option<ForgeKind>,
 }
 
 impl JigitApp {
@@ -61,21 +82,28 @@ impl JigitApp {
         theme::install(&cc.egui_ctx, config.theme);
         let registry = ForgeRegistry::with_defaults();
         let worker = Worker::spawn(registry.clone());
+        let view = View::from_key(&config.ui.view);
+        let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
+        let notification_filter =
+            notifications::NotificationFilter::from_key(&config.ui.notification_filter);
+        let notification_forge = config.ui.notification_forge.as_deref().map(ForgeKind::from);
+        let search = config.ui.search.clone();
         let mut app = Self {
             config,
             registry,
             worker,
-            view: View::Dashboard,
+            view,
             applied_theme: ThemeMode::Light,
-            search: String::new(),
+            search,
             status: None,
             workspaces: HashMap::new(),
             loading: Vec::new(),
             account_form: accounts::AccountForm::default(),
             compose: compose::ComposeForm::default(),
             created_items: Vec::new(),
-            repo_filter: None,
-            notification_filter: notifications::NotificationFilter::default(),
+            repo_filter,
+            notification_filter,
+            notification_forge,
         };
         app.applied_theme = app.config.theme;
         if app.config.demo_enabled {
@@ -197,6 +225,24 @@ impl JigitApp {
     pub fn save_config(&mut self) {
         if let Err(err) = self.config.save() {
             self.set_status(format!("Failed to save config: {err}"), true);
+        }
+    }
+
+    /// Persist the current view, filters, and search text for the next launch.
+    pub fn persist_ui_prefs(&mut self) {
+        self.config.ui.view = self.view.key().to_owned();
+        self.config.ui.repo_filter = self.repo_filter.as_ref().map(ForgeKind::to_string);
+        self.config.ui.notification_filter = self.notification_filter.key().to_owned();
+        self.config.ui.notification_forge =
+            self.notification_forge.as_ref().map(ForgeKind::to_string);
+        self.config.ui.search = self.search.clone();
+        self.save_config();
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        if self.view != view {
+            self.view = view;
+            self.persist_ui_prefs();
         }
     }
 
@@ -348,6 +394,10 @@ impl eframe::App for JigitApp {
         self.render_sidebar(ui, &p);
         self.render_main(ui, &p);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.persist_ui_prefs();
+    }
 }
 
 impl JigitApp {
@@ -402,7 +452,7 @@ impl JigitApp {
                     self.view == View::Dashboard,
                     None,
                     || {
-                        self.view = View::Dashboard;
+                        self.set_view(View::Dashboard);
                     },
                 );
                 nav_item(
@@ -412,7 +462,7 @@ impl JigitApp {
                     self.view == View::Repositories,
                     None,
                     || {
-                        self.view = View::Repositories;
+                        self.set_view(View::Repositories);
                     },
                 );
                 nav_item(
@@ -422,14 +472,14 @@ impl JigitApp {
                     self.view == View::Notifications,
                     (unread > 0).then(|| unread.to_string()),
                     || {
-                        self.view = View::Notifications;
+                        self.set_view(View::Notifications);
                     },
                 );
                 nav_item(ui, p, "Create", self.view == View::Compose, None, || {
-                    self.view = View::Compose;
+                    self.set_view(View::Compose);
                 });
                 nav_item(ui, p, "Accounts", self.view == View::Accounts, None, || {
-                    self.view = View::Accounts;
+                    self.set_view(View::Accounts);
                 });
 
                 ui.add_space(20.0);
@@ -446,7 +496,7 @@ impl JigitApp {
                             .on_hover_text("Add an account")
                             .clicked()
                         {
-                            self.view = View::Accounts;
+                            self.set_view(View::Accounts);
                         }
                     });
                 });
@@ -509,7 +559,7 @@ impl JigitApp {
                                 |ui| {
                                     if ui.add(theme::primary_button(p, "New")).clicked() {
                                         self.compose.mode = compose::ComposeMode::Issue;
-                                        self.view = View::Compose;
+                                        self.set_view(View::Compose);
                                     }
                                     if ui.add(theme::subtle_button(p, "Refresh")).clicked() {
                                         self.refresh_all();
@@ -517,12 +567,18 @@ impl JigitApp {
                                     let search = ui
                                         .add(
                                             egui::TextEdit::singleline(&mut self.search)
-                                                .hint_text("Search repositories…")
+                                                .hint_text("Search…")
                                                 .desired_width(200.0),
                                         )
-                                        .accessible_name("Search repositories");
-                                    if search.changed() && !self.search.is_empty() {
-                                        self.view = View::Repositories;
+                                        .accessible_name("Search repositories and notifications");
+                                    if search.changed()
+                                        && !self.search.is_empty()
+                                        && self.view != View::Notifications
+                                    {
+                                        self.set_view(View::Repositories);
+                                    }
+                                    if search.lost_focus() {
+                                        self.persist_ui_prefs();
                                     }
                                     if !self.loading.is_empty() {
                                         ui.spinner();

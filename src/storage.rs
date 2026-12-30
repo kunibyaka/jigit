@@ -34,6 +34,43 @@ pub struct AppConfig {
     pub theme: ThemeMode,
     #[serde(default)]
     pub demo_enabled: bool,
+    #[serde(default)]
+    pub ui: UiPrefs,
+}
+
+/// Non-secret interface preferences persisted between launches.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UiPrefs {
+    #[serde(default = "default_view")]
+    pub view: String,
+    #[serde(default)]
+    pub repo_filter: Option<String>,
+    #[serde(default = "default_notification_filter")]
+    pub notification_filter: String,
+    #[serde(default)]
+    pub notification_forge: Option<String>,
+    #[serde(default)]
+    pub search: String,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            view: default_view(),
+            repo_filter: None,
+            notification_filter: default_notification_filter(),
+            notification_forge: None,
+            search: String::new(),
+        }
+    }
+}
+
+fn default_view() -> String {
+    "dashboard".to_owned()
+}
+
+fn default_notification_filter() -> String {
+    "all".to_owned()
 }
 
 impl AppConfig {
@@ -172,12 +209,31 @@ mod tests {
             accounts: vec![account.clone()],
             theme: ThemeMode::Dark,
             demo_enabled: true,
+            ui: UiPrefs {
+                view: "notifications".into(),
+                repo_filter: Some("codeberg".into()),
+                notification_filter: "unread".into(),
+                notification_forge: Some("github".into()),
+                search: "release".into(),
+            },
         };
         let json = serde_json::to_string(&config).unwrap();
         let decoded: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.accounts.len(), 1);
         assert_eq!(decoded.accounts[0].id, account.id);
         assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert_eq!(decoded.ui.view, "notifications");
+        assert_eq!(decoded.ui.repo_filter.as_deref(), Some("codeberg"));
+        assert_eq!(decoded.ui.search, "release");
         assert!(!json.contains("token"));
+    }
+
+    #[test]
+    fn older_configs_without_ui_prefs_still_load() {
+        let config: AppConfig =
+            serde_json::from_str(r#"{"accounts":[],"theme":"Light","demo_enabled":true}"#).unwrap();
+        assert_eq!(config.ui.view, "dashboard");
+        assert_eq!(config.ui.notification_filter, "all");
+        assert!(config.ui.notification_forge.is_none());
     }
 }

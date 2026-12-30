@@ -29,6 +29,9 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   errors are retried with capped backoff; authentication failures are not.
   List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
   refetched, and the cache is cleared after any write.
+- **Focused inbox.** Filter notifications by type and forge, search across
+  repositories and notifications, and pick up where you left off — the active
+  view, filters, and search text are restored on the next launch.
 - **Immediate preview.** Launch with no accounts and load the built-in demo
   workspace to explore the full interface offline.
 
