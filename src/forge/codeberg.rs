@@ -5,12 +5,12 @@
 //! notification status semantics.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, ResponseCache, collect_offset_pages_cached, normalize_host,
-    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
+    ForgeAdapter, ForgeError, ResponseCache, collect_offset_pages_cached, item_update_payload,
+    normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
-    SubjectType,
+    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Notification, PullRequest,
+    RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -259,6 +259,120 @@ impl ForgeAdapter for CodebergAdapter {
             .collect())
     }
 
+    async fn list_comments(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Comment>, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/comments",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<CbComment> =
+            collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
+        Ok(raw.into_iter().map(merge_comment).collect())
+    }
+
+    async fn create_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<Comment, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/comments",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "body": body });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbComment = response.json().await?;
+        self.cache.clear();
+        Ok(merge_comment(raw))
+    }
+
+    async fn update_issue(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<Issue, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = item_update_payload(update);
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbIssue = response.json().await?;
+        self.cache.clear();
+        Ok(merge_issue(raw, account.id.clone(), repo_full_name))
+    }
+
+    async fn update_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<PullRequest, ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let base = self.api_base(&account.host);
+        let mut metadata = serde_json::Map::new();
+        if let Some(title) = &update.title {
+            metadata.insert("title".into(), json!(title));
+        }
+        if let Some(body) = &update.body {
+            metadata.insert("body".into(), json!(body));
+        }
+        let metadata = serde_json::Value::Object(metadata);
+        let has_metadata = update.title.is_some() || update.body.is_some();
+        if has_metadata {
+            let url = format!("{base}/repos/{owner}/{repo}/pulls/{number}");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::PATCH, url.clone(), token)
+                    .json(&metadata)
+            })
+            .await?;
+        }
+        // Forgejo changes pull request open/closed state through the issue API.
+        if let Some(state) = update.state.and_then(ItemState::api_state) {
+            let url = format!("{base}/repos/{owner}/{repo}/issues/{number}");
+            let payload = json!({ "state": state });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::PATCH, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        let url = format!("{base}/repos/{owner}/{repo}/pulls/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: CbPull = response.json().await?;
+        Ok(merge_pull(raw, account.id.clone(), repo_full_name))
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -374,6 +488,16 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
     }
 }
 
+fn merge_comment(raw: CbComment) -> Comment {
+    Comment {
+        id: raw.id.to_string(),
+        author: raw.user.login,
+        body: raw.body.unwrap_or_default(),
+        created_at: raw.created_at,
+        html_url: raw.html_url,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct CbUser {
     login: String,
@@ -450,6 +574,15 @@ struct CbIssue {
     /// Present when the item is actually a pull request.
     #[serde(default)]
     pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbComment {
+    id: u64,
+    user: CbUserShort,
+    body: Option<String>,
+    created_at: Option<DateTime<Utc>>,
+    html_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

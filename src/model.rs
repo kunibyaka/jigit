@@ -159,6 +159,40 @@ impl ItemState {
             Self::Draft => "draft",
         }
     }
+
+    /// State value accepted by forge update endpoints. Merged and draft are
+    /// derived states and cannot be set directly.
+    pub fn api_state(self) -> Option<&'static str> {
+        match self {
+            Self::Open => Some("open"),
+            Self::Closed => Some("closed"),
+            Self::Merged | Self::Draft => None,
+        }
+    }
+}
+
+/// Requested changes to an issue or pull request. `None` fields are left alone.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ItemUpdate {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub state: Option<ItemState>,
+}
+
+impl ItemUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.body.is_none() && self.state.is_none()
+    }
+}
+
+/// A comment on an issue or pull request (GitHub calls these issue comments).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: Option<DateTime<Utc>>,
+    pub html_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

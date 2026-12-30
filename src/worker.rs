@@ -4,7 +4,7 @@
 //! blocking network or keyring I/O ever happens inside `eframe::App::ui`.
 
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
-use crate::model::{Account, ForgeKind, Issue, PullRequest, Workspace};
+use crate::model::{Account, Comment, ForgeKind, Issue, ItemUpdate, PullRequest, Workspace};
 use crate::storage::TokenStore;
 use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -27,6 +27,29 @@ pub enum Command {
     LoadPullRequests {
         account: Account,
         repo: String,
+    },
+    LoadComments {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    CreateComment {
+        account: Account,
+        repo: String,
+        number: u64,
+        body: String,
+    },
+    UpdateIssue {
+        account: Account,
+        repo: String,
+        number: u64,
+        update: ItemUpdate,
+    },
+    UpdatePullRequest {
+        account: Account,
+        repo: String,
+        number: u64,
+        update: ItemUpdate,
     },
     CreateIssue {
         account: Account,
@@ -66,6 +89,24 @@ pub enum Event {
     PullRequestsLoaded {
         key: String,
         result: Result<Vec<PullRequest>, String>,
+    },
+    CommentsLoaded {
+        key: String,
+        result: Result<Vec<Comment>, String>,
+    },
+    CommentCreated {
+        key: String,
+        result: Result<Comment, String>,
+    },
+    IssueUpdated {
+        key: String,
+        number: u64,
+        result: Result<Issue, String>,
+    },
+    PullRequestUpdated {
+        key: String,
+        number: u64,
+        result: Result<PullRequest, String>,
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
@@ -136,6 +177,11 @@ impl Worker {
 /// Stable cache key for per-repository issue/PR lists.
 pub fn repo_items_key(account_id: &str, repo: &str) -> String {
     format!("{account_id}:{repo}")
+}
+
+/// Stable cache key for the comments of one issue or pull request.
+pub fn comments_key(account_id: &str, repo: &str, number: u64) -> String {
+    format!("{account_id}:{repo}#{number}")
 }
 
 fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
@@ -218,6 +264,87 @@ async fn handle(
             .await;
             Event::PullRequestsLoaded {
                 key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadComments {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .list_comments(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::CommentsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::CreateComment {
+            account,
+            repo,
+            number,
+            body,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .create_comment(http, &account, &token, &repo, number, &body)
+                    .await
+            }
+            .await;
+            Event::CommentCreated {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::UpdateIssue {
+            account,
+            repo,
+            number,
+            update,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .update_issue(http, &account, &token, &repo, number, &update)
+                    .await
+            }
+            .await;
+            Event::IssueUpdated {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::UpdatePullRequest {
+            account,
+            repo,
+            number,
+            update,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .update_pull_request(http, &account, &token, &repo, number, &update)
+                    .await
+            }
+            .await;
+            Event::PullRequestUpdated {
+                key,
+                number,
                 result: result.map_err(|e| e.to_string()),
             }
         }

@@ -1,8 +1,8 @@
 //! Offline demo workspace for exploring the UI without credentials.
 
 use crate::model::{
-    Account, ForgeKind, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo, SubjectType,
-    Workspace,
+    Account, Comment, ForgeKind, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
+    SubjectType, Workspace,
 };
 use chrono::{Duration, Utc};
 
@@ -505,6 +505,53 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
         )],
         _ => Vec::new(),
     }
+}
+
+/// Sample comments for a demo issue or pull request.
+pub fn comments_for(account: &Account, repo_full_name: &str, number: u64) -> Vec<Comment> {
+    let now = Utc::now();
+    let mut comments = Vec::new();
+    let mut push = |author: &str, body: &str, hours: i64| {
+        let index = comments.len() + 1;
+        comments.push(Comment {
+            id: format!("demo-comment:{}:{number}:{index}", account.id),
+            author: author.to_owned(),
+            body: body.to_owned(),
+            created_at: Some(now - Duration::hours(hours)),
+            html_url: None,
+        });
+    };
+    match (repo_full_name, number) {
+        ("mira/harbor", 12) => {
+            push(
+                "jules",
+                "I can reproduce this on Sway when the window is restored from a saved layout.",
+                5,
+            );
+            push(
+                "mira",
+                "Likely the theme is installed after the first frame is tessellated. I will move the install earlier.",
+                3,
+            );
+        }
+        ("mira/fjord-ui", 19) => push(
+            "devon",
+            "Could you include a table with contrast ratios for the gold accent on both panels?",
+            1,
+        ),
+        ("acme/relay", 57) => push(
+            "mira",
+            "Nice start. Please document the signature header and add a replay-protection note.",
+            10,
+        ),
+        ("acme/relay", 214) => push(
+            "mira",
+            "Left one question about retry ownership in the transport, otherwise this looks good.",
+            6,
+        ),
+        _ => {}
+    }
+    comments
 }
 
 pub fn demo_remote_user() -> RemoteUser {

@@ -386,30 +386,30 @@ impl JigitApp {
                     }
                 }
                 Event::IssuesLoaded { key, result } => {
-                    let slot = format!("{key}:issues");
-                    self.repository_view.loading.retain(|id| id != &slot);
-                    match result {
-                        Ok(issues) => {
-                            self.repository_view.errors.remove(&slot);
-                            self.repository_view.issues.insert(key, issues);
-                        }
-                        Err(err) => {
-                            self.repository_view.errors.insert(slot, err);
-                        }
-                    }
+                    self.apply_issues_loaded(key, result);
                 }
                 Event::PullRequestsLoaded { key, result } => {
-                    let slot = format!("{key}:pulls");
-                    self.repository_view.loading.retain(|id| id != &slot);
-                    match result {
-                        Ok(pulls) => {
-                            self.repository_view.errors.remove(&slot);
-                            self.repository_view.pulls.insert(key, pulls);
-                        }
-                        Err(err) => {
-                            self.repository_view.errors.insert(slot, err);
-                        }
-                    }
+                    self.apply_pulls_loaded(key, result);
+                }
+                Event::CommentsLoaded { key, result } => {
+                    self.apply_comments_loaded(key, result);
+                }
+                Event::CommentCreated { key, result } => {
+                    self.apply_comment_created(key, result);
+                }
+                Event::IssueUpdated {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_issue_updated(key, number, result);
+                }
+                Event::PullRequestUpdated {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_pull_request_updated(key, number, result);
                 }
                 Event::IssueCreated(result) => match result {
                     Ok(issue) => {

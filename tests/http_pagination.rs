@@ -2,7 +2,7 @@
 //! tiny loopback HTTP server. No external forge credentials are needed.
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
-use jigit::model::{Account, ForgeKind, ItemState};
+use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -409,4 +409,175 @@ fn local_account(forge: &str, base: &str, id: &str) -> Account {
         avatar_url: None,
         created_at: chrono::Utc::now(),
     }
+}
+
+#[tokio::test]
+async fn github_comments_and_updates() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/issues/1/comments") {
+            json_response(
+                r#"[{"id":10,"user":{"login":"bob"},"body":"First!","created_at":"2026-01-01T00:00:00Z","html_url":"https://github.com/alice/demo/issues/1#issuecomment-10"}]"#,
+                "",
+            )
+        } else if request.starts_with("POST /api/v3/repos/alice/demo/issues/1/comments") {
+            json_response(
+                r#"{"id":11,"user":{"login":"alice"},"body":"Thanks","created_at":"2026-01-01T01:00:00Z","html_url":"https://github.com/alice/demo/issues/1#issuecomment-11"}"#,
+                "",
+            )
+        } else if request.starts_with("PATCH /api/v3/repos/alice/demo/issues/1") {
+            json_response(
+                r#"{"number":1,"title":"Edited issue","body":"New body","state":"closed","user":{"login":"alice"},"labels":[],"comments":2,"html_url":"https://github.com/alice/demo/issues/1"}"#,
+                "",
+            )
+        } else if request.starts_with("PATCH /api/v3/repos/alice/demo/pulls/2") {
+            json_response(
+                r#"{"number":2,"title":"Edited PR","body":"PR body","state":"closed","head":{"ref":"feat"},"base":{"ref":"main"},"user":{"login":"alice"},"html_url":"https://github.com/alice/demo/pull/2"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-actions");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let comments = adapter
+        .list_comments(&http, &account, "token", "alice/demo", 1)
+        .await
+        .unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].author, "bob");
+    assert_eq!(comments[0].body, "First!");
+
+    let created = adapter
+        .create_comment(&http, &account, "token", "alice/demo", 1, "Thanks")
+        .await
+        .unwrap();
+    assert_eq!(created.id, "11");
+
+    let issue = adapter
+        .update_issue(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &ItemUpdate {
+                title: Some("Edited issue".into()),
+                body: Some("New body".into()),
+                state: Some(ItemState::Closed),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(issue.state, ItemState::Closed);
+    assert_eq!(issue.title, "Edited issue");
+
+    let pull = adapter
+        .update_pull_request(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            &ItemUpdate {
+                title: Some("Edited PR".into()),
+                state: Some(ItemState::Closed),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(pull.state, ItemState::Closed);
+    assert_eq!(pull.title, "Edited PR");
+}
+
+#[tokio::test]
+async fn forgejo_comments_and_updates() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/issues/1/comments") {
+            json_response(
+                r#"[{"id":20,"user":{"login":"bob"},"body":"Hello","created_at":"2026-01-01T00:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("POST /api/v1/repos/alice/demo/issues/1/comments") {
+            json_response(
+                r#"{"id":21,"user":{"login":"alice"},"body":"Reply"}"#,
+                "",
+            )
+        } else if request.starts_with("PATCH /api/v1/repos/alice/demo/issues/1") {
+            json_response(
+                r#"{"number":1,"title":"Closed issue","state":"closed","user":{"login":"alice"},"html_url":"https://codeberg.org/alice/demo/issues/1"}"#,
+                "",
+            )
+        } else if request.starts_with("PATCH /api/v1/repos/alice/demo/pulls/2") {
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string()
+        } else if request.starts_with("PATCH /api/v1/repos/alice/demo/issues/2") {
+            json_response(
+                r#"{"number":2,"title":"Edited PR","state":"closed","user":{"login":"alice"},"html_url":"https://codeberg.org/alice/demo/pulls/2"}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/pulls/2") {
+            json_response(
+                r#"{"number":2,"title":"Edited PR","state":"closed","head":{"ref":"feat"},"base":{"ref":"main"},"user":{"login":"alice"},"html_url":"https://codeberg.org/alice/demo/pulls/2"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-actions");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let comments = adapter
+        .list_comments(&http, &account, "token", "alice/demo", 1)
+        .await
+        .unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "Hello");
+
+    let created = adapter
+        .create_comment(&http, &account, "token", "alice/demo", 1, "Reply")
+        .await
+        .unwrap();
+    assert_eq!(created.id, "21");
+
+    let issue = adapter
+        .update_issue(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &ItemUpdate {
+                title: Some("Closed issue".into()),
+                state: Some(ItemState::Closed),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(issue.state, ItemState::Closed);
+
+    let pull = adapter
+        .update_pull_request(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            &ItemUpdate {
+                title: Some("Edited PR".into()),
+                state: Some(ItemState::Closed),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(pull.title, "Edited PR");
+    assert_eq!(pull.state, ItemState::Closed);
 }

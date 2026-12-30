@@ -31,7 +31,8 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   refetched, and the cache is cleared after any write.
 - **Repository drill-down.** Open any repository from the list to browse its
   issues and pull requests side by side, with state, author, labels, branch
-  names, body, and a link to the forge.
+  names, body, and a link to the forge. Read and post comments, edit the title
+  or description, and close or reopen items without leaving Jigit.
 - **Keeps itself current.** Connected accounts refresh in the background every
   five minutes; unchanged pages are revalidated with cached `ETag`s instead of
   being downloaded again.
@@ -108,6 +109,7 @@ the UI consumes on its next frame.
 - [x] Pagination, rate-limit awareness, retry with backoff, and `ETag` page cache
 - [x] Background refresh for connected accounts
 - [x] Per-repository issue and pull request browser with inline preview
+- [x] Issue/PR comments, title/body editing, and close/reopen actions
 - [ ] Local git integration for pushing a feature branch before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 

@@ -3,9 +3,10 @@
 use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
-use crate::model::{Issue, ItemState, PullRequest};
-use crate::theme::{Palette, subtle_button};
-use crate::worker::{Command, repo_items_key};
+use crate::model::{Comment, Issue, ItemState, ItemUpdate, PullRequest};
+use crate::theme::{Palette, primary_button, subtle_button};
+use crate::worker::{Command, comments_key, repo_items_key};
+use chrono::Utc;
 use egui::RichText;
 use std::collections::HashMap;
 
@@ -40,6 +41,24 @@ pub struct RepositoryState {
     pub loading: Vec<String>,
     pub errors: HashMap<String, String>,
     pub selected_item: Option<String>,
+    pub comments: HashMap<String, Vec<Comment>>,
+    pub comment_loading: Vec<String>,
+    pub comment_errors: HashMap<String, String>,
+    pub comment_draft: String,
+    pub comment_pending: bool,
+    pub editing: bool,
+    pub edit_title: String,
+    pub edit_body: String,
+    pub action_busy: bool,
+}
+
+impl RepositoryState {
+    pub fn reset_item_forms(&mut self) {
+        self.editing = false;
+        self.edit_title.clear();
+        self.edit_body.clear();
+        self.comment_draft.clear();
+    }
 }
 
 impl JigitApp {
@@ -50,11 +69,285 @@ impl JigitApp {
         });
         self.repository_view.tab = RepositoryTab::Issues;
         self.repository_view.selected_item = None;
+        self.repository_view.reset_item_forms();
         self.set_view(super::View::Repository);
     }
 
     pub fn retry_repository_load(&mut self) {
         self.ensure_repo_items(true);
+    }
+
+    fn ensure_comments(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .comments
+                .entry(key)
+                .or_insert_with(|| demo::comments_for(&account, repo, number));
+            return;
+        }
+        if self.repository_view.comments.contains_key(&key)
+            || self.repository_view.comment_loading.contains(&key)
+            || self.repository_view.comment_errors.contains_key(&key)
+        {
+            return;
+        }
+        self.repository_view.comment_loading.push(key);
+        self.worker.send(Command::LoadComments {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn retry_comments(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        self.repository_view.comment_errors.remove(&key);
+        self.ensure_comments(account_id, repo, number);
+    }
+
+    fn set_item_state(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        is_pull: bool,
+        state: ItemState,
+    ) {
+        if self.is_demo(account_id) {
+            let key = repo_items_key(account_id, repo);
+            if is_pull {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|p| p.number == number)
+                {
+                    item.state = state;
+                }
+            } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                && let Some(item) = items.iter_mut().find(|i| i.number == number)
+            {
+                item.state = state;
+            }
+            self.repository_view.editing = false;
+            self.set_status("Demo: updated locally (no network request).", false);
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        let update = ItemUpdate {
+            state: Some(state),
+            ..Default::default()
+        };
+        self.repository_view.action_busy = true;
+        if is_pull {
+            self.worker.send(Command::UpdatePullRequest {
+                account,
+                repo: repo.to_owned(),
+                number,
+                update,
+            });
+        } else {
+            self.worker.send(Command::UpdateIssue {
+                account,
+                repo: repo.to_owned(),
+                number,
+                update,
+            });
+        }
+        self.set_status("Updating item...", false);
+    }
+
+    fn submit_edit(&mut self, account_id: &str, repo: &str, number: u64, is_pull: bool) {
+        let title = self.repository_view.edit_title.trim().to_owned();
+        if title.is_empty() {
+            self.set_status("Title cannot be empty.", true);
+            return;
+        }
+        let body = self.repository_view.edit_body.clone();
+        if self.is_demo(account_id) {
+            let key = repo_items_key(account_id, repo);
+            let new_body = (!body.trim().is_empty()).then_some(body);
+            if is_pull {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|p| p.number == number)
+                {
+                    item.title = title;
+                    item.body = new_body;
+                }
+            } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                && let Some(item) = items.iter_mut().find(|i| i.number == number)
+            {
+                item.title = title;
+                item.body = new_body;
+            }
+            self.repository_view.editing = false;
+            self.set_status("Demo: updated locally (no network request).", false);
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        let update = ItemUpdate {
+            title: Some(title),
+            body: Some(body),
+            state: None,
+        };
+        self.repository_view.action_busy = true;
+        if is_pull {
+            self.worker.send(Command::UpdatePullRequest {
+                account,
+                repo: repo.to_owned(),
+                number,
+                update,
+            });
+        } else {
+            self.worker.send(Command::UpdateIssue {
+                account,
+                repo: repo.to_owned(),
+                number,
+                update,
+            });
+        }
+        self.set_status("Saving changes...", false);
+    }
+
+    fn submit_comment(&mut self, account_id: &str, repo: &str, number: u64) {
+        let body = self.repository_view.comment_draft.trim().to_owned();
+        if body.is_empty() {
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let comment = Comment {
+                id: format!(
+                    "demo-comment:{}",
+                    Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                ),
+                author: account.username.clone(),
+                body,
+                created_at: Some(Utc::now()),
+                html_url: None,
+            };
+            self.repository_view
+                .comments
+                .entry(key)
+                .or_default()
+                .push(comment);
+            self.repository_view.comment_draft.clear();
+            self.set_status("Demo: comment added locally.", false);
+            return;
+        }
+        self.repository_view.comment_pending = true;
+        self.worker.send(Command::CreateComment {
+            account,
+            repo: repo.to_owned(),
+            number,
+            body,
+        });
+        self.set_status("Posting comment...", false);
+    }
+
+    pub fn apply_issues_loaded(&mut self, key: String, result: Result<Vec<Issue>, String>) {
+        let slot = RepositoryTab::Issues.slot(&key);
+        self.repository_view.loading.retain(|id| id != &slot);
+        match result {
+            Ok(issues) => {
+                self.repository_view.errors.remove(&slot);
+                self.repository_view.issues.insert(key, issues);
+            }
+            Err(err) => {
+                self.repository_view.errors.insert(slot, err);
+            }
+        }
+    }
+
+    pub fn apply_pulls_loaded(&mut self, key: String, result: Result<Vec<PullRequest>, String>) {
+        let slot = RepositoryTab::PullRequests.slot(&key);
+        self.repository_view.loading.retain(|id| id != &slot);
+        match result {
+            Ok(pulls) => {
+                self.repository_view.errors.remove(&slot);
+                self.repository_view.pulls.insert(key, pulls);
+            }
+            Err(err) => {
+                self.repository_view.errors.insert(slot, err);
+            }
+        }
+    }
+
+    pub fn apply_comments_loaded(&mut self, key: String, result: Result<Vec<Comment>, String>) {
+        self.repository_view.comment_loading.retain(|id| id != &key);
+        match result {
+            Ok(comments) => {
+                self.repository_view.comment_errors.remove(&key);
+                self.repository_view.comments.insert(key, comments);
+            }
+            Err(err) => {
+                self.repository_view.comment_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_comment_created(&mut self, key: String, result: Result<Comment, String>) {
+        self.repository_view.comment_pending = false;
+        match result {
+            Ok(comment) => {
+                self.repository_view
+                    .comments
+                    .entry(key)
+                    .or_default()
+                    .push(comment);
+                self.repository_view.comment_draft.clear();
+                self.set_status("Comment posted.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to post comment: {err}"), true),
+        }
+    }
+
+    pub fn apply_issue_updated(&mut self, key: String, number: u64, result: Result<Issue, String>) {
+        self.repository_view.action_busy = false;
+        match result {
+            Ok(issue) => {
+                if let Some(items) = self.repository_view.issues.get_mut(&key)
+                    && let Some(slot) = items.iter_mut().find(|item| item.number == number)
+                {
+                    *slot = issue;
+                }
+                self.repository_view.editing = false;
+                self.set_status("Issue updated.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to update issue: {err}"), true),
+        }
+    }
+
+    pub fn apply_pull_request_updated(
+        &mut self,
+        key: String,
+        number: u64,
+        result: Result<PullRequest, String>,
+    ) {
+        self.repository_view.action_busy = false;
+        match result {
+            Ok(pull) => {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(slot) = items.iter_mut().find(|item| item.number == number)
+                {
+                    *slot = pull;
+                }
+                self.repository_view.editing = false;
+                self.set_status("Pull request updated.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to update pull request: {err}"), true),
+        }
     }
 
     fn ensure_repo_items(&mut self, force: bool) {
@@ -250,6 +543,186 @@ fn pick_selected<'a, T>(
     Some(first)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn action_buttons(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    state: ItemState,
+    is_pull: bool,
+    title: &str,
+    body: Option<&str>,
+) {
+    ui.horizontal(|ui| {
+        match state {
+            ItemState::Closed => {
+                if ui
+                    .add_enabled(!app.repository_view.action_busy, subtle_button(p, "Reopen"))
+                    .clicked()
+                {
+                    app.set_item_state(account_id, repo, number, is_pull, ItemState::Open);
+                }
+            }
+            ItemState::Merged => {}
+            _ => {
+                if ui
+                    .add_enabled(!app.repository_view.action_busy, subtle_button(p, "Close"))
+                    .clicked()
+                {
+                    app.set_item_state(account_id, repo, number, is_pull, ItemState::Closed);
+                }
+            }
+        }
+        let edit_label = if app.repository_view.editing {
+            "Cancel edit"
+        } else {
+            "Edit"
+        };
+        if ui.add(subtle_button(p, edit_label)).clicked() {
+            if app.repository_view.editing {
+                app.repository_view.editing = false;
+            } else {
+                app.repository_view.editing = true;
+                app.repository_view.edit_title = title.to_owned();
+                app.repository_view.edit_body = body.unwrap_or_default().to_owned();
+            }
+        }
+    });
+}
+
+fn edit_form(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    is_pull: bool,
+) {
+    let title_label = ui.label(RichText::new("Title").small().strong().color(p.muted));
+    ui.add(egui::TextEdit::singleline(
+        &mut app.repository_view.edit_title,
+    ))
+    .labelled_by(title_label.id);
+    ui.add_space(6.0);
+    let body_label = ui.label(RichText::new("Description").small().strong().color(p.muted));
+    ui.add(egui::TextEdit::multiline(&mut app.repository_view.edit_body).desired_rows(5))
+        .labelled_by(body_label.id);
+    ui.add_space(6.0);
+    let can_save =
+        !app.repository_view.edit_title.trim().is_empty() && !app.repository_view.action_busy;
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(can_save, primary_button(p, "Save changes"))
+            .clicked()
+        {
+            app.submit_edit(account_id, repo, number, is_pull);
+        }
+        if ui.add(subtle_button(p, "Cancel")).clicked() {
+            app.repository_view.editing = false;
+        }
+    });
+}
+
+fn body_view(ui: &mut egui::Ui, p: &Palette, body: Option<&str>) {
+    let body = body.map(str::trim).filter(|body| !body.is_empty());
+    match body {
+        Some(body) => {
+            ui.label(RichText::new(body).color(p.text));
+        }
+        None => {
+            ui.label(RichText::new("No description provided.").color(p.muted));
+        }
+    }
+}
+
+fn comment_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let key = comments_key(account_id, repo, number);
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(6.0);
+    let heading = match app.repository_view.comments.get(&key).map(Vec::len) {
+        Some(count) => format!("Comments ({count})"),
+        None => "Comments".to_owned(),
+    };
+    ui.label(RichText::new(heading).strong().color(p.text));
+    match app.repository_view.comments.get(&key).cloned() {
+        Some(comments) => {
+            if comments.is_empty() {
+                ui.label(RichText::new("No comments yet.").small().color(p.muted));
+            }
+            for comment in &comments {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("@{}", comment.author))
+                            .strong()
+                            .color(p.text),
+                    );
+                    if let Some(created) = comment.created_at {
+                        ui.label(
+                            RichText::new(super::relative_time(created))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                });
+                ui.label(RichText::new(&comment.body).color(p.text));
+            }
+        }
+        None => {
+            if app
+                .repository_view
+                .comment_loading
+                .iter()
+                .any(|entry| entry == &key)
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Loading comments...").small().color(p.muted));
+                });
+            } else if let Some(error) = app.repository_view.comment_errors.get(&key).cloned() {
+                status_line(ui, p, &format!("Could not load comments: {error}"), true);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_comments(account_id, repo, number);
+                }
+            }
+        }
+    }
+    ui.add_space(8.0);
+    let draft_label = ui.label(
+        RichText::new("Add a comment")
+            .small()
+            .strong()
+            .color(p.muted),
+    );
+    ui.add(
+        egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
+            .desired_rows(3)
+            .hint_text("Write a comment..."),
+    )
+    .labelled_by(draft_label.id);
+    ui.add_space(4.0);
+    let can_send = !app.repository_view.comment_draft.trim().is_empty()
+        && !app.repository_view.comment_pending;
+    if ui
+        .add_enabled(can_send, subtle_button(p, "Comment"))
+        .clicked()
+    {
+        app.submit_comment(account_id, repo, number);
+    }
+}
+
 fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Issue]) {
     if issues.is_empty() {
         card(ui, p, |ui| {
@@ -262,6 +735,9 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
         .as_deref()
         .and_then(|id| issues.iter().find(|i| i.id == id))
         .cloned();
+    if let Some(issue) = &selected {
+        app.ensure_comments(&issue.account_id, &issue.repo_full_name, issue.number);
+    }
 
     ui.columns(2, |columns| {
         card(&mut columns[0], p, |ui| {
@@ -275,8 +751,9 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                     let label = RichText::new(format!("#{} {}", issue.number, issue.title))
                         .strong()
                         .color(if is_selected { p.brand_strong } else { p.text });
-                    if ui.selectable_label(is_selected, label).clicked() {
+                    if ui.selectable_label(is_selected, label).clicked() && !is_selected {
                         app.repository_view.selected_item = Some(issue.id.clone());
+                        app.repository_view.reset_item_forms();
                     }
                 });
                 ui.horizontal(|ui| {
@@ -342,22 +819,43 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                         }
                     });
                 }
-                ui.add_space(10.0);
+                ui.add_space(6.0);
+                action_buttons(
+                    app,
+                    ui,
+                    p,
+                    &issue.account_id,
+                    &issue.repo_full_name,
+                    issue.number,
+                    issue.state,
+                    false,
+                    &issue.title,
+                    issue.body.as_deref(),
+                );
+                ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
-                let body = issue
-                    .body
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|body| !body.is_empty());
-                match body {
-                    Some(body) => {
-                        ui.label(RichText::new(body).color(p.text));
-                    }
-                    None => {
-                        ui.label(RichText::new("No description provided.").color(p.muted));
-                    }
+                if app.repository_view.editing {
+                    edit_form(
+                        app,
+                        ui,
+                        p,
+                        &issue.account_id,
+                        &issue.repo_full_name,
+                        issue.number,
+                        false,
+                    );
+                } else {
+                    body_view(ui, p, issue.body.as_deref());
                 }
+                comment_section(
+                    app,
+                    ui,
+                    p,
+                    &issue.account_id,
+                    &issue.repo_full_name,
+                    issue.number,
+                );
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.label(
@@ -386,6 +884,9 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
         .as_deref()
         .and_then(|id| pulls.iter().find(|p| p.id == id))
         .cloned();
+    if let Some(pull) = &selected {
+        app.ensure_comments(&pull.account_id, &pull.repo_full_name, pull.number);
+    }
 
     ui.columns(2, |columns| {
         card(&mut columns[0], p, |ui| {
@@ -399,8 +900,9 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                     let label = RichText::new(format!("#{} {}", pull.number, pull.title))
                         .strong()
                         .color(if is_selected { p.brand_strong } else { p.text });
-                    if ui.selectable_label(is_selected, label).clicked() {
+                    if ui.selectable_label(is_selected, label).clicked() && !is_selected {
                         app.repository_view.selected_item = Some(pull.id.clone());
+                        app.repository_view.reset_item_forms();
                     }
                 });
                 ui.horizontal(|ui| {
@@ -458,22 +960,43 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         p.brand_strong,
                     );
                 });
-                ui.add_space(10.0);
+                ui.add_space(6.0);
+                action_buttons(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.repo_full_name,
+                    pull.number,
+                    pull.state,
+                    true,
+                    &pull.title,
+                    pull.body.as_deref(),
+                );
+                ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
-                let body = pull
-                    .body
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|body| !body.is_empty());
-                match body {
-                    Some(body) => {
-                        ui.label(RichText::new(body).color(p.text));
-                    }
-                    None => {
-                        ui.label(RichText::new("No description provided.").color(p.muted));
-                    }
+                if app.repository_view.editing {
+                    edit_form(
+                        app,
+                        ui,
+                        p,
+                        &pull.account_id,
+                        &pull.repo_full_name,
+                        pull.number,
+                        true,
+                    );
+                } else {
+                    body_view(ui, p, pull.body.as_deref());
                 }
+                comment_section(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.repo_full_name,
+                    pull.number,
+                );
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if pull.state == ItemState::Merged {

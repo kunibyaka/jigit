@@ -1,12 +1,12 @@
 //! GitHub REST API v3 adapter.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, normalize_host,
-    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
+    ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, item_update_payload,
+    normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
-    SubjectType,
+    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Notification, PullRequest,
+    RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -260,6 +260,97 @@ impl ForgeAdapter for GithubAdapter {
             .collect())
     }
 
+    async fn list_comments(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Comment>, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/comments?per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhComment> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw.into_iter().map(merge_comment).collect())
+    }
+
+    async fn create_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<Comment, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/comments",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "body": body });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhComment = response.json().await?;
+        self.cache.clear();
+        Ok(merge_comment(raw))
+    }
+
+    async fn update_issue(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<Issue, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = item_update_payload(update);
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhIssue = response.json().await?;
+        self.cache.clear();
+        Ok(merge_issue(raw, account.id.clone(), repo_full_name))
+    }
+
+    async fn update_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<PullRequest, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = item_update_payload(update);
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhPull = response.json().await?;
+        self.cache.clear();
+        Ok(merge_pull(raw, account.id.clone(), repo_full_name))
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -405,6 +496,16 @@ fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequ
     }
 }
 
+fn merge_comment(raw: GhComment) -> Comment {
+    Comment {
+        id: raw.id.to_string(),
+        author: raw.user.login,
+        body: raw.body.unwrap_or_default(),
+        created_at: raw.created_at,
+        html_url: raw.html_url,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GhUser {
     login: String,
@@ -478,6 +579,15 @@ struct GhIssue {
     /// Present when the item is actually a pull request.
     #[serde(default)]
     pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhComment {
+    id: u64,
+    user: GhUserShort,
+    body: Option<String>,
+    created_at: Option<DateTime<Utc>>,
+    html_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

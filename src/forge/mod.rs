@@ -9,7 +9,8 @@ pub mod codeberg;
 pub mod github;
 
 use crate::model::{
-    Account, ForgeCapabilities, ForgeKind, Issue, Notification, PullRequest, RemoteUser, Repo,
+    Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Notification,
+    PullRequest, RemoteUser, Repo,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -92,6 +93,49 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
         repo_full_name: &str,
     ) -> Result<Vec<PullRequest>, ForgeError>;
+
+    /// List conversation comments on an issue or pull request.
+    async fn list_comments(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Comment>, ForgeError>;
+
+    /// Add a conversation comment to an issue or pull request.
+    async fn create_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<Comment, ForgeError>;
+
+    /// Change title, body, and/or state of an issue.
+    async fn update_issue(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<Issue, ForgeError>;
+
+    /// Change title, body, and/or state of a pull request.
+    async fn update_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        update: &ItemUpdate,
+    ) -> Result<PullRequest, ForgeError>;
 
     async fn create_issue(
         &self,
@@ -531,6 +575,22 @@ pub async fn collect_offset_pages<T: DeserializeOwned>(
     Ok(all)
 }
 
+/// Build the JSON body for issue/pull-request edit requests. Both GitHub and
+/// Forgejo accept `title`, `body`, and `state` with the same spelling.
+pub(crate) fn item_update_payload(update: &ItemUpdate) -> serde_json::Value {
+    let mut payload = serde_json::Map::new();
+    if let Some(title) = &update.title {
+        payload.insert("title".into(), serde_json::json!(title));
+    }
+    if let Some(body) = &update.body {
+        payload.insert("body".into(), serde_json::json!(body));
+    }
+    if let Some(state) = update.state.and_then(ItemState::api_state) {
+        payload.insert("state".into(), serde_json::json!(state));
+    }
+    serde_json::Value::Object(payload)
+}
+
 /// Normalize a host entered by the user (strip scheme and trailing slash).
 pub fn normalize_host(host: &str, default_host: &str) -> String {
     let trimmed = host.trim().trim_end_matches('/');
@@ -648,5 +708,23 @@ mod tests {
             page_url("https://forge/api/v1/user/repos?sort=updated", 2, 50),
             "https://forge/api/v1/user/repos?sort=updated&page=2&limit=50"
         );
+    }
+
+    #[test]
+    fn item_update_payload_omits_absent_fields() {
+        let update = ItemUpdate {
+            title: None,
+            body: Some("new body".into()),
+            state: Some(ItemState::Closed),
+        };
+        assert_eq!(
+            item_update_payload(&update),
+            serde_json::json!({ "body": "new body", "state": "closed" })
+        );
+        let merged = ItemUpdate {
+            state: Some(ItemState::Merged),
+            ..Default::default()
+        };
+        assert_eq!(item_update_payload(&merged), serde_json::json!({}));
     }
 }
