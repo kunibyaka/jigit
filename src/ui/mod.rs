@@ -1,0 +1,616 @@
+//! Application shell, navigation, and state.
+
+pub mod accounts;
+pub mod compose;
+pub mod dashboard;
+pub mod notifications;
+pub mod repos;
+pub mod widgets;
+
+use crate::demo;
+use crate::forge::ForgeRegistry;
+use crate::model::{Account, ForgeCapabilities, ForgeKind, Workspace};
+use crate::storage::AppConfig;
+use crate::theme::{self, Palette, ThemeMode};
+use crate::worker::{Command, Event, Worker};
+use chrono::{DateTime, Utc};
+use eframe::egui::{self, RichText};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Dashboard,
+    Repositories,
+    Notifications,
+    Compose,
+    Accounts,
+}
+
+impl View {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Repositories => "Repositories",
+            Self::Notifications => "Notifications",
+            Self::Compose => "Create",
+            Self::Accounts => "Accounts",
+        }
+    }
+}
+
+pub struct JigitApp {
+    pub config: AppConfig,
+    pub registry: ForgeRegistry,
+    pub worker: Worker,
+    pub view: View,
+    pub applied_theme: ThemeMode,
+    pub search: String,
+    pub status: Option<(String, bool)>,
+    pub workspaces: HashMap<String, Workspace>,
+    pub loading: Vec<String>,
+    pub account_form: accounts::AccountForm,
+    pub compose: compose::ComposeForm,
+    pub created_items: Vec<compose::CreatedItem>,
+    pub repo_filter: Option<ForgeKind>,
+    pub notification_filter: notifications::NotificationFilter,
+}
+
+impl JigitApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let config = AppConfig::load();
+        theme::install(&cc.egui_ctx, config.theme);
+        let registry = ForgeRegistry::with_defaults();
+        let worker = Worker::spawn(registry.clone());
+        let mut app = Self {
+            config,
+            registry,
+            worker,
+            view: View::Dashboard,
+            applied_theme: ThemeMode::Light,
+            search: String::new(),
+            status: None,
+            workspaces: HashMap::new(),
+            loading: Vec::new(),
+            account_form: accounts::AccountForm::default(),
+            compose: compose::ComposeForm::default(),
+            created_items: Vec::new(),
+            repo_filter: None,
+            notification_filter: notifications::NotificationFilter::default(),
+        };
+        app.applied_theme = app.config.theme;
+        if app.config.demo_enabled {
+            app.load_demo_workspaces();
+        }
+        let accounts = app.config.accounts.clone();
+        for account in &accounts {
+            app.refresh_account(account);
+        }
+        app
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
+        self.status = Some((text.into(), is_error));
+    }
+
+    pub fn all_accounts(&self) -> Vec<Account> {
+        let mut accounts = self.config.accounts.clone();
+        if self.config.demo_enabled {
+            for demo_account in demo::accounts() {
+                if !accounts.iter().any(|a| a.id == demo_account.id) {
+                    accounts.push(demo_account);
+                }
+            }
+        }
+        accounts
+    }
+
+    pub fn is_demo(&self, account_id: &str) -> bool {
+        demo::accounts().iter().any(|a| a.id == account_id)
+    }
+
+    pub fn forge_for(&self, account_id: &str) -> ForgeKind {
+        self.all_accounts()
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .map(|a| a.forge)
+            .unwrap_or_else(|| ForgeKind::GITHUB.into())
+    }
+
+    pub fn workspace_for(&self, account_id: &str) -> Option<&Workspace> {
+        self.workspaces.get(account_id)
+    }
+
+    pub fn combined_repos(&self) -> Vec<crate::model::Repo> {
+        let mut result = Vec::new();
+        for account in self.all_accounts() {
+            let workspace = if self.is_demo(&account.id) {
+                Some(
+                    self.workspaces
+                        .get(&account.id)
+                        .cloned()
+                        .unwrap_or_else(demo::workspace),
+                )
+            } else {
+                self.workspaces.get(&account.id).cloned()
+            };
+            if let Some(ws) = workspace {
+                result.extend(ws.repos);
+            }
+        }
+        result
+    }
+
+    pub fn combined_notifications(&self) -> Vec<crate::model::Notification> {
+        let mut result = Vec::new();
+        for account in self.all_accounts() {
+            let workspace = if self.is_demo(&account.id) {
+                Some(
+                    self.workspaces
+                        .get(&account.id)
+                        .cloned()
+                        .unwrap_or_else(demo::workspace),
+                )
+            } else {
+                self.workspaces.get(&account.id).cloned()
+            };
+            if let Some(ws) = workspace {
+                result.extend(ws.notifications);
+            }
+        }
+        result
+    }
+
+    pub fn active_forge_count(&self) -> usize {
+        let mut kinds: Vec<String> = self
+            .all_accounts()
+            .into_iter()
+            .map(|a| a.forge.to_string())
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds.len()
+    }
+
+    pub fn enable_demo(&mut self) {
+        self.config.demo_enabled = true;
+        self.load_demo_workspaces();
+        self.save_config();
+        self.set_status("Offline demo workspace loaded.", false);
+    }
+
+    pub fn disable_demo(&mut self) {
+        self.config.demo_enabled = false;
+        for account in demo::accounts() {
+            self.workspaces.remove(&account.id);
+        }
+        self.save_config();
+        self.set_status("Demo workspace unloaded.", false);
+    }
+
+    fn load_demo_workspaces(&mut self) {
+        let ws = demo::workspace();
+        for account in demo::accounts() {
+            self.workspaces.insert(account.id.clone(), ws.clone());
+        }
+    }
+
+    pub fn save_config(&mut self) {
+        if let Err(err) = self.config.save() {
+            self.set_status(format!("Failed to save config: {err}"), true);
+        }
+    }
+
+    pub fn refresh_all(&mut self) {
+        let accounts = self.all_accounts();
+        for account in accounts {
+            if self.is_demo(&account.id) {
+                continue;
+            }
+            self.refresh_account(&account);
+        }
+        self.set_status("Refreshing connected accounts...", false);
+    }
+
+    pub fn refresh_account(&mut self, account: &Account) {
+        self.loading.push(account.id.clone());
+        self.worker.send(Command::LoadWorkspace {
+            account: account.clone(),
+        });
+    }
+
+    pub fn remove_account(&mut self, account_id: &str) {
+        self.config.accounts.retain(|a| a.id != account_id);
+        self.workspaces.remove(account_id);
+        self.save_config();
+        self.worker.send(Command::DeleteAccount {
+            account_id: account_id.to_owned(),
+        });
+        self.set_status("Removing account...", false);
+    }
+
+    pub fn mark_notification_read(&mut self, account_id: &str, notification_id: &str) {
+        if let Some(ws) = self.workspaces.get_mut(account_id) {
+            if let Some(note) = ws
+                .notifications
+                .iter_mut()
+                .find(|n| n.id == notification_id)
+            {
+                note.unread = false;
+            }
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(account_id) {
+            return;
+        }
+        self.worker.send(Command::MarkNotificationRead {
+            account,
+            notification_id: notification_id.to_owned(),
+        });
+    }
+
+    pub fn adapter_label(&self, kind: &ForgeKind) -> String {
+        self.registry
+            .get(kind)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_else(|| kind.to_string())
+    }
+
+    pub fn adapter_default_host(&self) -> &'static str {
+        self.registry
+            .get(&self.account_form.forge)
+            .map(|a| a.default_host())
+            .unwrap_or("")
+    }
+
+    pub fn adapter_capabilities(&self, kind: &ForgeKind) -> ForgeCapabilities {
+        self.registry
+            .get(kind)
+            .map(|a| a.capabilities())
+            .unwrap_or_default()
+    }
+
+    fn drain_events(&mut self) {
+        for event in self.worker.drain() {
+            match event {
+                Event::AccountVerified(Ok(account)) => {
+                    self.account_form.token.clear();
+                    self.account_form.token_visible = false;
+                    if !self.config.accounts.iter().any(|a| a.id == account.id) {
+                        self.config.accounts.push(account.clone());
+                        self.save_config();
+                    }
+                    self.set_status(
+                        format!("Connected to {} as @{}", account.forge, account.username),
+                        false,
+                    );
+                    self.refresh_account(&account);
+                }
+                Event::AccountVerified(Err(err)) => {
+                    self.set_status(format!("Verification failed: {err}"), true);
+                }
+                Event::WorkspaceLoaded { account_id, result } => {
+                    self.loading.retain(|id| id != &account_id);
+                    match result {
+                        Ok(ws) => {
+                            let repo_count = ws.repos.len();
+                            self.workspaces.insert(account_id, ws);
+                            self.set_status(format!("Synced {repo_count} repositories."), false);
+                        }
+                        Err(err) => self.set_status(format!("Sync failed: {err}"), true),
+                    }
+                }
+                Event::IssueCreated(result) => match result {
+                    Ok(issue) => {
+                        self.created_items
+                            .push(compose::CreatedItem::Issue(issue.clone()));
+                        self.compose.title.clear();
+                        self.compose.body.clear();
+                        self.set_status(format!("Issue #{} created.", issue.number), false);
+                    }
+                    Err(err) => self.set_status(format!("Failed to create issue: {err}"), true),
+                },
+                Event::PullRequestCreated(result) => match result {
+                    Ok(pr) => {
+                        self.created_items
+                            .push(compose::CreatedItem::PullRequest(pr.clone()));
+                        self.compose.title.clear();
+                        self.compose.body.clear();
+                        self.set_status(format!("Pull request #{} created.", pr.number), false);
+                    }
+                    Err(err) => self.set_status(format!("Failed to create PR: {err}"), true),
+                },
+                Event::NotificationMarked {
+                    result: Err(err), ..
+                } => self.set_status(format!("Failed to mark notification read: {err}"), true),
+                Event::NotificationMarked { .. } => {}
+                Event::AccountDeleted {
+                    result: Err(err), ..
+                } => self.set_status(format!("Failed to remove token: {err}"), true),
+                Event::AccountDeleted { .. } => {
+                    self.set_status("Account removed.", false);
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for JigitApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.drain_events();
+        if self.applied_theme != self.config.theme {
+            theme::install(ui.ctx(), self.config.theme);
+            self.applied_theme = self.config.theme;
+        }
+        let p = Palette::for_mode(self.config.theme);
+
+        self.render_sidebar(ui, &p);
+        self.render_main(ui, &p);
+    }
+}
+
+impl JigitApp {
+    fn render_sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let unread = self
+            .combined_notifications()
+            .iter()
+            .filter(|n| n.unread)
+            .count();
+        let accounts = self.all_accounts();
+
+        egui::Panel::left("jigit_sidebar")
+            .resizable(false)
+            .exact_size(216.0)
+            .frame(
+                egui::Frame::default()
+                    .fill(p.sidebar)
+                    .inner_margin(egui::Margin::symmetric(14, 16)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    widgets::logo(ui, p, 30.0);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("jigit")
+                                .size(19.0)
+                                .strong()
+                                .color(p.sidebar_text),
+                        );
+                        ui.label(
+                            RichText::new("multi-forge client")
+                                .size(10.5)
+                                .color(p.sidebar_muted),
+                        );
+                    });
+                });
+                ui.add_space(20.0);
+
+                ui.label(
+                    RichText::new("WORKSPACE")
+                        .small()
+                        .strong()
+                        .color(p.sidebar_muted),
+                );
+                ui.add_space(4.0);
+
+                nav_item(
+                    ui,
+                    p,
+                    "Dashboard",
+                    self.view == View::Dashboard,
+                    None,
+                    || {
+                        self.view = View::Dashboard;
+                    },
+                );
+                nav_item(
+                    ui,
+                    p,
+                    "Repositories",
+                    self.view == View::Repositories,
+                    None,
+                    || {
+                        self.view = View::Repositories;
+                    },
+                );
+                nav_item(
+                    ui,
+                    p,
+                    "Notifications",
+                    self.view == View::Notifications,
+                    (unread > 0).then(|| unread.to_string()),
+                    || {
+                        self.view = View::Notifications;
+                    },
+                );
+                nav_item(ui, p, "Create", self.view == View::Compose, None, || {
+                    self.view = View::Compose;
+                });
+                nav_item(ui, p, "Accounts", self.view == View::Accounts, None, || {
+                    self.view = View::Accounts;
+                });
+
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("CONNECTED")
+                            .small()
+                            .strong()
+                            .color(p.sidebar_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new("+").size(15.0).color(p.sidebar_text))
+                            .on_hover_text("Add an account")
+                            .clicked()
+                        {
+                            self.view = View::Accounts;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                if accounts.is_empty() {
+                    ui.label(
+                        RichText::new("No accounts yet")
+                            .small()
+                            .color(p.sidebar_muted),
+                    );
+                }
+                for account in &accounts {
+                    ui.horizontal(|ui| {
+                        widgets::forge_dot(ui, p, &account.forge);
+                        ui.label(RichText::new(&account.username).color(p.sidebar_text));
+                        ui.label(
+                            RichText::new(format!("· {}", self.adapter_label(&account.forge)))
+                                .small()
+                                .color(p.sidebar_muted),
+                        );
+                    });
+                }
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.add_space(8.0);
+                    let theme_label = format!("{} mode", self.config.theme.label());
+                    if ui
+                        .button(RichText::new(theme_label).small().color(p.sidebar_muted))
+                        .clicked()
+                    {
+                        self.config.theme = self.config.theme.toggle();
+                        self.save_config();
+                    }
+                    ui.label(
+                        RichText::new(concat!("jigit ", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .color(p.sidebar_muted),
+                    );
+                });
+            });
+    }
+
+    fn render_main(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(p.canvas))
+            .show(ui, |ui| {
+                // Top bar.
+                egui::Frame::default()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::symmetric(20, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("jigit").small().color(p.muted));
+                            ui.label(RichText::new("/").small().color(p.border));
+                            ui.label(RichText::new(self.view.label()).strong().color(p.text));
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.add(theme::primary_button(p, "New")).clicked() {
+                                        self.compose.mode = compose::ComposeMode::Issue;
+                                        self.view = View::Compose;
+                                    }
+                                    if ui.add(theme::subtle_button(p, "Refresh")).clicked() {
+                                        self.refresh_all();
+                                    }
+                                    let search = ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut self.search)
+                                                .hint_text("Search repositories…")
+                                                .desired_width(200.0),
+                                        )
+                                        .accessible_name("Search repositories");
+                                    if search.changed() && !self.search.is_empty() {
+                                        self.view = View::Repositories;
+                                    }
+                                    if !self.loading.is_empty() {
+                                        ui.spinner();
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(ui.min_rect().left(), ui.min_rect().bottom()),
+                        egui::pos2(ui.max_rect().right(), ui.min_rect().bottom()),
+                    ],
+                    egui::Stroke::new(1.0, p.border),
+                );
+
+                egui::ScrollArea::vertical()
+                    .id_salt("main_scroll")
+                    .show(ui, |ui| {
+                        egui::Frame::default()
+                            .inner_margin(egui::Margin::symmetric(24, 20))
+                            .show(ui, |ui| {
+                                ui.set_max_width(1040.0);
+                                if let Some((message, is_error)) = &self.status {
+                                    widgets::status_line(ui, p, message, *is_error);
+                                    ui.add_space(10.0);
+                                }
+                                match self.view {
+                                    View::Dashboard => dashboard::show(self, ui, p),
+                                    View::Repositories => repos::show(self, ui, p),
+                                    View::Notifications => notifications::show(self, ui, p),
+                                    View::Compose => compose::show(self, ui, p),
+                                    View::Accounts => accounts::show(self, ui, p),
+                                }
+                            });
+                    });
+            });
+    }
+}
+
+fn nav_item(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    selected: bool,
+    badge: Option<String>,
+    on_click: impl FnOnce(),
+) {
+    let fill = if selected {
+        p.brand
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let text = RichText::new(label).color(if selected { p.on_brand } else { p.sidebar_text });
+    let response = ui.add_sized(
+        [ui.available_width(), 32.0],
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(5.0),
+    );
+    if let Some(badge_text) = badge {
+        let pos = response.rect.right_center() + egui::vec2(-14.0, 0.0);
+        ui.painter().circle_filled(pos, 9.0, p.gold);
+        ui.painter().text(
+            pos,
+            egui::Align2::CENTER_CENTER,
+            badge_text,
+            egui::FontId::proportional(10.0),
+            p.sidebar,
+        );
+    }
+    if response.clicked() {
+        on_click();
+    }
+}
+
+/// Compact human-readable relative timestamp.
+pub fn relative_time(dt: DateTime<Utc>) -> String {
+    let elapsed = Utc::now().signed_duration_since(dt);
+    let minutes = elapsed.num_minutes();
+    if minutes < 1 {
+        "just now".into()
+    } else if minutes < 60 {
+        format!("{minutes}m ago")
+    } else if elapsed.num_hours() < 24 {
+        format!("{}h ago", elapsed.num_hours())
+    } else {
+        format!("{}d ago", elapsed.num_days())
+    }
+}
