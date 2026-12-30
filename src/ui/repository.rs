@@ -5126,8 +5126,10 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
 }
 
 fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        link_button(ui, p, "Open on forge", &issue.html_url);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            link_button(ui, p, "Open on forge", &issue.html_url);
+        });
     });
     ui.add_space(4.0);
     let forge = app.forge_for(&issue.account_id);
@@ -5474,8 +5476,10 @@ fn more_items_footer(
 }
 
 fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &PullRequest) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        link_button(ui, p, "Open on forge", &pull.html_url);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            link_button(ui, p, "Open on forge", &pull.html_url);
+        });
     });
     ui.add_space(4.0);
     let forge = app.forge_for(&pull.account_id);
