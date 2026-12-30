@@ -10,7 +10,8 @@ pub mod github;
 
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
+    ReviewCommentInput, ReviewEvent,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -209,6 +210,30 @@ pub trait ForgeAdapter: Send + Sync {
         number: u64,
         method: MergeMethod,
     ) -> Result<PullRequest, ForgeError>;
+
+    /// List submitted reviews for a pull request.
+    async fn list_reviews(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Review>, ForgeError>;
+
+    /// Submit a pull request review with an optional summary and inline comments.
+    #[allow(clippy::too_many_arguments)]
+    async fn submit_review(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        event: ReviewEvent,
+        body: &str,
+        comments: &[ReviewCommentInput],
+    ) -> Result<(), ForgeError>;
 
     async fn create_issue(
         &self,

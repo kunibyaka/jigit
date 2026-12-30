@@ -535,6 +535,16 @@ impl JigitApp {
                 } => {
                     self.apply_milestone_updated(key, number, milestone, is_pull, result);
                 }
+                Event::ReviewsLoaded { key, result } => {
+                    self.apply_reviews_loaded(key, result);
+                }
+                Event::ReviewSubmitted {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_review_submitted(key, number, result);
+                }
                 Event::IssueUpdated {
                     key,
                     number,

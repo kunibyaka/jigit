@@ -7,7 +7,7 @@ use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Workspace,
+    Review, ReviewCommentInput, ReviewEvent, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -100,6 +100,19 @@ pub enum Command {
         number: u64,
         milestone: Option<Milestone>,
         is_pull: bool,
+    },
+    LoadReviews {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    SubmitReview {
+        account: Account,
+        repo: String,
+        number: u64,
+        event: ReviewEvent,
+        body: String,
+        comments: Vec<ReviewCommentInput>,
     },
     CreateIssue {
         account: Account,
@@ -210,6 +223,15 @@ pub enum Event {
         number: u64,
         milestone: Option<Milestone>,
         is_pull: bool,
+        result: Result<(), String>,
+    },
+    ReviewsLoaded {
+        key: String,
+        result: Result<Vec<Review>, String>,
+    },
+    ReviewSubmitted {
+        key: String,
+        number: u64,
         result: Result<(), String>,
     },
     IssueCreated(Result<Issue, String>),
@@ -674,6 +696,50 @@ async fn handle_command(
                 number,
                 milestone,
                 is_pull,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadReviews {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .list_reviews(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::ReviewsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SubmitReview {
+            account,
+            repo,
+            number,
+            event,
+            body,
+            comments,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .submit_review(
+                        http, &account, &token, &repo, number, event, &body, &comments,
+                    )
+                    .await
+            }
+            .await;
+            Event::ReviewSubmitted {
+                key,
+                number,
                 result: result.map_err(|e| e.to_string()),
             }
         }

@@ -222,6 +222,59 @@ impl MergeMethod {
     }
 }
 
+/// Verdict submitted with a pull request review.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewEvent {
+    Approve,
+    RequestChanges,
+    #[default]
+    Comment,
+}
+
+impl ReviewEvent {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approve => "Approve",
+            Self::RequestChanges => "Request changes",
+            Self::Comment => "Comment",
+        }
+    }
+
+    pub fn github_event(self) -> &'static str {
+        match self {
+            Self::Approve => "APPROVE",
+            Self::RequestChanges => "REQUEST_CHANGES",
+            Self::Comment => "COMMENT",
+        }
+    }
+
+    pub fn forgejo_event(self) -> &'static str {
+        match self {
+            Self::Approve => "APPROVED",
+            Self::RequestChanges => "REQUEST_CHANGES",
+            Self::Comment => "COMMENT",
+        }
+    }
+}
+
+/// An inline review comment anchored to a line in the new version of a file.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewCommentInput {
+    pub path: String,
+    pub line: u64,
+    pub body: String,
+}
+
+/// A submitted pull request review.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Review {
+    pub id: String,
+    pub author: String,
+    pub state: String,
+    pub body: Option<String>,
+    pub submitted_at: Option<DateTime<Utc>>,
+}
+
 /// A milestone that can be attached to issues and pull requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Milestone {

@@ -2,7 +2,7 @@
 
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification, PullRequest,
-    RemoteUser, Repo, SubjectType, Workspace,
+    RemoteUser, Repo, Review, SubjectType, Workspace,
 };
 use chrono::{Duration, Utc};
 
@@ -605,6 +605,28 @@ pub fn comments_for(account: &Account, repo_full_name: &str, number: u64) -> Vec
         _ => {}
     }
     comments
+}
+
+/// Sample submitted reviews for a demo pull request.
+pub fn reviews_for(account: &Account, repo_full_name: &str, number: u64) -> Vec<Review> {
+    let now = Utc::now();
+    let review = |author: &str, state: &str, body: Option<&str>, hours: i64| Review {
+        id: format!("demo-review:{}:{number}:{author}:{state}", account.id),
+        author: author.to_owned(),
+        state: state.to_owned(),
+        body: body.map(str::to_owned),
+        submitted_at: Some(now - Duration::hours(hours)),
+    };
+    match (repo_full_name, number) {
+        ("acme/relay", 214) => vec![review(
+            "devon",
+            "CHANGES_REQUESTED",
+            Some("Please add a test for slow subscribers before merging."),
+            5,
+        )],
+        ("mira/harbor", 11) => vec![review("mira", "APPROVED", None, 20)],
+        _ => Vec::new(),
+    }
 }
 
 pub fn demo_remote_user() -> RemoteUser {

@@ -10,7 +10,8 @@ use crate::forge::{
 };
 use crate::model::{
     Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Milestone, Notification, PullRequest, RemoteUser, Repo, SubjectType,
+    Milestone, Notification, PullRequest, RemoteUser, Repo, Review, ReviewCommentInput,
+    ReviewEvent, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -566,6 +567,77 @@ impl ForgeAdapter for CodebergAdapter {
         Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
+    async fn list_reviews(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Review>, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/reviews",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<CbReview> = collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|review| Review {
+                id: review.id.to_string(),
+                author: review
+                    .reviewer
+                    .or(review.user)
+                    .map(|user| user.login)
+                    .unwrap_or_default(),
+                state: review.state.unwrap_or_default(),
+                body: review.body.filter(|body| !body.is_empty()),
+                submitted_at: review.submitted_at,
+            })
+            .collect())
+    }
+
+    async fn submit_review(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        event: ReviewEvent,
+        body: &str,
+        comments: &[ReviewCommentInput],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/reviews",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let items: Vec<_> = comments
+            .iter()
+            .map(|comment| {
+                json!({
+                    "path": comment.path,
+                    "body": comment.body,
+                    "new_position": comment.line,
+                })
+            })
+            .collect();
+        let payload = json!({
+            "event": event.forgejo_event(),
+            "body": body,
+            "comments": items,
+        });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -809,6 +881,21 @@ struct CbIssue {
     /// Present when the item is actually a pull request.
     #[serde(default)]
     pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbReview {
+    id: u64,
+    #[serde(default)]
+    reviewer: Option<CbUserShort>,
+    #[serde(default)]
+    user: Option<CbUserShort>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    submitted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]

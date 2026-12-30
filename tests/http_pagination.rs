@@ -2,11 +2,46 @@
 //! tiny loopback HTTP server. No external forge credentials are needed.
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
-use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate, MergeMethod, Milestone};
+use jigit::model::{
+    Account, ForgeKind, ItemState, ItemUpdate, MergeMethod, Milestone, ReviewCommentInput,
+    ReviewEvent,
+};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+
+async fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            let header_end = pos + 4;
+            let headers = String::from_utf8_lossy(&buf[..pos]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if buf.len() >= header_end + content_length {
+                break;
+            }
+        }
+        if buf.len() > 1024 * 1024 {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).to_string()
+}
 
 async fn serve(handler: impl Fn(String) -> String + Send + Sync + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -19,9 +54,7 @@ async fn serve(handler: impl Fn(String) -> String + Send + Sync + 'static) -> St
             };
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                let n = stream.read(&mut buf).await.unwrap_or(0);
-                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let request = read_http_request(&mut stream).await;
                 let response = handler(request);
                 let _ = stream.write_all(response.as_bytes()).await;
             });
@@ -923,6 +956,108 @@ async fn forgejo_lists_and_sets_assignees_and_milestones() {
         .unwrap();
     adapter
         .set_milestone(&http, &account, "token", "alice/demo", 1, None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn github_lists_and_submits_reviews_with_inline_comments() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/pulls/2/reviews") {
+            json_response(
+                r#"[{"id":1,"user":{"login":"bob"},"state":"APPROVED","body":"Looks good","submitted_at":"2026-01-02T00:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("POST /api/v3/repos/alice/demo/pulls/2/reviews") {
+            assert!(request.contains(r#""event":"COMMENT""#));
+            assert!(request.contains(r#""path":"src/main.rs""#));
+            assert!(request.contains(r#""line":42"#));
+            assert!(request.contains(r#""side":"RIGHT""#));
+            assert!(request.contains(r#""body":"Please rename""#));
+            json_response(r#"{"id":2,"user":{"login":"alice"},"state":"COMMENTED"}"#, "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-reviews");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let reviews = adapter
+        .list_reviews(&http, &account, "token", "alice/demo", 2)
+        .await
+        .unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].author, "bob");
+    assert_eq!(reviews[0].state, "APPROVED");
+    assert_eq!(reviews[0].body.as_deref(), Some("Looks good"));
+
+    adapter
+        .submit_review(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            ReviewEvent::Comment,
+            "Summary",
+            &[ReviewCommentInput {
+                path: "src/main.rs".into(),
+                line: 42,
+                body: "Please rename".into(),
+            }],
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn forgejo_lists_and_submits_reviews_with_inline_comments() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/pulls/2/reviews") {
+            json_response(
+                r#"[{"id":5,"reviewer":{"login":"bob"},"state":"REQUEST_CHANGES","body":"Needs work","submitted_at":"2026-01-02T00:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("POST /api/v1/repos/alice/demo/pulls/2/reviews") {
+            assert!(request.contains(r#""event":"APPROVED""#));
+            assert!(request.contains(r#""path":"src/lib.rs""#));
+            assert!(request.contains(r#""new_position":7"#));
+            json_response(r#"{"id":6,"state":"APPROVED"}"#, "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-reviews");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let reviews = adapter
+        .list_reviews(&http, &account, "token", "alice/demo", 2)
+        .await
+        .unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].author, "bob");
+    assert_eq!(reviews[0].state, "REQUEST_CHANGES");
+    assert_eq!(reviews[0].body.as_deref(), Some("Needs work"));
+
+    adapter
+        .submit_review(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            ReviewEvent::Approve,
+            "",
+            &[ReviewCommentInput {
+                path: "src/lib.rs".into(),
+                line: 7,
+                body: "Nice".into(),
+            }],
+        )
         .await
         .unwrap();
 }

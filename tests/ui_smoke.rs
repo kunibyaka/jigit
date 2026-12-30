@@ -272,6 +272,20 @@ fn all_views_render_with_demo_data() {
     let repository_pulls_img = h.render().expect("render repository pulls");
     maybe_save(&repository_pulls_img, "repository-pulls.png");
     h.state_mut().repository_view.merge_open = false;
+    h.state_mut().repository_view.review_open = true;
+    h.state_mut().repository_view.review_event = jigit::model::ReviewEvent::RequestChanges;
+    h.state_mut()
+        .repository_view
+        .review_comments
+        .push(jigit::model::ReviewCommentInput {
+            path: "src/lib.rs".into(),
+            line: 12,
+            body: "Handle timeouts".into(),
+        });
+    h.run();
+    let repository_review_img = h.render().expect("render repository review composer");
+    maybe_save(&repository_review_img, "repository-review.png");
+    h.state_mut().repository_view.reset_review_composer();
 
     // Dark mode render.
     h.state_mut().config.theme = ThemeMode::Dark;

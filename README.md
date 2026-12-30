@@ -38,8 +38,9 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   issues and pull requests side by side, with state, author, labels, branch
   names, body, and a link to the forge. Read and post comments, edit the title
   or description, toggle repository labels, assign users and a milestone, close
-  or reopen items, and merge pull requests (merge commit, squash, or rebase)
-  without leaving Jigit.
+  or reopen items, submit reviews (approve, request changes, or comment with
+  optional inline file/line comments), and merge pull requests (merge commit,
+  squash, or rebase) without leaving Jigit.
 - **Local git for pull requests.** Point the composer at a local checkout to
   inspect the checked-out branch, uncommitted changes, and remotes; Jigit can
   push that branch to a remote before opening the pull request.
@@ -147,6 +148,7 @@ requests.
 - [x] Per-repository issue and pull request browser with inline preview
 - [x] Issue/PR comments, title/body editing, labels, assignees, milestones, and close/reopen actions
 - [x] Pull request merge with merge-commit, squash, and rebase methods
+- [x] Pull request reviews (approve/request changes/comment) with inline line comments
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)

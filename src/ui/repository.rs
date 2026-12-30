@@ -4,7 +4,8 @@ use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
 use crate::model::{
-    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
+    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest, Review,
+    ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -71,6 +72,17 @@ pub struct RepositoryState {
     pub meta_busy: bool,
     pub merge_open: bool,
     pub merge_method: MergeMethod,
+    pub reviews: HashMap<String, Vec<Review>>,
+    pub review_loading: Vec<String>,
+    pub review_errors: HashMap<String, String>,
+    pub review_open: bool,
+    pub review_event: ReviewEvent,
+    pub review_body: String,
+    pub review_path: String,
+    pub review_line: String,
+    pub review_comment_body: String,
+    pub review_comments: Vec<ReviewCommentInput>,
+    pub review_busy: bool,
 }
 
 impl RepositoryState {
@@ -86,6 +98,17 @@ impl RepositoryState {
         self.editing_milestone = false;
         self.milestone_draft = None;
         self.merge_open = false;
+        self.reset_review_composer();
+    }
+
+    pub fn reset_review_composer(&mut self) {
+        self.review_open = false;
+        self.review_event = ReviewEvent::default();
+        self.review_body.clear();
+        self.review_path.clear();
+        self.review_line.clear();
+        self.review_comment_body.clear();
+        self.review_comments.clear();
     }
 }
 
@@ -516,6 +539,159 @@ impl JigitApp {
                 self.set_status("Milestone updated.", false);
             }
             Err(err) => self.set_status(format!("Failed to update milestone: {err}"), true),
+        }
+    }
+
+    fn ensure_reviews(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .reviews
+                .entry(key)
+                .or_insert_with(|| demo::reviews_for(&account, repo, number));
+            return;
+        }
+        if self.repository_view.reviews.contains_key(&key)
+            || self.repository_view.review_loading.contains(&key)
+            || self.repository_view.review_errors.contains_key(&key)
+        {
+            return;
+        }
+        self.repository_view.review_loading.push(key);
+        self.worker.send(Command::LoadReviews {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn retry_reviews(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        self.repository_view.review_errors.remove(&key);
+        self.ensure_reviews(account_id, repo, number);
+    }
+
+    fn add_inline_comment(&mut self) {
+        let path = self.repository_view.review_path.trim().to_owned();
+        let line = self
+            .repository_view
+            .review_line
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|line| *line > 0);
+        let body = self.repository_view.review_comment_body.trim().to_owned();
+        if path.is_empty() {
+            self.set_status("Enter the path of the changed file.", true);
+            return;
+        }
+        let Some(line) = line else {
+            self.set_status("Enter a line number greater than zero.", true);
+            return;
+        };
+        if body.is_empty() {
+            self.set_status("Write the inline comment first.", true);
+            return;
+        }
+        self.repository_view
+            .review_comments
+            .push(ReviewCommentInput { path, line, body });
+        self.repository_view.review_path.clear();
+        self.repository_view.review_line.clear();
+        self.repository_view.review_comment_body.clear();
+    }
+
+    fn submit_review(&mut self, account_id: &str, repo: &str, number: u64) {
+        let event = self.repository_view.review_event;
+        let body = self.repository_view.review_body.trim().to_owned();
+        let comments = self.repository_view.review_comments.clone();
+        if event != ReviewEvent::Approve && body.is_empty() && comments.is_empty() {
+            self.set_status("Add a summary or at least one inline comment.", true);
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        if self.is_demo(account_id) {
+            let mut combined = body;
+            for comment in &comments {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n");
+                }
+                combined.push_str(&format!(
+                    "{}:{} — {}",
+                    comment.path, comment.line, comment.body
+                ));
+            }
+            let state = match event {
+                ReviewEvent::Approve => "APPROVED",
+                ReviewEvent::RequestChanges => "CHANGES_REQUESTED",
+                ReviewEvent::Comment => "COMMENTED",
+            };
+            let author = self
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == account_id)
+                .map(|account| account.username)
+                .unwrap_or_else(|| "you".into());
+            let review = Review {
+                id: format!(
+                    "demo-review:{}",
+                    Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                ),
+                author,
+                state: state.to_owned(),
+                body: (!combined.is_empty()).then_some(combined),
+                submitted_at: Some(Utc::now()),
+            };
+            self.repository_view
+                .reviews
+                .entry(key)
+                .or_default()
+                .push(review);
+            self.repository_view.reset_review_composer();
+            self.set_status("Demo: review submitted locally.", false);
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        self.repository_view.review_busy = true;
+        self.worker.send(Command::SubmitReview {
+            account,
+            repo: repo.to_owned(),
+            number,
+            event,
+            body,
+            comments,
+        });
+        self.set_status("Submitting review...", false);
+    }
+
+    pub fn apply_reviews_loaded(&mut self, key: String, result: Result<Vec<Review>, String>) {
+        self.repository_view.review_loading.retain(|id| id != &key);
+        match result {
+            Ok(items) => {
+                self.repository_view.review_errors.remove(&key);
+                self.repository_view.reviews.insert(key, items);
+            }
+            Err(err) => {
+                self.repository_view.review_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_review_submitted(&mut self, key: String, number: u64, result: Result<(), String>) {
+        self.repository_view.review_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.reset_review_composer();
+                self.repository_view.reviews.remove(&key);
+                self.set_status(format!("Review submitted on #{number}."), false);
+            }
+            Err(err) => self.set_status(format!("Failed to submit review: {err}"), true),
         }
     }
 
@@ -1534,6 +1710,223 @@ fn comment_section(
     }
 }
 
+fn review_badge(ui: &mut egui::Ui, p: &Palette, state: &str) {
+    let upper = state.to_ascii_uppercase();
+    if upper.contains("APPROV") {
+        badge(ui, p, "approved", p.success_soft, p.success);
+    } else if upper.contains("CHANGE") {
+        badge(ui, p, "changes requested", p.danger_soft, p.danger);
+    } else if upper.contains("COMMENT") {
+        badge(ui, p, "commented", p.canvas, p.muted);
+    } else if upper.contains("DISMISS") {
+        badge(ui, p, "dismissed", p.canvas, p.muted);
+    } else if upper.contains("PENDING") {
+        badge(ui, p, "pending", p.gold_soft, p.warning);
+    } else {
+        badge(ui, p, &state.to_ascii_lowercase(), p.canvas, p.muted);
+    }
+}
+
+fn review_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let key = comments_key(account_id, repo, number);
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(6.0);
+    let heading = match app.repository_view.reviews.get(&key).map(Vec::len) {
+        Some(count) => format!("Reviews ({count})"),
+        None => "Reviews".to_owned(),
+    };
+    ui.label(RichText::new(heading).strong().color(p.text));
+    match app.repository_view.reviews.get(&key).cloned() {
+        Some(reviews) => {
+            if reviews.is_empty() {
+                ui.label(RichText::new("No reviews yet.").small().color(p.muted));
+            }
+            for review in &reviews {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    review_badge(ui, p, &review.state);
+                    ui.label(
+                        RichText::new(format!("@{}", review.author))
+                            .strong()
+                            .color(p.text),
+                    );
+                    if let Some(submitted) = review.submitted_at {
+                        ui.label(
+                            RichText::new(super::relative_time(submitted))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                });
+                if let Some(body) = review
+                    .body
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|body| !body.is_empty())
+                {
+                    ui.label(RichText::new(body).color(p.text));
+                }
+            }
+        }
+        None => {
+            if app
+                .repository_view
+                .review_loading
+                .iter()
+                .any(|entry| entry == &key)
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Loading reviews...").small().color(p.muted));
+                });
+            } else if let Some(error) = app.repository_view.review_errors.get(&key).cloned() {
+                status_line(ui, p, &format!("Could not load reviews: {error}"), true);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_reviews(account_id, repo, number);
+                }
+            }
+        }
+    }
+    ui.add_space(8.0);
+    if app.repository_view.review_open {
+        ui.label(RichText::new("Verdict").small().strong().color(p.muted));
+        ui.horizontal(|ui| {
+            for event in [
+                ReviewEvent::Comment,
+                ReviewEvent::Approve,
+                ReviewEvent::RequestChanges,
+            ] {
+                let selected = app.repository_view.review_event == event;
+                if ui
+                    .add(
+                        subtle_button(
+                            p,
+                            RichText::new(event.label()).color(if selected {
+                                p.on_brand
+                            } else {
+                                p.text
+                            }),
+                        )
+                        .fill(if selected { p.brand } else { p.panel }),
+                    )
+                    .clicked()
+                    && !selected
+                {
+                    app.repository_view.review_event = event;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        let summary_label = ui.label(RichText::new("Summary").small().strong().color(p.muted));
+        ui.add(
+            egui::TextEdit::multiline(&mut app.repository_view.review_body)
+                .desired_rows(3)
+                .hint_text("Leave a review summary..."),
+        )
+        .labelled_by(summary_label.id);
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Inline comments (optional)")
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        if !app.repository_view.review_comments.is_empty() {
+            let mut remove_index = None;
+            for (index, comment) in app.repository_view.review_comments.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}:{} — {}",
+                            comment.path, comment.line, comment.body
+                        ))
+                        .small()
+                        .color(p.text),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new("Remove").small().color(p.danger))
+                            .clicked()
+                        {
+                            remove_index = Some(index);
+                        }
+                    });
+                });
+            }
+            if let Some(index) = remove_index {
+                app.repository_view.review_comments.remove(index);
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                let path_label = ui.label(RichText::new("File path").small().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.repository_view.review_path)
+                        .hint_text("src/main.rs")
+                        .desired_width(190.0),
+                )
+                .labelled_by(path_label.id);
+            });
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                let line_label = ui.label(RichText::new("Line").small().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.repository_view.review_line)
+                        .hint_text("42")
+                        .desired_width(55.0),
+                )
+                .labelled_by(line_label.id);
+            });
+        });
+        let comment_label = ui.label(RichText::new("Comment").small().color(p.muted));
+        ui.add(
+            egui::TextEdit::singleline(&mut app.repository_view.review_comment_body)
+                .hint_text("Comment on this line..."),
+        )
+        .labelled_by(comment_label.id);
+        let can_add = !app.repository_view.review_path.trim().is_empty()
+            && app
+                .repository_view
+                .review_line
+                .trim()
+                .parse::<u64>()
+                .is_ok_and(|line| line > 0)
+            && !app.repository_view.review_comment_body.trim().is_empty();
+        if ui
+            .add_enabled(can_add, subtle_button(p, "Add inline comment"))
+            .clicked()
+        {
+            app.add_inline_comment();
+        }
+        ui.add_space(8.0);
+        let can_submit = !app.repository_view.review_busy
+            && (app.repository_view.review_event == ReviewEvent::Approve
+                || !app.repository_view.review_body.trim().is_empty()
+                || !app.repository_view.review_comments.is_empty());
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(can_submit, primary_button(p, "Submit review"))
+                .clicked()
+            {
+                app.submit_review(account_id, repo, number);
+            }
+            if ui.add(subtle_button(p, "Cancel")).clicked() {
+                app.repository_view.reset_review_composer();
+            }
+        });
+    } else if ui.add(subtle_button(p, "Write a review...")).clicked() {
+        app.repository_view.review_open = true;
+    }
+}
+
 fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Issue]) {
     if issues.is_empty() {
         card(ui, p, |ui| {
@@ -1734,6 +2127,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
         .cloned();
     if let Some(pull) = &selected {
         app.ensure_comments(&pull.account_id, &pull.repo_full_name, pull.number);
+        app.ensure_reviews(&pull.account_id, &pull.repo_full_name, pull.number);
     }
 
     ui.columns(2, |columns| {
@@ -1945,6 +2339,14 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                     body_view(ui, p, pull.body.as_deref());
                 }
                 comment_section(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.repo_full_name,
+                    pull.number,
+                );
+                review_section(
                     app,
                     ui,
                     p,

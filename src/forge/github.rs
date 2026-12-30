@@ -6,7 +6,8 @@ use crate::forge::{
 };
 use crate::model::{
     Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Milestone, Notification, PullRequest, RemoteUser, Repo, SubjectType,
+    Milestone, Notification, PullRequest, RemoteUser, Repo, Review, ReviewCommentInput,
+    ReviewEvent, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -529,6 +530,78 @@ impl ForgeAdapter for GithubAdapter {
         Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
+    async fn list_reviews(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Review>, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/reviews?per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhReview> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|review| Review {
+                id: review.id.to_string(),
+                author: review.user.login,
+                state: review.state,
+                body: review.body,
+                submitted_at: review.submitted_at,
+            })
+            .collect())
+    }
+
+    async fn submit_review(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        event: ReviewEvent,
+        body: &str,
+        comments: &[ReviewCommentInput],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/reviews",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let mut payload = serde_json::Map::new();
+        payload.insert("event".into(), json!(event.github_event()));
+        if !body.trim().is_empty() {
+            payload.insert("body".into(), json!(body));
+        }
+        if !comments.is_empty() {
+            let items: Vec<_> = comments
+                .iter()
+                .map(|comment| {
+                    json!({
+                        "path": comment.path,
+                        "line": comment.line,
+                        "side": "RIGHT",
+                        "body": comment.body,
+                    })
+                })
+                .collect();
+            payload.insert("comments".into(), json!(items));
+        }
+        let payload = serde_json::Value::Object(payload);
+        send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -800,6 +873,15 @@ struct GhIssue {
     /// Present when the item is actually a pull request.
     #[serde(default)]
     pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReview {
+    id: u64,
+    user: GhUserShort,
+    state: String,
+    body: Option<String>,
+    submitted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
