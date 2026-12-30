@@ -3033,7 +3033,7 @@ impl JigitApp {
         }
     }
 
-    fn set_item_state(
+    pub(crate) fn set_item_state(
         &mut self,
         account_id: &str,
         repo: &str,

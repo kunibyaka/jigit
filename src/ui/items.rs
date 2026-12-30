@@ -131,6 +131,14 @@ fn tracked_header(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, title: &st
     ui.add_space(10.0);
 }
 
+fn selection_key(account_id: &str, repo: &str, number: u64) -> String {
+    format!("{account_id}|{repo}#{number}")
+}
+
+fn row_selection_key(row: &Row) -> String {
+    selection_key(&row.account_id, &row.repo, row.number)
+}
+
 fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool) {
     if is_pull {
         tracked_header(
@@ -149,6 +157,65 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             "Issues across the repositories you track.",
         );
     }
+    // Saved searches: quick chips that restore a search query.
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(tr("Saved searches"))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        let saved = app.config.ui.saved_searches.clone();
+        let mut remove_query: Option<String> = None;
+        for query in &saved {
+            if ui
+                .add(subtle_button(p, query))
+                .on_hover_text(tr("Apply this saved search"))
+                .clicked()
+            {
+                app.search = query.clone();
+                app.persist_ui_prefs();
+            }
+            if ui
+                .add(subtle_button(p, "×"))
+                .on_hover_text(tr("Remove saved search"))
+                .clicked()
+            {
+                remove_query = Some(query.clone());
+            }
+        }
+        if let Some(query) = remove_query {
+            app.config
+                .ui
+                .saved_searches
+                .retain(|saved_query| saved_query != &query);
+            app.save_config();
+        }
+        let current = app.search.trim().to_owned();
+        if !current.is_empty()
+            && !app
+                .config
+                .ui
+                .saved_searches
+                .iter()
+                .any(|saved_query| saved_query.eq_ignore_ascii_case(&current))
+            && ui
+                .add(subtle_button(p, tr("Save current search")))
+                .on_hover_text(tr("Pin the current search query for quick access"))
+                .clicked()
+        {
+            app.config.ui.saved_searches.push(current);
+            app.save_config();
+        }
+        if saved.is_empty() {
+            ui.label(
+                RichText::new(tr("Search and press Save current search to pin it here."))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+    });
+    ui.add_space(8.0);
     app.ensure_tracked_items();
 
     let tracked = app.tracked_repos_visible();
@@ -275,12 +342,104 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
         return;
     }
 
+    let selected_rows: Vec<Row> = rows
+        .iter()
+        .filter(|row| app.item_selection.contains(&row_selection_key(row)))
+        .map(|row| Row {
+            account_id: row.account_id.clone(),
+            repo: row.repo.clone(),
+            item_id: row.item_id.clone(),
+            number: row.number,
+            title: row.title.clone(),
+            author: row.author.clone(),
+            labels: row.labels.clone(),
+            state: row.state,
+            created_at: row.created_at,
+            comments: row.comments,
+            html_url: row.html_url.clone(),
+        })
+        .collect();
+    if !selected_rows.is_empty() {
+        card(ui, p, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr_fmt!("{} selected", selected_rows.len()))
+                        .small()
+                        .strong()
+                        .color(p.text),
+                );
+                let closable = selected_rows
+                    .iter()
+                    .filter(|row| matches!(row.state, ItemState::Open | ItemState::Draft))
+                    .count();
+                if closable > 0
+                    && ui
+                        .add(subtle_button(p, tr("Close selected")))
+                        .on_hover_text(tr("Close every selected open item"))
+                        .clicked()
+                {
+                    for row in &selected_rows {
+                        if matches!(row.state, ItemState::Open | ItemState::Draft) {
+                            app.set_item_state(
+                                &row.account_id,
+                                &row.repo,
+                                row.number,
+                                is_pull,
+                                ItemState::Closed,
+                            );
+                        }
+                    }
+                }
+                let reopenable = selected_rows
+                    .iter()
+                    .filter(|row| row.state == ItemState::Closed)
+                    .count();
+                if reopenable > 0
+                    && ui
+                        .add(subtle_button(p, tr("Reopen selected")))
+                        .on_hover_text(tr("Reopen every selected closed item"))
+                        .clicked()
+                {
+                    for row in &selected_rows {
+                        if row.state == ItemState::Closed {
+                            app.set_item_state(
+                                &row.account_id,
+                                &row.repo,
+                                row.number,
+                                is_pull,
+                                ItemState::Open,
+                            );
+                        }
+                    }
+                }
+                if ui.add(subtle_button(p, tr("Clear selection"))).clicked() {
+                    for row in &selected_rows {
+                        app.item_selection.remove(&row_selection_key(row));
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+    }
     card(ui, p, |ui| {
         for (index, row) in rows.iter().enumerate() {
             if index > 0 {
                 ui.separator();
             }
             ui.horizontal(|ui| {
+                let key = row_selection_key(row);
+                let mut selected = app.item_selection.contains(&key);
+                if ui
+                    .checkbox(&mut selected, "")
+                    .on_hover_text(tr("Select item"))
+                    .changed()
+                {
+                    if selected {
+                        app.item_selection.insert(key);
+                    } else {
+                        app.item_selection.remove(&row_selection_key(row));
+                    }
+                }
                 state_badge(ui, p, row.state);
                 if clickable_name(ui, p, &tr_fmt!("#{} {}", row.number, row.title), true)
                     .on_hover_text(tr("Open in repository"))

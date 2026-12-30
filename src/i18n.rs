@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} selected" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Выбрано: {}" $(, $args)*)
+        } else {
+            format!("{} selected" $(, $args)*)
+        }
+    };
     ("{} unread" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("{} непрочитанных" $(, $args)*)
@@ -1881,6 +1888,20 @@ fn russian(text: &str) -> Option<&'static str> {
             "Нет отслеживаемых issues или pull requests по этому запросу."
         }
         "Nothing here yet." => "Здесь пока пусто.",
+        "Saved searches" => "Сохранённые поиски",
+        "Apply this saved search" => "Применить сохранённый поиск",
+        "Remove saved search" => "Удалить сохранённый поиск",
+        "Save current search" => "Сохранить текущий поиск",
+        "Pin the current search query for quick access" => "Закрепить текущий поисковый запрос",
+        "Search and press Save current search to pin it here." => {
+            "Выполните поиск и нажмите «Сохранить текущий поиск», чтобы закрепить его здесь."
+        }
+        "Close selected" => "Закрыть выбранные",
+        "Close every selected open item" => "Закрыть все выбранные открытые элементы",
+        "Reopen selected" => "Переоткрыть выбранные",
+        "Reopen every selected closed item" => "Переоткрыть все выбранные закрытые элементы",
+        "Clear selection" => "Сбросить выбор",
+        "Select item" => "Выбрать элемент",
         _ => return None,
     })
 }
