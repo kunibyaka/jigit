@@ -1,0 +1,237 @@
+//! Integration tests for pagination and transient-failure retries using a
+//! tiny loopback HTTP server. No external forge credentials are needed.
+
+use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
+use jigit::model::{Account, ForgeKind};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+async fn serve(handler: impl Fn(String) -> String + Send + Sync + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handler = Arc::new(handler);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let handler = Arc::clone(&handler);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = request.lines().next().unwrap_or_default().to_owned();
+                let response = handler(first_line);
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn json_response(body: &str, extra_headers: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}\r\n{body}",
+        body.len()
+    )
+}
+
+/// Extract a query parameter from the request line without being fooled by
+/// similarly named parameters (for example `page` vs `per_page`).
+fn query_param(line: &str, name: &str) -> Option<String> {
+    let target = line.split_whitespace().nth(1)?;
+    let query = target.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then(|| value.to_owned())
+    })
+}
+
+#[tokio::test]
+async fn github_link_pages_are_followed_until_last() {
+    let links = Arc::new(Mutex::new(None::<String>));
+    let links_for_server = Arc::clone(&links);
+    let base = serve(move |line| {
+        let page = query_param(&line, "page")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1);
+        let host = links_for_server.lock().unwrap().clone().unwrap_or_default();
+        match page {
+            1 => json_response(
+                "[1,2]",
+                &format!("Link: <{host}/items?page=2>; rel=\"next\"\r\n"),
+            ),
+            2 => json_response(
+                "[3,4]",
+                &format!("Link: <{host}/items?page=3>; rel=\"next\"\r\n"),
+            ),
+            _ => json_response("[5]", ""),
+        }
+    })
+    .await;
+    *links.lock().unwrap() = Some(base.clone());
+
+    let http = reqwest::Client::new();
+    let items: Vec<i32> =
+        collect_linked_pages(format!("{base}/items?per_page=100"), |url| http.get(url))
+            .await
+            .unwrap();
+    assert_eq!(items, vec![1, 2, 3, 4, 5]);
+}
+
+#[tokio::test]
+async fn forgejo_offset_pages_stop_at_short_page() {
+    let base = serve(|line| {
+        if line.contains("page=1") {
+            json_response("[1,2]", "X-Total-Count: 3\r\n")
+        } else {
+            json_response("[3]", "X-Total-Count: 3\r\n")
+        }
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let items: Vec<i32> = collect_offset_pages(&format!("{base}/items"), 2, |url| http.get(url))
+        .await
+        .unwrap();
+    assert_eq!(items, vec![1, 2, 3]);
+}
+
+#[tokio::test]
+async fn retry_succeeds_after_rate_limit() {
+    let attempts = Arc::new(Mutex::new(0u32));
+    let attempts_for_handler = Arc::clone(&attempts);
+    let base = serve(move |_line| {
+        let mut count = attempts_for_handler.lock().unwrap();
+        *count += 1;
+        if *count < 3 {
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 4\r\n\r\nrate"
+                .to_string()
+        } else {
+            json_response("{\"ok\":true}", "")
+        }
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let url = format!("{base}/items");
+    let response = send_with_retry(|| http.get(url.clone())).await.unwrap();
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(*attempts.lock().unwrap(), 3);
+}
+
+#[tokio::test]
+async fn github_adapter_uses_api_host_and_paginates() {
+    let links = Arc::new(Mutex::new(None::<String>));
+    let links_for_server = Arc::clone(&links);
+    let base = serve(move |line| {
+        let host = links_for_server.lock().unwrap().clone().unwrap_or_default();
+        if line.contains("/user/repos") && line.contains("page=2") {
+            json_response("[]", "")
+        } else if line.contains("/user/repos") {
+            json_response(
+                r#"[{"name":"demo","full_name":"alice/demo","private":false,"html_url":"https://example.test/alice/demo","default_branch":"main","stargazers_count":3}]"#,
+                &format!("Link: <{host}/user/repos?page=2>; rel=\"next\"\r\n"),
+            )
+        } else if line.contains("/notifications") && line.contains("page=2") {
+            json_response("[]", "")
+        } else if line.contains("/notifications") {
+            json_response(
+                "[]",
+                &format!("Link: <{host}/notifications?page=2>; rel=\"next\"\r\n"),
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    *links.lock().unwrap() = Some(base.clone());
+
+    let host = base.trim_start_matches("http://").to_string();
+    let account = Account {
+        id: "gh-local".into(),
+        forge: ForgeKind::GITHUB.into(),
+        host,
+        username: "alice".into(),
+        display_name: None,
+        avatar_url: None,
+        created_at: chrono::Utc::now(),
+    };
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+    let repos = adapter.list_repos(&http, &account, "token").await.unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].full_name, "alice/demo");
+    let notifications = adapter
+        .list_notifications(&http, &account, "token")
+        .await
+        .unwrap();
+    assert!(notifications.is_empty());
+}
+
+#[tokio::test]
+async fn forbidden_auth_error_is_not_retried() {
+    let attempts = Arc::new(Mutex::new(0u32));
+    let attempts_for_handler = Arc::clone(&attempts);
+    let base = serve(move |_line| {
+        *attempts_for_handler.lock().unwrap() += 1;
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 18\r\n\r\n{\"message\":\"nope\"}".to_string()
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let url = format!("{base}/user");
+    let err = send_with_retry(|| http.get(url.clone())).await.unwrap_err();
+    assert!(matches!(
+        err,
+        jigit::forge::ForgeError::Api { status: 403, .. }
+    ));
+    assert_eq!(*attempts.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn rate_limited_forbidden_is_retried() {
+    let attempts = Arc::new(Mutex::new(0u32));
+    let attempts_for_handler = Arc::clone(&attempts);
+    let base = serve(move |_line| {
+        let mut count = attempts_for_handler.lock().unwrap();
+        *count += 1;
+        if *count == 1 {
+            "HTTP/1.1 403 Forbidden\r\nRetry-After: 0\r\nX-RateLimit-Remaining: 0\r\nContent-Length: 4\r\n\r\nslow"
+                .to_string()
+        } else {
+            json_response("{\"ok\":true}", "")
+        }
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let url = format!("{base}/user");
+    let response = send_with_retry(|| http.get(url.clone())).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(*attempts.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn mutation_does_not_retry_server_error() {
+    let attempts = Arc::new(Mutex::new(0u32));
+    let attempts_for_handler = Arc::clone(&attempts);
+    let base = serve(move |_line| {
+        *attempts_for_handler.lock().unwrap() += 1;
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".to_string()
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let url = format!("{base}/issues");
+    let err = jigit::forge::send_mutation_with_retry(|| http.post(url.clone()))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        jigit::forge::ForgeError::Api { status: 502, .. }
+    ));
+    assert_eq!(*attempts.lock().unwrap(), 1);
+}

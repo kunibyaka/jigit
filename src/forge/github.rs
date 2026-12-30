@@ -1,6 +1,9 @@
 //! GitHub REST API v3 adapter.
 
-use crate::forge::{ForgeAdapter, ForgeError, check_response, split_repo, with_auth};
+use crate::forge::{
+    ForgeAdapter, ForgeError, collect_linked_pages, normalize_host, send_mutation_with_retry,
+    send_with_retry, split_repo, with_auth,
+};
 use crate::model::{
     Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
     SubjectType,
@@ -70,7 +73,14 @@ impl ForgeAdapter for GithubAdapter {
     }
 
     fn api_base(&self, host: &str) -> String {
-        format!("https://{host}/api/v3")
+        let host = normalize_host(host, self.default_host());
+        if host == "github.com" {
+            "https://api.github.com".into()
+        } else if host.starts_with("127.0.0.1") || host.starts_with("localhost") {
+            format!("http://{host}/api/v3")
+        } else {
+            format!("https://{host}/api/v3")
+        }
     }
 
     fn auth_header(&self, token: &str) -> String {
@@ -88,7 +98,7 @@ impl ForgeAdapter for GithubAdapter {
             self.api_base(&normalize_host(host, self.default_host()))
         );
         let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
         let user: GhUser = response.json().await?;
         Ok(RemoteUser {
             username: user.login,
@@ -107,9 +117,8 @@ impl ForgeAdapter for GithubAdapter {
             "{}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
             self.api_base(&account.host)
         );
-        let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
-        let raw: Vec<GhRepo> = response.json().await?;
+        let raw: Vec<GhRepo> =
+            collect_linked_pages(url, |url| self.request(http, Method::GET, url, token)).await?;
         Ok(raw
             .into_iter()
             .map(|r| Repo {
@@ -141,9 +150,8 @@ impl ForgeAdapter for GithubAdapter {
             "{}/notifications?per_page=100",
             self.api_base(&account.host)
         );
-        let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
-        let raw: Vec<GhNotification> = response.json().await?;
+        let raw: Vec<GhNotification> =
+            collect_linked_pages(url, |url| self.request(http, Method::GET, url, token)).await?;
         Ok(raw
             .into_iter()
             .map(|n| {
@@ -193,12 +201,10 @@ impl ForgeAdapter for GithubAdapter {
     ) -> Result<Issue, ForgeError> {
         let url = format!("{}/issues", self.owned_repo_url(account, repo_full_name)?);
         let payload = json!({ "title": title, "body": body });
-        let response = check_response(
-            self.request(http, Method::POST, url, token)
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
-                .send()
-                .await?,
-        )
+        })
         .await?;
         let raw: GhIssue = response.json().await?;
         Ok(merge_issue(raw, account.id.clone(), repo_full_name))
@@ -224,12 +230,10 @@ impl ForgeAdapter for GithubAdapter {
             "base": base,
             "draft": draft,
         });
-        let response = check_response(
-            self.request(http, Method::POST, url, token)
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
-                .send()
-                .await?,
-        )
+        })
         .await?;
         let raw: GhPull = response.json().await?;
         Ok(PullRequest {
@@ -267,12 +271,10 @@ impl ForgeAdapter for GithubAdapter {
             "{}/notifications/threads/{notification_id}",
             self.api_base(&account.host)
         );
-        check_response(self.request(http, Method::PATCH, url, token).send().await?).await?;
+        send_with_retry(|| self.request(http, Method::PATCH, url.clone(), token)).await?;
         Ok(())
     }
 }
-
-use crate::forge::normalize_host;
 
 /// Map GitHub's API subject URL to a browsable web URL.
 pub fn notification_html_url(
@@ -451,7 +453,11 @@ mod tests {
     #[test]
     fn github_api_base_and_auth() {
         let adapter = GithubAdapter::new();
-        assert_eq!(adapter.api_base("github.com"), "https://github.com/api/v3");
+        assert_eq!(adapter.api_base("github.com"), "https://api.github.com");
+        assert_eq!(
+            adapter.api_base("ghe.example.com"),
+            "https://ghe.example.com/api/v3"
+        );
         assert_eq!(adapter.auth_header("secret"), "Bearer secret");
     }
 }

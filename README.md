@@ -24,6 +24,10 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 - **Token hygiene.** Personal access tokens are stored in the OS keyring when
   available, with a `0600` fallback file otherwise. Tokens are never written to
   `accounts.json`.
+- **Full lists and patient networking.** Repository and notification lists
+  follow GitHub's `Link` pagination and Forgejo's `page`/`limit` pagination.
+  Rate limits (`429`, `Retry-After`, `X-RateLimit-Reset`) and transient server
+  errors are retried with capped backoff; authentication failures are not.
 - **Immediate preview.** Launch with no accounts and load the built-in demo
   workspace to explore the full interface offline.
 
@@ -90,7 +94,7 @@ the UI consumes on its next frame.
 - [x] Fjord light/dark theme and Codeberg-inspired layout
 - [x] Demo workspace, repository browser, unified notifications, issue/PR composer
 - [ ] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE
-- [ ] Response caching with `ETag`, rate-limit awareness, and exponential backoff
+- [x] Pagination, rate-limit awareness, and retry with backoff (no `ETag` cache yet)
 - [ ] Local git integration for pushing a feature branch before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 

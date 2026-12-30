@@ -5,7 +5,8 @@
 //! notification status semantics.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, check_response, normalize_host, split_repo, with_auth,
+    ForgeAdapter, ForgeError, collect_offset_pages, normalize_host, send_mutation_with_retry,
+    send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
@@ -73,7 +74,12 @@ impl ForgeAdapter for CodebergAdapter {
     }
 
     fn api_base(&self, host: &str) -> String {
-        format!("https://{host}/api/v1")
+        let host = normalize_host(host, self.default_host());
+        if host.starts_with("127.0.0.1") || host.starts_with("localhost") {
+            format!("http://{host}/api/v1")
+        } else {
+            format!("https://{host}/api/v1")
+        }
     }
 
     fn auth_header(&self, token: &str) -> String {
@@ -91,7 +97,7 @@ impl ForgeAdapter for CodebergAdapter {
             self.api_base(&normalize_host(host, self.default_host()))
         );
         let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
         let user: CbUser = response.json().await?;
         Ok(RemoteUser {
             username: user.login,
@@ -106,13 +112,10 @@ impl ForgeAdapter for CodebergAdapter {
         account: &Account,
         token: &str,
     ) -> Result<Vec<Repo>, ForgeError> {
-        let url = format!(
-            "{}/user/repos?page=1&limit=50",
-            self.api_base(&account.host)
-        );
-        let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
-        let raw: Vec<CbRepo> = response.json().await?;
+        let url = format!("{}/user/repos", self.api_base(&account.host));
+        let raw: Vec<CbRepo> =
+            collect_offset_pages(&url, 50, |url| self.request(http, Method::GET, url, token))
+                .await?;
         Ok(raw
             .into_iter()
             .map(|r| Repo {
@@ -140,10 +143,10 @@ impl ForgeAdapter for CodebergAdapter {
         account: &Account,
         token: &str,
     ) -> Result<Vec<Notification>, ForgeError> {
-        let url = format!("{}/notifications?limit=50", self.api_base(&account.host));
-        let response =
-            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
-        let raw: Vec<CbNotification> = response.json().await?;
+        let url = format!("{}/notifications", self.api_base(&account.host));
+        let raw: Vec<CbNotification> =
+            collect_offset_pages(&url, 50, |url| self.request(http, Method::GET, url, token))
+                .await?;
         Ok(raw
             .into_iter()
             .map(|n| {
@@ -199,12 +202,10 @@ impl ForgeAdapter for CodebergAdapter {
     ) -> Result<Issue, ForgeError> {
         let url = format!("{}/issues", self.owned_repo_url(account, repo_full_name)?);
         let payload = json!({ "title": title, "body": body });
-        let response = check_response(
-            self.request(http, Method::POST, url, token)
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
-                .send()
-                .await?,
-        )
+        })
         .await?;
         let raw: CbIssue = response.json().await?;
         Ok(Issue {
@@ -247,12 +248,10 @@ impl ForgeAdapter for CodebergAdapter {
             "base": base,
             "draft": draft,
         });
-        let response = check_response(
-            self.request(http, Method::POST, url, token)
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
-                .send()
-                .await?,
-        )
+        })
         .await?;
         let raw: CbPull = response.json().await?;
         Ok(PullRequest {
@@ -290,7 +289,7 @@ impl ForgeAdapter for CodebergAdapter {
             "{}/notifications/threads/{notification_id}?to-status=read",
             self.api_base(&account.host)
         );
-        check_response(self.request(http, Method::PATCH, url, token).send().await?).await?;
+        send_with_retry(|| self.request(http, Method::PATCH, url.clone(), token)).await?;
         Ok(())
     }
 }

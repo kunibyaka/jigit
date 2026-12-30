@@ -13,11 +13,19 @@ use crate::model::{
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
+use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const USER_AGENT: &str = concat!("jigit/", env!("CARGO_PKG_VERSION"));
+/// Upper bound on pages fetched for a single list request.
+pub const MAX_PAGES: usize = 25;
+/// Number of retries after a transient HTTP/network failure.
+pub const MAX_RETRIES: u32 = 3;
+/// Never wait longer than this for a single retry, even if the server asks for more.
+pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Error)]
 pub enum ForgeError {
@@ -172,6 +180,191 @@ pub async fn check_response(response: reqwest::Response) -> Result<reqwest::Resp
     })
 }
 
+/// Compute how long to wait before retrying a transient failure.
+///
+/// Honors `Retry-After` (seconds) and GitHub's `X-RateLimit-Reset` (Unix epoch)
+/// when present, falling back to exponential backoff. Always capped at
+/// [`MAX_RETRY_DELAY`].
+pub fn retry_delay(headers: &header::HeaderMap, attempt: u32) -> Duration {
+    if let Some(raw) = headers
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Ok(seconds) = raw.trim().parse::<u64>() {
+            return Duration::from_secs(seconds).min(MAX_RETRY_DELAY);
+        }
+    }
+    if let Some(raw) = headers
+        .get("x-ratelimit-reset")
+        .and_then(|v| v.to_str().ok())
+        && let Ok(reset_epoch) = raw.trim().parse::<u64>()
+        && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
+        && reset_epoch > now.as_secs()
+    {
+        return Duration::from_secs(reset_epoch - now.as_secs()).min(MAX_RETRY_DELAY);
+    }
+    Duration::from_millis(500 * 2u64.saturating_pow(attempt)).min(MAX_RETRY_DELAY)
+}
+
+/// True when a 403 response is a forgery-side rate limit rather than an
+/// authorization failure. Plain 403s (bad token, missing scope) must not be
+/// retried.
+fn is_rate_limit_forbidden(headers: &header::HeaderMap) -> bool {
+    if headers.contains_key(header::RETRY_AFTER) {
+        return true;
+    }
+    headers
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|remaining| remaining.trim() == "0")
+}
+
+fn response_is_retryable(
+    status: reqwest::StatusCode,
+    headers: &header::HeaderMap,
+    retry_server_errors: bool,
+) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || (status == reqwest::StatusCode::FORBIDDEN && is_rate_limit_forbidden(headers))
+        || (retry_server_errors && status.is_server_error())
+}
+
+/// Send a request built fresh for each attempt, retrying transient failures.
+///
+/// Safe to use for reads and idempotent writes. Server errors on non-idempotent
+/// POST requests are only retried via [`send_mutation_with_retry`].
+pub async fn send_with_retry(
+    build: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ForgeError> {
+    send_with_retry_policy(build, true).await
+}
+
+/// Like [`send_with_retry`], but never retries a 5xx response for a
+/// non-idempotent write (creating an issue or pull request). It still retries
+/// rate limits, which the server rejects before doing any work, and failures
+/// that happen while establishing a connection.
+pub async fn send_mutation_with_retry(
+    build: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ForgeError> {
+    send_with_retry_policy(build, false).await
+}
+
+async fn send_with_retry_policy(
+    build: impl Fn() -> reqwest::RequestBuilder,
+    retry_server_errors: bool,
+) -> Result<reqwest::Response, ForgeError> {
+    let mut attempt = 0;
+    loop {
+        match build().send().await {
+            Ok(response) => {
+                let status = response.status();
+                let retryable =
+                    response_is_retryable(status, response.headers(), retry_server_errors);
+                if status.is_success() || !retryable || attempt >= MAX_RETRIES {
+                    return check_response(response).await;
+                }
+                let delay = retry_delay(response.headers(), attempt);
+                drop(response);
+                tokio::time::sleep(delay).await;
+            }
+            Err(err) => {
+                let transient = if retry_server_errors {
+                    err.is_connect() || err.is_timeout() || err.is_request()
+                } else {
+                    err.is_connect()
+                };
+                if !transient || attempt >= MAX_RETRIES {
+                    return Err(ForgeError::Http(err));
+                }
+                tokio::time::sleep(retry_delay(&header::HeaderMap::new(), attempt)).await;
+            }
+        }
+        attempt += 1;
+    }
+}
+
+/// Extract the `rel="next"` URL from an RFC 5988 `Link` header.
+pub fn next_link(header_value: Option<&str>) -> Option<String> {
+    let value = header_value?;
+    for part in value.split(',') {
+        let (Some(left), Some(right)) = (part.find('<'), part.find('>')) else {
+            continue;
+        };
+        if left >= right {
+            continue;
+        }
+        let url = part.get(left + 1..right)?.trim();
+        let params = &part[right + 1..];
+        let is_next = params.split(';').any(|param| {
+            let param = param.trim();
+            param == "rel=next"
+                || param == "rel=\"next\""
+                || param.starts_with("rel=\"next ")
+                || param.starts_with("rel=\"next\t")
+        });
+        if is_next {
+            return Some(url.to_owned());
+        }
+    }
+    None
+}
+
+/// Append `page` and `limit` query parameters to a URL that may already have a query string.
+pub fn page_url(base: &str, page: usize, limit: usize) -> String {
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}page={page}&limit={limit}")
+}
+
+/// Walk GitHub's `Link: rel="next"` chain, collecting every page of JSON arrays.
+pub async fn collect_linked_pages<T: DeserializeOwned>(
+    first_url: String,
+    build: impl Fn(String) -> reqwest::RequestBuilder,
+) -> Result<Vec<T>, ForgeError> {
+    let mut all = Vec::new();
+    let mut url = Some(first_url);
+    for _ in 0..MAX_PAGES {
+        let Some(current) = url.take() else {
+            break;
+        };
+        let response = send_with_retry(|| build(current.clone())).await?;
+        let next = next_link(
+            response
+                .headers()
+                .get(header::LINK)
+                .and_then(|v| v.to_str().ok()),
+        );
+        let chunk: Vec<T> = response.json().await?;
+        all.extend(chunk);
+        url = next;
+    }
+    Ok(all)
+}
+
+/// Walk Forgejo/Gitea's numbered `page`/`limit` endpoints until exhaustion.
+pub async fn collect_offset_pages<T: DeserializeOwned>(
+    base_url: &str,
+    limit: usize,
+    build: impl Fn(String) -> reqwest::RequestBuilder,
+) -> Result<Vec<T>, ForgeError> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let url = page_url(base_url, page, limit);
+        let response = send_with_retry(|| build(url.clone())).await?;
+        let total = response
+            .headers()
+            .get("x-total-count")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<usize>().ok());
+        let chunk: Vec<T> = response.json().await?;
+        let count = chunk.len();
+        all.extend(chunk);
+        if count < limit || total.is_some_and(|total| all.len() >= total) {
+            break;
+        }
+    }
+    Ok(all)
+}
+
 /// Normalize a host entered by the user (strip scheme and trailing slash).
 pub fn normalize_host(host: &str, default_host: &str) -> String {
     let trimmed = host.trim().trim_end_matches('/');
@@ -223,5 +416,71 @@ mod tests {
         assert_eq!(split_repo("owner/repo").unwrap(), ("owner", "repo"));
         assert!(split_repo("no-slash").is_err());
         assert!(split_repo("a/b/c").is_err());
+    }
+
+    #[test]
+    fn parses_github_link_next() {
+        let header = "<https://api.github.com/user/repos?page=3>; rel=\"next\", \
+                      <https://api.github.com/user/repos?page=9>; rel=\"last\"";
+        assert_eq!(
+            next_link(Some(header)),
+            Some("https://api.github.com/user/repos?page=3".into())
+        );
+        assert_eq!(
+            next_link(Some("<https://example.test/?p=2>; rel=\"last\"")),
+            None
+        );
+        assert_eq!(next_link(None), None);
+        assert_eq!(next_link(Some("garbage")), None);
+    }
+
+    #[test]
+    fn retry_delay_honors_headers_and_caps_wait() {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(header::RETRY_AFTER, header::HeaderValue::from_static("7"));
+        assert_eq!(retry_delay(&headers, 0), Duration::from_secs(7));
+
+        headers.insert(
+            header::RETRY_AFTER,
+            header::HeaderValue::from_static("9999"),
+        );
+        assert_eq!(retry_delay(&headers, 0), MAX_RETRY_DELAY);
+
+        let mut reset = header::HeaderMap::new();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        reset.insert(
+            "x-ratelimit-reset",
+            header::HeaderValue::from_str(&(now + 7).to_string()).unwrap(),
+        );
+        assert!(retry_delay(&reset, 0) >= Duration::from_secs(6));
+        reset.insert(
+            "x-ratelimit-reset",
+            header::HeaderValue::from_str(&(now + 45).to_string()).unwrap(),
+        );
+        assert_eq!(retry_delay(&reset, 0), MAX_RETRY_DELAY);
+
+        assert_eq!(
+            retry_delay(&header::HeaderMap::new(), 0),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            retry_delay(&header::HeaderMap::new(), 2),
+            Duration::from_millis(2000)
+        );
+    }
+
+    #[test]
+    fn page_url_handles_existing_query() {
+        assert_eq!(
+            page_url("https://forge/api/v1/user/repos", 2, 50),
+            "https://forge/api/v1/user/repos?page=2&limit=50"
+        );
+        assert_eq!(
+            page_url("https://forge/api/v1/user/repos?sort=updated", 2, 50),
+            "https://forge/api/v1/user/repos?sort=updated&page=2&limit=50"
+        );
     }
 }
