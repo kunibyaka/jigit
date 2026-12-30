@@ -708,6 +708,7 @@ impl JigitApp {
                 .unwrap_or_default()
         };
         Some(super::markdown::RepoLinkContext {
+            account_id: account.id.clone(),
             full_name: selection.full_name.clone(),
             branch,
             web_base: account.web_base(),

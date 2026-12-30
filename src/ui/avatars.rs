@@ -90,7 +90,38 @@ impl AvatarCache {
 impl JigitApp {
     /// Request any remote image (avatar or Markdown image) once.
     pub fn ensure_image(&mut self, url: Option<&str>) {
-        self.ensure_avatar(url);
+        self.ensure_image_for(url, None);
+    }
+
+    /// Request a Markdown image, authenticating against `account_id` when the
+    /// image belongs to a repository rendered by that account.
+    pub fn ensure_image_for(&mut self, url: Option<&str>, account_id: Option<&str>) {
+        let Some(url) = url.map(str::trim).filter(|url| !url.is_empty()) else {
+            return;
+        };
+        if self.avatars.entries.contains_key(url) {
+            self.avatars.touch(url);
+            return;
+        }
+        let account = account_id.and_then(|id| {
+            self.all_accounts()
+                .into_iter()
+                .find(|account| account.id == id && !self.is_demo(&account.id))
+        });
+        let frame = self.avatars.frame;
+        self.avatars.entries.insert(
+            url.to_owned(),
+            CachedImage {
+                entry: ImageEntry::Loading,
+                last_used_frame: frame,
+            },
+        );
+        self.avatars.order.push_back(url.to_owned());
+        self.avatars.evict();
+        self.worker.send(Command::LoadAvatar {
+            url: url.to_owned(),
+            account,
+        });
     }
 
     pub fn image_texture(&mut self, url: Option<&str>) -> Option<TextureHandle> {
@@ -127,6 +158,7 @@ impl JigitApp {
         self.avatars.evict();
         self.worker.send(Command::LoadAvatar {
             url: url.to_owned(),
+            account: None,
         });
     }
 

@@ -33,6 +33,7 @@ async fn worker_fetches_avatar_bytes() {
     let worker = Worker::spawn(ForgeRegistry::with_defaults());
     worker.send(Command::LoadAvatar {
         url: format!("http://{addr}/avatar.png"),
+        account: None,
     });
     let mut result = None;
     for _ in 0..150 {

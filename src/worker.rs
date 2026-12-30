@@ -229,6 +229,7 @@ pub enum Command {
     },
     LoadAvatar {
         url: String,
+        account: Option<Account>,
     },
     GithubDeviceLogin {
         client_id: String,
@@ -1702,9 +1703,18 @@ async fn handle_command(
                 result: result.map_err(|e| e.to_string()),
             }
         }
-        Command::LoadAvatar { url } => {
+        Command::LoadAvatar { url, account } => {
             let result = async {
-                let response = send_with_retry(|| http.get(url.clone())).await?;
+                let response = if let Some(account) = account.as_ref() {
+                    let token = token_for(tokens, &account.id).await?;
+                    let adapter = registry.adapter_for(&account.forge)?;
+                    send_with_retry(|| {
+                        crate::forge::with_auth(http.get(url.clone()), &token, adapter.as_ref())
+                    })
+                    .await?
+                } else {
+                    send_with_retry(|| http.get(url.clone())).await?
+                };
                 let bytes = response.bytes().await?;
                 if bytes.len() > 4 * 1024 * 1024 {
                     return Err(ForgeError::Unsupported(

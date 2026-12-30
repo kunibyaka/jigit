@@ -21,6 +21,7 @@ const BODY_SIZE: f32 = 14.0;
 /// in-app navigation instead of opening a browser tab.
 #[derive(Clone)]
 pub struct RepoLinkContext {
+    pub account_id: String,
     pub full_name: String,
     pub branch: String,
     pub web_base: String,
@@ -329,6 +330,7 @@ struct InlineImage {
     url: String,
     target: LinkTarget,
     alt: String,
+    account_id: Option<String>,
 }
 
 fn inline_format(p: &Palette, style: &InlineStyle, code: bool) -> TextFormat {
@@ -549,6 +551,7 @@ fn collect_inline(
                     url,
                     target,
                     alt: alt.trim().to_owned(),
+                    account_id: repo.map(|context| context.account_id.clone()),
                 });
                 index = end + 1;
             }
@@ -654,7 +657,12 @@ fn collect_inline(
                         .link
                         .clone()
                         .unwrap_or_else(|| LinkTarget::External(url.clone()));
-                    images.push(InlineImage { url, target, alt });
+                    images.push(InlineImage {
+                        url,
+                        target,
+                        alt,
+                        account_id: repo.map(|context| context.account_id.clone()),
+                    });
                 }
                 index += 1;
             }
@@ -784,10 +792,16 @@ fn render_inline_job_ex(
 }
 
 fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImage) {
-    let InlineImage { url, target, alt } = image;
+    let InlineImage {
+        url,
+        target,
+        alt,
+        account_id,
+    } = image;
     let target_hint = target.tooltip().unwrap_or_else(|| url.clone());
-    app.ensure_image(Some(url));
-    if let Some(texture) = app.image_texture(Some(url)) {
+    let url = url.clone();
+    app.ensure_image_for(Some(&url), account_id.as_deref());
+    if let Some(texture) = app.image_texture(Some(url.as_str())) {
         let natural = texture.resolution_vec2();
         let max_width = (ui.available_width() - 16.0).max(80.0);
         let max_height = 480.0;
@@ -809,7 +823,7 @@ fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImag
             open_link_target(app, target);
         }
     } else {
-        let loading = app.image_loading(url);
+        let loading = app.image_loading(url.as_str());
         let label = match (alt.is_empty(), loading) {
             (true, true) => "loading image…".to_owned(),
             (true, false) => "image".to_owned(),
@@ -1341,6 +1355,7 @@ mod tests {
 
     fn repo_context() -> RepoLinkContext {
         RepoLinkContext {
+            account_id: "github:github.com:test".into(),
             full_name: "acme/relay".into(),
             branch: "main".into(),
             web_base: "https://github.com".into(),
@@ -1401,6 +1416,7 @@ mod tests {
     #[test]
     fn resolves_nested_markdown_and_codeberg_links() {
         let repo = RepoLinkContext {
+            account_id: "github:github.com:test".into(),
             full_name: "acme/relay".into(),
             branch: "main".into(),
             web_base: "https://codeberg.org".into(),
