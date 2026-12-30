@@ -525,90 +525,102 @@ fn profile_card(
     egui::Frame::default()
         .fill(p.panel)
         .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(16, 16))
+        .corner_radius(12.0)
         .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(256.0), egui::Sense::hover());
-                super::avatars::paint_avatar(
-                    ui,
-                    rect,
-                    p,
-                    &account.initials(),
-                    &account.forge,
-                    avatar_texture,
-                    28.0,
-                    86.0,
-                );
-                let _ = ui.painter().rect_stroke(
-                    rect.expand(4.0),
-                    32.0,
-                    egui::Stroke::new(2.0, p.brand),
-                    egui::StrokeKind::Outside,
-                );
-                ui.add_space(14.0);
-                ui.label(
-                    RichText::new(
-                        profile
-                            .and_then(|profile| profile.name.clone())
-                            .filter(|name| !name.trim().is_empty())
-                            .unwrap_or_else(|| account.label()),
-                    )
-                    .size(21.0)
-                    .strong()
-                    .color(p.text),
-                );
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("@{}", account.username)).color(p.muted));
-                    ui.label(RichText::new("·").color(p.muted));
-                    ui.label(RichText::new(account.forge.as_str()).color(p.muted));
+            ui.set_width(ui.available_width());
+            let cover_width = ui.available_width();
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(cover_width, cover_width), egui::Sense::hover());
+            super::avatars::paint_avatar_with_corners(
+                ui,
+                rect,
+                p,
+                &account.initials(),
+                &account.forge,
+                avatar_texture,
+                egui::CornerRadius {
+                    nw: 11,
+                    ne: 11,
+                    sw: 0,
+                    se: 0,
+                },
+                cover_width * 0.28,
+            );
+            ui.add_space(12.0);
+            egui::Frame::default()
+                .inner_margin(egui::Margin::symmetric(16, 0))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(
+                                profile
+                                    .and_then(|profile| profile.name.clone())
+                                    .filter(|name| !name.trim().is_empty())
+                                    .unwrap_or_else(|| account.label()),
+                            )
+                            .size(21.0)
+                            .strong()
+                            .color(p.text),
+                        );
+                        ui.horizontal(|ui| {
+                            // Center the handle and forge line inside the
+                            // narrow profile column.
+                            let line_width = 150.0;
+                            ui.add_space(((ui.available_width() - line_width) / 2.0).max(0.0));
+                            ui.label(
+                                RichText::new(format!("@{}", account.username)).color(p.muted),
+                            );
+                            ui.label(RichText::new("·").color(p.muted));
+                            ui.label(RichText::new(account.forge.as_str()).color(p.muted));
+                        });
+                    });
+                    ui.add_space(10.0);
+                    if let Some(bio) = profile
+                        .and_then(|profile| profile.bio.as_deref())
+                        .filter(|bio| !bio.trim().is_empty())
+                    {
+                        super::markdown::render_markdown(app, ui, p, bio);
+                        ui.add_space(8.0);
+                    }
+                    ui.separator();
+                    ui.add_space(6.0);
+                    if let Some(profile) = profile {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} followers", profile.followers))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                            ui.label(RichText::new("·").small().color(p.muted));
+                            ui.label(
+                                RichText::new(format!("{} following", profile.following))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                            ui.label(RichText::new("·").small().color(p.muted));
+                            ui.label(
+                                RichText::new(format!("{} repositories", profile.public_repos))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        link_button(ui, p, "Open profile on forge", &profile.html_url);
+                        if let Some(created) = profile.created_at {
+                            ui.label(
+                                RichText::new(format!("Joined {}", created.format("%b %d, %Y")))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(format!("Host: {}", account.host))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
                 });
-            });
-            ui.add_space(10.0);
-            if let Some(bio) = profile
-                .and_then(|profile| profile.bio.as_deref())
-                .filter(|bio| !bio.trim().is_empty())
-            {
-                super::markdown::render_markdown(app, ui, p, bio);
-                ui.add_space(8.0);
-            }
-            ui.separator();
-            ui.add_space(6.0);
-            if let Some(profile) = profile {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} followers", profile.followers))
-                            .small()
-                            .color(p.muted),
-                    );
-                    ui.label(RichText::new("·").small().color(p.muted));
-                    ui.label(
-                        RichText::new(format!("{} following", profile.following))
-                            .small()
-                            .color(p.muted),
-                    );
-                    ui.label(RichText::new("·").small().color(p.muted));
-                    ui.label(
-                        RichText::new(format!("{} repositories", profile.public_repos))
-                            .small()
-                            .color(p.muted),
-                    );
-                });
-                ui.add_space(6.0);
-                link_button(ui, p, "Open profile on forge", &profile.html_url);
-                if let Some(created) = profile.created_at {
-                    ui.label(
-                        RichText::new(format!("Joined {}", created.format("%b %d, %Y")))
-                            .small()
-                            .color(p.muted),
-                    );
-                }
-            } else {
-                ui.label(
-                    RichText::new(format!("Host: {}", account.host))
-                        .small()
-                        .color(p.muted),
-                );
-            }
+            ui.add_space(16.0);
         });
 }

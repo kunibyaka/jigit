@@ -17,6 +17,7 @@ pub mod widgets;
 use crate::demo;
 use crate::forge::ForgeRegistry;
 use crate::model::{Account, ForgeCapabilities, ForgeKind, Notification, Repo, Workspace};
+use crate::shortcuts::{self, ShortcutAction};
 use crate::storage::{AppConfig, TrackedRepo};
 use crate::theme::{self, Palette, ThemeMode};
 use crate::worker::{Command, Event, Worker};
@@ -113,6 +114,7 @@ pub struct JigitApp {
     pub repository_view: repository::RepositoryState,
     pub dashboard_profile: users::ProfileSlot,
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
+    pub settings: settings::SettingsState,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
@@ -161,6 +163,7 @@ impl JigitApp {
             repository_view: repository::RepositoryState::default(),
             dashboard_profile: users::ProfileSlot::default(),
             dashboard_overviews: HashMap::new(),
+            settings: settings::SettingsState::default(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
@@ -443,6 +446,10 @@ impl JigitApp {
     pub fn set_view(&mut self, view: View) {
         if self.view != view {
             self.view = view;
+            if view != View::Settings {
+                self.settings.capturing = None;
+                self.settings.error = None;
+            }
             self.persist_ui_prefs();
         }
     }
@@ -477,39 +484,80 @@ impl JigitApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        for (key, view) in [
-            (Key::Num1, View::Dashboard),
-            (Key::Num2, View::Repositories),
-            (Key::Num3, View::Issues),
-            (Key::Num4, View::PullRequests),
-            (Key::Num5, View::Notifications),
-            (Key::Num6, View::LastUpdates),
-            (Key::Comma, View::Settings),
-        ] {
-            let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
-            if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
-                self.set_view(view);
+        if self.settings.capturing.is_some() {
+            return;
+        }
+        let typing = ctx.egui_wants_keyboard_input();
+        let bindings = self.config.keybindings.clone();
+        let mut triggered = Vec::new();
+        for action in ShortcutAction::ALL {
+            let Some(chord) = shortcuts::parse_binding(bindings.binding(action)) else {
+                continue;
+            };
+            if typing && chord.conflicts_with_text_editing() {
+                continue;
+            }
+            if shortcuts::consume_chord(ctx, chord) {
+                triggered.push(action);
             }
         }
-        if ctx.input_mut(|input| {
-            input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::R))
-                || input.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::F5))
-        }) {
-            self.refresh_all();
+        for action in triggered {
+            self.run_shortcut(action, ctx);
         }
-        if ctx.input_mut(|input| {
-            input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F))
-        }) {
-            self.focus_search = true;
+    }
+
+    fn run_shortcut(&mut self, action: ShortcutAction, ctx: &egui::Context) {
+        match action {
+            ShortcutAction::Dashboard => self.set_view(View::Dashboard),
+            ShortcutAction::Repositories => self.set_view(View::Repositories),
+            ShortcutAction::Issues => self.set_view(View::Issues),
+            ShortcutAction::PullRequests => self.set_view(View::PullRequests),
+            ShortcutAction::Notifications => self.set_view(View::Notifications),
+            ShortcutAction::LastUpdates => self.set_view(View::LastUpdates),
+            ShortcutAction::Settings => self.set_view(View::Settings),
+            ShortcutAction::Refresh => self.refresh_all(),
+            ShortcutAction::Search => self.focus_search = true,
+            ShortcutAction::CopyRepoLink => self.copy_repository_link(ctx),
+            ShortcutAction::Back => self.go_back(),
         }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|input| input.key_pressed(Key::Escape)) {
-            if self.view == View::Repository {
-                self.set_view(View::Repositories);
-            } else if !self.search.is_empty() {
-                self.search.clear();
-                self.persist_ui_prefs();
+    }
+
+    pub fn go_back(&mut self) {
+        if self.view == View::Repository {
+            if self.go_back_in_repository() {
+                return;
             }
+            self.set_view(View::Repositories);
+            return;
+        }
+        if !self.search.is_empty() {
+            self.search.clear();
+            self.persist_ui_prefs();
+        }
+    }
+
+    pub fn current_repository_url(&self) -> Option<String> {
+        if self.view != View::Repository {
+            return None;
+        }
+        let selection = self.repository_view.selection.as_ref()?;
+        if let Some(repo) = self.find_repo(&selection.account_id, &selection.full_name) {
+            return Some(repo.html_url);
+        }
+        let account = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)?;
+        Some(format!("{}/{}", account.web_base(), selection.full_name))
+    }
+
+    pub fn copy_repository_link(&mut self, ctx: &egui::Context) {
+        match self.current_repository_url() {
+            Some(url) => {
+                ctx.copy_text(url.clone());
+                self.set_status(format!("Repository link copied: {url}"), false);
+            }
+            None => self.set_status("Open a repository to copy its link.", false),
         }
     }
 

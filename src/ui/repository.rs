@@ -49,6 +49,18 @@ pub enum RepoPageTab {
     Activity,
 }
 
+impl RepoPageTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Code => "Code",
+            Self::Issues => "Issues",
+            Self::PullRequests => "Pull requests",
+            Self::Releases => "Releases",
+            Self::Activity => "Commits",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RepoBrowserState {
     pub repo_key: Option<String>,
@@ -353,6 +365,35 @@ impl JigitApp {
         self.repository_view.browser.error = None;
         self.repository_view.browser.loading = false;
         self.clear_repo_file();
+    }
+
+    /// Contextual Back action inside a repository: close commit diffs and
+    /// files, walk up directories/tabs, and leave the repository last.
+    /// Returns false when already at the Code root (caller should go to the
+    /// repository list).
+    pub fn go_back_in_repository(&mut self) -> bool {
+        if self.repository_view.commit_detail.is_some() {
+            self.close_commit_detail();
+            return true;
+        }
+        if self.repository_view.browser.file_path.is_some() {
+            self.clear_repo_file();
+            return true;
+        }
+        if !self.repository_view.browser.path.is_empty() {
+            let path = self.repository_view.browser.path.clone();
+            let parent = path
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_owned())
+                .unwrap_or_default();
+            self.open_repo_path(parent);
+            return true;
+        }
+        if self.repository_view.page_tab != RepoPageTab::Code {
+            self.repository_view.page_tab = RepoPageTab::Code;
+            return true;
+        }
+        false
     }
 
     fn clear_repo_file(&mut self) {
@@ -1769,9 +1810,23 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
 
     // Repository header.
+    let repository_link = repo
+        .as_ref()
+        .map(|repo| repo.html_url.clone())
+        .or_else(|| app.current_repository_url());
+    let copy_hint = format!(
+        "Copy repository link ({})",
+        app.config
+            .keybindings
+            .binding(crate::shortcuts::ShortcutAction::CopyRepoLink)
+    );
     ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "Back")).clicked() {
-            app.set_view(super::View::Repositories);
+        if ui
+            .add(subtle_button(p, "< Back"))
+            .on_hover_text("Go back inside the repository or return to the repository list")
+            .clicked()
+        {
+            app.go_back();
         }
         ui.add_space(4.0);
         let forge = app.forge_for(&selection.account_id);
@@ -1811,6 +1866,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.toggle_tracked(&selection.account_id, &selection.full_name);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(url) = &repository_link
+                && ui
+                    .add(subtle_button(p, "Copy link"))
+                    .on_hover_text(&copy_hint)
+                    .clicked()
+            {
+                ui.ctx().copy_text(url.clone());
+                app.set_status(format!("Repository link copied: {url}"), false);
+            }
             if let Some(repo) = &repo {
                 link_button(ui, p, "Open on forge", &repo.html_url);
             }
@@ -2140,7 +2204,7 @@ fn commit_avatar(
 
 fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_path: &str) {
     ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "Back to files")).clicked() {
+        if ui.add(subtle_button(p, "< Back to files")).clicked() {
             app.close_repo_file();
         }
         ui.label(RichText::new(file_path).strong().color(p.text));
@@ -2731,8 +2795,13 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let short: String = sha.chars().take(7).collect();
     let mut go_back = false;
     let mut retry = false;
+    let previous_tab = app.repository_view.page_tab.label();
     ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "Back to repository")).clicked() {
+        if ui
+            .add(subtle_button(p, format!("< Back to {previous_tab}")))
+            .on_hover_text("Return to the previous repository view")
+            .clicked()
+        {
             go_back = true;
         }
         ui.label(RichText::new("Commit").size(18.0).strong().color(p.text));
@@ -3013,30 +3082,58 @@ fn language_bar(ui: &mut egui::Ui, p: &Palette, languages: &[LanguageStat]) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 5.0, p.border);
-    let mut x = rect.left();
-    for (index, language) in languages.iter().enumerate() {
-        if x >= rect.right() {
-            break;
+    let mut widths: Vec<f32> = languages
+        .iter()
+        .map(|language| width * language.bytes as f32 / total as f32)
+        .collect();
+    // Keep every language visible (so the final rounded cap is always drawn),
+    // taking the extra pixels proportionally from the wider segments.
+    let min_width = 2.0_f32;
+    if languages.len() as f32 * min_width <= width {
+        let mut deficit = 0.0_f32;
+        for segment in &mut widths {
+            if *segment > 0.0 && *segment < min_width {
+                deficit += min_width - *segment;
+                *segment = min_width;
+            }
         }
-        let share = language.bytes as f32 / total as f32;
-        let segment_width = (width * share).max(1.0).min(rect.right() - x);
+        let surplus: f32 = widths
+            .iter()
+            .map(|segment| (segment - min_width).max(0.0))
+            .sum();
+        if deficit > 0.0 && surplus > 0.0 {
+            for segment in &mut widths {
+                let flexible = (*segment - min_width).max(0.0);
+                *segment -= deficit * flexible / surplus;
+            }
+        }
+    }
+    let mut x = rect.left();
+    for (index, (language, segment_width)) in languages.iter().zip(widths.iter()).enumerate() {
         let first = index == 0;
         let last = index + 1 == languages.len();
+        let end_x = if last {
+            rect.right()
+        } else {
+            (x + segment_width).min(rect.right())
+        };
         let corner = egui::CornerRadius {
             nw: if first { 5 } else { 0 },
             sw: if first { 5 } else { 0 },
             ne: if last { 5 } else { 0 },
             se: if last { 5 } else { 0 },
         };
-        painter.rect_filled(
-            egui::Rect::from_min_size(
-                egui::pos2(x, rect.top()),
-                egui::vec2(segment_width, rect.height()),
-            ),
-            corner,
-            p.language_color(&language.name),
-        );
-        x += segment_width;
+        if end_x > x {
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x, rect.top()),
+                    egui::pos2(end_x, rect.bottom()),
+                ),
+                corner,
+                p.language_color(&language.name),
+            );
+        }
+        x = end_x;
     }
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {

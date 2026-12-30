@@ -49,15 +49,19 @@ palettes (see [DESIGN.md](DESIGN.md)).
   clicking. Bios, descriptions, and READMEs render Markdown (headings, links,
   code, lists, quotes, remote raster images, and SVG badges), and loading
   states use skeletons, spinners, and an animated top progress bar.
-- **Five built-in themes.** Open **Settings** in the sidebar (**Ctrl+,**) to
-  switch between Fjord Light, Fjord Dark, Midnight, Nord, and Orchid. Each
-  theme ships a full palette (surfaces, accent, borders, status colors) shown
-  as a live preview card, and the choice is saved automatically.
-- **Profile-style dashboard.** With an active account the main page shows a
-  large 256×256 avatar as the centrepiece of its profile card, beside a
-  greeting, summary tiles, repositories, and the yearly activity heatmap.
-  With **All accounts** it becomes an aggregated dashboard with every account
-  card, all repositories from all accounts, and combined activity.
+- **Settings: themes and keybindings.** Open **Settings** in the sidebar
+  (**Ctrl+,**) to switch between Fjord Light, Fjord Dark, Midnight, Nord, and
+  Orchid. Each theme ships a full palette (surfaces, accent, borders, status
+  colors) shown as a live preview card, and the choice is saved
+  automatically. Every keyboard shortcut can be rebound in Settings by
+  clicking **Change** and pressing a new combination, with conflict detection,
+  per-shortcut reset, and **Reset all to defaults**.
+- **Profile-style dashboard.** With an active account the main page shows an
+  edge-to-edge avatar cover at the top of the profile card (no outline; it
+  reaches the card edges and blends into the card like a built-in cover),
+  beside a greeting, summary tiles, repositories, and the yearly activity
+  heatmap. With **All accounts** it becomes an aggregated dashboard with every
+  account card, all repositories from all accounts, and combined activity.
 - **Codeberg-style repository page.** Every repository opens with large
   underline tabs for **Code**, **Issues**, **Pull requests**, **Releases**,
   and **Commits**, plus a language bar showing each language's percentage of
@@ -68,7 +72,11 @@ palettes (see [DESIGN.md](DESIGN.md)).
   timestamp on hover) beside size and actions. Clicking a file opens an
   in-app file reader with line numbers, horizontal scrolling, copy, and an
   **Open on forge** fallback for binary or oversized files, so browsing text
-  files does not require a browser.
+  files does not require a browser. A contextual **< Back** button in the
+  repository header walks back through commit diffs, file viewers, parent
+  directories, and repository tabs before returning to the repository list;
+  **Copy link** (or `Ctrl+Shift+C`) copies the current repository URL to the
+  clipboard.
 - **In-app commit history and diff viewer.** The **Commits** tab lists the
   repository history with author avatars, short SHAs, messages, and dates,
   loading further pages with **Load more commits** until the full history is
@@ -122,17 +130,22 @@ fallback file in a custom directory (useful for portable installs and tests).
 
 ### Keyboard shortcuts
 
-| Shortcut | Action |
+The table lists the default bindings; every one of them can be changed in
+**Settings → Keyboard shortcuts** (conflicts are rejected, individual bindings
+or all defaults can be restored).
+
+| Default shortcut | Action |
 | --- | --- |
 | `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates |
-| `Ctrl+,` | Open Settings and theme selection |
-| `Ctrl+R` or `F5` | Refresh all connected accounts |
+| `Ctrl+,` | Open Settings |
+| `Ctrl+R` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
-| `Esc` | Go back from a repository or clear the search |
+| `Ctrl+Shift+C` | Copy the current repository link |
+| `Esc` | Go back inside a repository / clear the search |
 
-Creating issues/PRs uses **New** in the top bar; themes live under
-**Settings** and account management is under **Manage accounts** at the bottom
-of the sidebar.
+Creating issues/PRs uses **New** in the top bar; themes and keybindings live
+under **Settings**, and account management is under **Manage accounts** at the
+bottom of the sidebar.
 
 ## Adding an account
 
@@ -223,6 +236,7 @@ or tracked repositories.
 - [x] Pull request reviews (approve/request changes/comment) with inline line comments
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
+- [x] Remappable shortcuts in Settings, copy-repository-link hotkey, and contextual repository Back navigation
 - [x] Repository sorting, forge-wide public repository search, and user profiles with daily activity heatmap
 - [x] Codeberg-style redesign: onboarding, clickable account switcher, profile dashboard
 - [x] Repository code page with branches, files, README, releases, and commit activity

@@ -5,6 +5,7 @@
 //! `0600` file fallback for headless or misconfigured environments.
 
 use crate::model::Account;
+use crate::shortcuts::KeyBindings;
 use crate::theme::ThemeMode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -32,6 +33,8 @@ pub struct AppConfig {
     pub accounts: Vec<Account>,
     #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub keybindings: KeyBindings,
     #[serde(default)]
     pub demo_enabled: bool,
     #[serde(default)]
@@ -96,10 +99,12 @@ fn default_repo_sort() -> String {
 impl AppConfig {
     pub fn load() -> Self {
         let path = config_path();
-        fs::read_to_string(&path)
+        let mut config: Self = fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        config.keybindings.normalize();
+        config
     }
 
     pub fn save(&self) -> Result<(), StorageError> {
@@ -229,9 +234,15 @@ mod tests {
             "codeberg.org".into(),
             user,
         );
+        let mut keybindings = KeyBindings::default();
+        keybindings.set(
+            crate::shortcuts::ShortcutAction::Search,
+            "Ctrl+Shift+F".into(),
+        );
         let config = AppConfig {
             accounts: vec![account.clone()],
             theme: ThemeMode::Dark,
+            keybindings,
             demo_enabled: true,
             ui: UiPrefs {
                 view: "notifications".into(),
@@ -252,6 +263,12 @@ mod tests {
         assert_eq!(decoded.accounts.len(), 1);
         assert_eq!(decoded.accounts[0].id, account.id);
         assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert_eq!(
+            decoded
+                .keybindings
+                .binding(crate::shortcuts::ShortcutAction::Search),
+            "Ctrl+Shift+F"
+        );
         assert_eq!(decoded.ui.view, "notifications");
         assert_eq!(decoded.ui.repo_filter.as_deref(), Some("codeberg"));
         assert_eq!(decoded.ui.repo_sort, "stars");
@@ -274,5 +291,11 @@ mod tests {
         assert!(config.ui.notification_forge.is_none());
         assert!(config.ui.active_account.is_none());
         assert!(config.ui.tracked_repos.is_empty());
+        assert_eq!(
+            config
+                .keybindings
+                .binding(crate::shortcuts::ShortcutAction::CopyRepoLink),
+            "Ctrl+Shift+C"
+        );
     }
 }

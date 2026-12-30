@@ -270,6 +270,10 @@ fn all_views_render_with_demo_data() {
 
     // Repository detail with demo issues and pull requests.
     h.state_mut().open_repository(&account_id, "acme/relay");
+    assert_eq!(
+        h.state().current_repository_url().as_deref(),
+        Some("https://github.com/acme/relay")
+    );
     h.run();
     let repository_img = h.render().expect("render repository code page");
     maybe_save(&repository_img, "repository.png");

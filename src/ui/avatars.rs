@@ -199,10 +199,35 @@ pub fn paint_avatar(
     corner: f32,
     font_size: f32,
 ) {
+    paint_avatar_with_corners(
+        ui,
+        rect,
+        p,
+        initials,
+        forge,
+        texture,
+        CornerRadius::same(corner as u8),
+        font_size,
+    );
+}
+
+/// Paint an avatar with independent corner radii (for edge-to-edge cover
+/// images whose top corners match the card and bottom corners stay square).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_avatar_with_corners(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    p: &Palette,
+    initials: &str,
+    forge: &ForgeKind,
+    texture: Option<&TextureHandle>,
+    corner: CornerRadius,
+    font_size: f32,
+) {
     if let Some(texture) = texture {
         let shape = egui::epaint::RectShape::new(
             rect,
-            CornerRadius::same(corner as u8),
+            corner,
             egui::Color32::WHITE,
             egui::Stroke::NONE,
             egui::StrokeKind::Inside,
@@ -215,8 +240,14 @@ pub fn paint_avatar(
     } else {
         let painter = ui.painter();
         painter.rect_filled(rect, corner, p.forge_dot(forge));
+        let panel_luma =
+            0.299 * p.panel.r() as f32 + 0.587 * p.panel.g() as f32 + 0.114 * p.panel.b() as f32;
         let color = if forge.as_str() == ForgeKind::GITHUB {
-            p.sidebar_text
+            if panel_luma > 128.0 {
+                p.on_brand
+            } else {
+                p.sidebar_text
+            }
         } else {
             p.on_brand
         };

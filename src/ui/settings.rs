@@ -1,9 +1,16 @@
 //! Settings page: appearance and theme selection.
 
 use super::JigitApp;
-use super::widgets::{badge, card, section_title};
+use super::widgets::{badge, card, section_title, status_line};
+use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Palette, ThemeMode, primary_button, subtle_button};
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
+
+#[derive(Default)]
+pub struct SettingsState {
+    pub capturing: Option<ShortcutAction>,
+    pub error: Option<String>,
+}
 
 impl JigitApp {
     pub fn set_theme(&mut self, theme: ThemeMode) {
@@ -101,37 +108,126 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     });
     ui.add_space(18.0);
 
-    section_title(ui, p, "Keyboard", Some("quick navigation"));
+    if let Some(action) = app.settings.capturing
+        && let Some(chord) = shortcuts::capture_chord(ui.ctx())
+    {
+        let binding = chord.format();
+        if let Some(other) = app.config.keybindings.conflict(action, &binding) {
+            app.settings.error = Some(format!(
+                "{binding} is already assigned to {}.",
+                other.label()
+            ));
+        } else {
+            app.config.keybindings.set(action, binding.clone());
+            app.settings.capturing = None;
+            app.settings.error = None;
+            app.save_config();
+            app.set_status(format!("{} is now {binding}.", action.label()), false);
+        }
+    }
+
+    section_title(
+        ui,
+        p,
+        "Keyboard shortcuts",
+        Some("click Change, then press the new combination"),
+    );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.add(subtle_button(p, "Reset all to defaults")).clicked() {
+            app.config.keybindings.reset_all();
+            app.settings.capturing = None;
+            app.settings.error = None;
+            app.save_config();
+            app.set_status("Keyboard shortcuts reset to defaults.", false);
+        }
+        ui.label(
+            RichText::new("Esc can be bound too; use Cancel to stop recording.")
+                .small()
+                .color(p.muted),
+        );
+    });
+    if let Some(action) = app.settings.capturing {
+        ui.add_space(8.0);
+        let mut cancel = false;
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Press a key combination for \"{}\"…",
+                        action.label()
+                    ))
+                    .strong()
+                    .color(p.brand_strong),
+                );
+                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            app.settings.capturing = None;
+            app.settings.error = None;
+        }
+    }
+    if let Some(error) = app.settings.error.clone() {
+        ui.add_space(6.0);
+        status_line(ui, p, &error, true);
+    }
     ui.add_space(8.0);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
-        for (keys, action) in [
-            (
-                "Ctrl+1 … Ctrl+6",
-                "Dashboard, Repositories, Issues, Pull requests, Notifications, Last updates",
-            ),
-            ("Ctrl+,", "Settings"),
-            ("Ctrl+R / F5", "Refresh all connected accounts"),
-            ("Ctrl+F", "Focus search"),
-            ("Esc", "Go back or clear search"),
-        ] {
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(130.0, 20.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(130.0);
-                        ui.label(
-                            RichText::new(keys)
-                                .monospace()
-                                .small()
-                                .color(p.brand_strong),
-                        );
-                    },
-                );
-                ui.label(RichText::new(action).small().color(p.muted));
+        egui::Grid::new("shortcut_grid")
+            .num_columns(3)
+            .spacing([16.0, 10.0])
+            .show(ui, |ui| {
+                for action in ShortcutAction::ALL {
+                    let capturing = app.settings.capturing == Some(action);
+                    ui.label(RichText::new(action.label()).small().color(p.text));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(170.0, 22.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(170.0);
+                            if capturing {
+                                ui.label(
+                                    RichText::new("Press keys…")
+                                        .monospace()
+                                        .small()
+                                        .color(p.brand_strong),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(app.config.keybindings.binding(action))
+                                        .monospace()
+                                        .small()
+                                        .color(p.brand_strong),
+                                );
+                            }
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        if capturing {
+                            if ui.add(subtle_button(p, "Cancel")).clicked() {
+                                app.settings.capturing = None;
+                                app.settings.error = None;
+                            }
+                        } else if ui.add(subtle_button(p, "Change")).clicked() {
+                            app.settings.capturing = Some(action);
+                            app.settings.error = None;
+                        }
+                        if !app.config.keybindings.is_default(action)
+                            && ui.add(subtle_button(p, "Reset")).clicked()
+                        {
+                            app.config.keybindings.reset_action(action);
+                            app.settings.capturing = None;
+                            app.settings.error = None;
+                            app.save_config();
+                        }
+                    });
+                    ui.end_row();
+                }
             });
-        }
     });
 }
 
