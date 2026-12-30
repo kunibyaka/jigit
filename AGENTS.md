@@ -1,6 +1,7 @@
 # AGENTS.md
 
-Instructions for AI agents and human contributors working in this repository.
+Instructions and reference notes for AI agents and human contributors working
+in this repository.
 
 ## Language
 
@@ -17,8 +18,8 @@ non-English text into tracked files.
    constants, not an exhaustive `enum`. New backends register with
    `ForgeRegistry` without editing existing adapters or views.
 3. **No blocking I/O on the GUI thread.** UI code sends `Command` values to
-   `worker.rs` and reacts to `Event` values. Network calls and keyring access
-   belong in the worker.
+   `worker.rs` and reacts to `Event` values. Network calls, streaming downloads
+   and keyring access belong in the worker.
 4. **Secrets stay out of config files.** Tokens go through `storage::TokenStore`.
    `accounts.json` holds only non-secret metadata.
 5. **Palette discipline.** Use `theme::Palette` for every color. Do not scatter
@@ -32,7 +33,7 @@ non-English text into tracked files.
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo build
+cargo build --release
 ```
 
 ## Scope for now
@@ -40,3 +41,152 @@ cargo build
 Implement only the **GitHub** and **Codeberg** adapters. Design interfaces so
 that generic Forgejo/Gitea, GitLab, or other backends can be added later, but
 do not add half-finished adapters ahead of the core features.
+
+## Running and configuration
+
+```bash
+cargo run --release
+```
+
+- `JIGIT_CONFIG_DIR=/some/folder` redirects `accounts.json` and the token
+  fallback file (`tokens.local.json`) to a custom directory. Used by portable
+  installs and tests.
+- `JIGIT_UI_SNAPSHOT_DIR=/some/folder` makes `tests/ui_smoke.rs` save PNG
+  previews of every view (no GPU required).
+- The first launch with no accounts and demo disabled shows the onboarding
+  screen; the built-in demo workspace works offline through `demo.rs`.
+- The GUI thread never performs network I/O. `worker.rs` runs commands as
+  independent tasks on a **single-threaded** Tokio runtime and wakes egui after
+  every event. Blocking keyring operations use Tokio's blocking pool. Large
+  release downloads use a separate HTTP client without a total-request timeout
+  and stream to disk (`tokio::fs`).
+
+## Accounts and authentication
+
+- Accounts are keyed by forge kind, host and username, so GitHub and
+  Codeberg/Forgejo (including custom hosts) coexist cleanly.
+- Tokens live in the OS keyring when available; otherwise in a `0600` fallback
+  file. They are never written to `accounts.json`.
+- **GitHub PAT:** classic PAT with `repo`, `read:user`, `notifications`
+  (`public_repo` instead of `repo` for public-only). Fine-grained PATs work for
+  repositories/issues/PRs, but GitHub's Notifications API rejects them; Jigit
+  syncs repositories and shows a clear warning via `notification_warning`.
+- **Codeberg PAT:** `read:user`, `read:repository`, `read:notification`, and
+  `write:issue` / `write:pull` for write actions.
+- **OAuth:** GitHub Device Authorization Flow; Forgejo/Codeberg Authorization
+  Code + PKCE with a loopback listener (default
+  `http://127.0.0.1:53682/callback`). Both require an OAuth app client ID you
+  register; no client secret is stored.
+
+## UI map
+
+- `src/ui/mod.rs` — shell, sidebar, top bar, onboarding, view routing,
+  account switching, global shortcuts, Vim mode, navigation history.
+- `src/ui/dashboard.rs` — active-account profile dashboard (edge-to-edge avatar
+  cover, repo stats, activity) and aggregated **All accounts** dashboard.
+- `src/ui/repos.rs` — repository list, sorting, local filtering, forge-wide
+  search; pasting a repository URL into search opens it directly in Jigit.
+- `src/ui/repository.rs` — repository page with **Code**, **Issues**,
+  **Pull requests**, **Releases** and **Commits** tabs, file reader, Markdown
+  README, language bar, commit count, commit history/diff viewer, issue/PR
+  filters and full detail pages, releases/downloads.
+- `src/ui/items.rs` — cross-repository Issues and Pull requests for tracked
+  repositories.
+- `src/ui/updates.rs` — **Last updates** for tracked repositories (metadata and
+  latest commit loaded from the forge API when not in the account workspace;
+  GitHub `pushed_at` is used instead of stale `updated_at`).
+- `src/ui/downloads.rs` — **Downloads** tab with active speed/progress, source
+  repository/release links, cancellation, retry, open file/folder, clear.
+- `src/ui/owner.rs` — user/organization profile page with public repositories;
+  opened from repository owner, commit authors, issue/PR authors and commenters.
+- `src/ui/settings.rs` — themes, remappable shortcuts, Vim mode.
+- `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
+  (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
+  used in the current frame are protected from eviction. Cache limits: 64
+  entries / 32 MiB, but visible entries may temporarily exceed the cap.
+- `src/ui/markdown.rs` — Markdown renderer built on `pulldown-cmark` +
+  `egui::LayoutJob`: wrapped rich text, inline code chips, nested/tight lists,
+  tables that fit width (with horizontal scroll fallback), task lists, quotes,
+  code blocks, images/SVG, clickable links. Relative and same-repository links
+  (including GitHub `/blob`/`/tree` and Codeberg `/src/branch`) navigate inside
+  Jigit. Markdown files opened in the file viewer render as rich text too.
+- `src/ui/users.rs` — dashboard profile slots and activity heatmap.
+- `src/ui/accounts.rs` — account management, PAT/OAuth forms.
+- `src/ui/compose.rs` — create issue/PR, optional local git branch push.
+- `src/ui/notifications.rs` — unified notification inbox.
+- `src/ui/widgets.rs` — shared styled widgets, including `clickable_name`
+  (hover pill + underline + pointer cursor) and `full_row_button`.
+
+## Architecture map
+
+```
+src/
+  main.rs          eframe bootstrap and window icon
+  lib.rs           library root
+  model.rs         forge-neutral domain types + extensible ForgeKind
+  shortcuts.rs     configurable key bindings, parsing, recording, matching
+  forge/
+    mod.rs         ForgeAdapter trait, ForgeRegistry, HTTP helpers, caches
+    github.rs      GitHub REST API implementation
+    codeberg.rs    Codeberg / Forgejo REST API implementation
+  git.rs           local git inspection and branch push for pull requests
+  oauth.rs         GitHub device flow and Forgejo PKCE + loopback callback
+  storage.rs       account metadata, UI prefs + keyring token store
+  demo.rs          offline sample workspace
+  worker.rs        async command bridge (UI thread -> Tokio runtime)
+  theme.rs         five Fjord palettes and egui Visuals
+  ui/              views listed above
+```
+
+## Behaviours worth preserving
+
+- **Pagination & networking:** GitHub `Link` pagination and Forgejo
+  `page`/`limit` pagination; retries with capped backoff for 429/5xx and rate
+  limits, never for plain auth failures. GitHub and Codeberg share one
+  conditional-GET cache (6 MiB / 256 entries), cleared after writes.
+- **Progressive loading:** repository Code page loads only what it needs;
+  Issues/Pull requests fetch 30-item pages in the background and append as
+  they arrive; Commits fetch 50-item pages with **Load more commits** and load
+  compact additions/deletions stats per commit. Releases are loaded lazily only
+  when the Releases tab is opened.
+- **Dashboard & themes:** five themes (`Fjord Light`, `Fjord Dark`, `Midnight`,
+  `Nord`, `Orchid`) stored in config; dark theme default. Dashboard profile
+  avatar is an edge-to-edge cover without outline; All accounts mode aggregates
+  accounts, repositories, stats and activity.
+- **Repository page:** large underline tabs; language bar shows percentages
+  with rounded caps (first/last segments reserve a full 10px cap); total commit
+  count shown in header and Commits tab; fork upstream button opens parent in
+  Jigit + external link; per-file last commit info with author avatars.
+- **Issues / PRs:** list only until an item is clicked; full detail page shows
+  author/commenter avatars, clickable profiles, comments (Markdown), labels,
+  assignees, milestones, edit/close/reopen, reviews and merge.
+- **Commits:** commit viewer supports metadata, stats, per-file unified diffs
+  with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;
+  author names link to profiles; Commits list shows `+additions -deletions`
+  only (no inline patch).
+- **Releases & downloads:** release notes render Markdown; assets and source
+  ZIP/TAR are full-width clickable rows. Downloads stream to the system
+  Downloads folder with unique filenames, progress/speed events, cancellation
+  (partial file removed), retry, and size display. GitHub assets are fetched as
+  binaries with a single `Accept: application/octet-stream` header.
+- **Navigation:** a single contextual **< Back** button behaves exactly like
+  `Esc` / the Back shortcut everywhere. Inside a repository it walks back:
+  commit diff → file → issue/PR detail → parent directory → Code tab → the view
+  the repository was opened from (`return_view`). The Owner profile Back
+  returns to its `return_view`.
+- **Shortcuts:** defaults — `Ctrl+1..7` views (Dashboard, Repositories, Issues,
+  Pull requests, Notifications, Last updates, Downloads), `Ctrl+,` Settings,
+  `Ctrl+R` refresh, `Ctrl+F` search, `Ctrl+Shift+C` copy repository link,
+  `Esc` back. Every action is remappable with conflict detection and reset in
+  Settings; bindings persist in `accounts.json`.
+- **Vim mode:** opt-in in Settings; only when no text field is focused.
+  `j`/`k` scroll down/up (negative/positive egui `smooth_scroll_delta.y`),
+  `h`/`l` left/right, `gg` top, `G` bottom, `Ctrl+D`/`Ctrl+U` half-page,
+  `Ctrl+F`/`Ctrl+B` page.
+- **Tracked repositories:** stored in `UiPrefs.tracked_repos`; they power
+  Issues, Pull requests, Last updates and repo cache retention. Missing repo
+  metadata is fetched via `/repos/{owner}/{repo}` and cached; latest commit is
+  fetched separately; Last updates shows loading/errors and **Retry failed**.
+- **Repository cache retention:** only recent repositories (plus tracked ones)
+  keep issues/PR/comments/reviews details; languages, commit counts, releases
+  and commit diffs are cached per repo/branch and evicted with the repo.
