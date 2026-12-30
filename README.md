@@ -9,8 +9,9 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 
 > **Status: early prototype.** The UI, theme, account storage, forge adapter
 > layer, and a built-in offline demo dataset are in place. Live API calls are
-> implemented for GitHub and Codeberg personal access tokens; OAuth device/PKCE
-> login and local git branch pushing for PR creation are on the roadmap.
+> implemented for GitHub and Codeberg with personal access tokens or OAuth
+> (using an OAuth app client ID you register). Inline review comments and
+> additional forge adapters are on the roadmap.
 
 ## Highlights
 
@@ -20,6 +21,10 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   `ForgeRegistry`; `ForgeKind` is an extensible string identifier, not a closed
   enum. Adding GitLab, Gitea, or Forgejo instances later does not require
   changing the domain model or the UI.
+- **Browser sign-in.** GitHub Device Authorization Flow (enter a short code in
+  the browser) and Forgejo/Codeberg Authorization Code + PKCE with a loopback
+  listener. Both use an OAuth app client ID you register; no client secret is
+  stored.
 - **Token hygiene.** Personal access tokens are stored in the OS keyring when
   available, with a `0600` fallback file otherwise. Tokens are never written to
   `accounts.json`.
@@ -68,6 +73,16 @@ cargo clippy --all-targets
 3. Click **Verify & save**. Jigit calls the forge's `/user` endpoint to resolve
    your username before saving.
 
+Alternatively, use **Or sign in through the browser**:
+
+- **GitHub:** register an OAuth app, enable **Device Flow**, and paste its
+  client ID. Jigit requests a device code, opens the verification page, and
+  polls until you approve the app.
+- **Codeberg / Forgejo:** register an OAuth application with PKCE and add the
+  redirect URI shown in the form (default
+  `http://127.0.0.1:53682/callback`). Paste the client ID and sign in; Jigit
+  listens on that loopback port until the browser redirects back.
+
 The host field defaults to `github.com` and `codeberg.org`. Selecting the
 **Codeberg** adapter with a different host also works against any compatible
 Forgejo instance.
@@ -84,6 +99,7 @@ src/
     github.rs      GitHub REST API implementation
     codeberg.rs    Codeberg / Forgejo REST API implementation
   git.rs           local git inspection and branch push for pull requests
+  oauth.rs         GitHub device flow and Forgejo PKCE + loopback callback
   storage.rs       account metadata + keyring token store
   demo.rs          offline sample workspace
   worker.rs        async command bridge (UI thread -> tokio runtime)
@@ -100,8 +116,10 @@ src/
 ```
 
 The GUI thread never performs network I/O. It sends `Command` values to
-`worker.rs`, which runs them on a Tokio runtime and returns `Event` values that
-the UI consumes on its next frame.
+`worker.rs`, which runs each command as an independent task on a Tokio runtime
+and returns `Event` values that the UI consumes on its next frame. Long-running
+flows such as OAuth polling and local `git push` therefore never block other
+requests.
 
 ## Roadmap
 
@@ -109,7 +127,7 @@ the UI consumes on its next frame.
 - [x] GitHub and Codeberg read/write adapters for PATs
 - [x] Fjord light/dark theme and Codeberg-inspired layout
 - [x] Demo workspace, repository browser, unified notifications, issue/PR composer
-- [ ] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE
+- [x] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE (with your own OAuth app client ID)
 - [x] Pagination, rate-limit awareness, retry with backoff, and `ETag` page cache
 - [x] Background refresh for connected accounts
 - [x] Per-repository issue and pull request browser with inline preview

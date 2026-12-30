@@ -13,6 +13,11 @@ pub struct AccountForm {
     pub host: String,
     pub token: String,
     pub token_visible: bool,
+    pub oauth_client_id: String,
+    pub oauth_redirect_port: String,
+    pub oauth_pending: bool,
+    pub device_code: Option<crate::oauth::DeviceCodeInfo>,
+    pub oauth_url: Option<String>,
 }
 
 impl Default for AccountForm {
@@ -22,6 +27,11 @@ impl Default for AccountForm {
             host: "github.com".into(),
             token: String::new(),
             token_visible: false,
+            oauth_client_id: String::new(),
+            oauth_redirect_port: "53682".into(),
+            oauth_pending: false,
+            device_code: None,
+            oauth_url: None,
         }
     }
 }
@@ -108,7 +118,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Add account form.
     card(ui, p, |ui| {
-        super::widgets::section_title(ui, p, "Add an account", Some("personal access token"));
+        super::widgets::section_title(ui, p, "Add an account", Some("token or browser sign-in"));
         ui.add_space(6.0);
 
         let current_label = app.adapter_label(&app.account_form.forge);
@@ -174,6 +184,203 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             });
             app.set_status("Verifying token...", false);
         }
+
+        let caps = app.adapter_capabilities(&app.account_form.forge.clone());
+        if caps.oauth_device_flow || caps.oauth_pkce {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Or sign in through the browser")
+                    .strong()
+                    .color(p.text),
+            );
+            ui.label(
+                RichText::new(
+                    "Register an OAuth app with the forge and paste its client ID. \
+                     No client secret is required or stored.",
+                )
+                .small()
+                .color(p.muted),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = ui.label(
+                    RichText::new("OAuth client ID")
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.account_form.oauth_client_id)
+                        .hint_text("client ID from your OAuth app")
+                        .desired_width(320.0),
+                )
+                .labelled_by(label.id);
+            });
+            if caps.oauth_pkce {
+                ui.horizontal(|ui| {
+                    let label = ui.label(
+                        RichText::new("Loopback redirect port")
+                            .small()
+                            .strong()
+                            .color(p.muted),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.account_form.oauth_redirect_port)
+                            .desired_width(90.0),
+                    )
+                    .labelled_by(label.id);
+                });
+                let port_valid = app
+                    .account_form
+                    .oauth_redirect_port
+                    .trim()
+                    .parse::<u16>()
+                    .is_ok_and(|port| port > 0);
+                if port_valid {
+                    ui.label(
+                        RichText::new(format!(
+                            "Register redirect URI: http://127.0.0.1:{}/callback",
+                            app.account_form.oauth_redirect_port.trim()
+                        ))
+                        .small()
+                        .color(p.muted),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Enter a port between 1 and 65535.")
+                            .small()
+                            .color(p.danger),
+                    );
+                }
+            }
+            ui.add_space(6.0);
+
+            let client_ready = !app.account_form.oauth_client_id.trim().is_empty();
+            if caps.oauth_device_flow {
+                let waiting =
+                    app.account_form.oauth_pending && app.account_form.device_code.is_some();
+                let label = if waiting {
+                    "Waiting for authorization..."
+                } else {
+                    "Sign in with device code"
+                };
+                if ui
+                    .add_enabled(
+                        client_ready && !app.account_form.oauth_pending,
+                        primary_button(p, label),
+                    )
+                    .clicked()
+                {
+                    let client_id = app.account_form.oauth_client_id.trim().to_owned();
+                    let host = crate::forge::normalize_host(
+                        &app.account_form.host,
+                        app.adapter_default_host(),
+                    );
+                    app.account_form.host = host.clone();
+                    app.account_form.oauth_pending = true;
+                    app.account_form.device_code = None;
+                    app.account_form.oauth_url = None;
+                    app.worker
+                        .send(Command::GithubDeviceLogin { client_id, host });
+                    app.set_status("Requesting device code...", false);
+                }
+                if let Some(info) = &app.account_form.device_code {
+                    let info = info.clone();
+                    ui.add_space(8.0);
+                    egui::Frame::default()
+                        .fill(p.brand_soft)
+                        .corner_radius(5.0)
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Enter this code on GitHub:")
+                                    .small()
+                                    .color(p.brand_strong),
+                            );
+                            ui.label(
+                                RichText::new(&info.user_code)
+                                    .heading()
+                                    .strong()
+                                    .color(p.brand_strong),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&info.verification_uri)
+                                        .small()
+                                        .color(p.brand_strong),
+                                );
+                                if ui.button("Open page").clicked() {
+                                    let _ = open::that(&info.verification_uri);
+                                }
+                            });
+                            ui.label(
+                                RichText::new("Waiting for authorization...")
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        });
+                }
+            }
+
+            if caps.oauth_pkce {
+                let port = app
+                    .account_form
+                    .oauth_redirect_port
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|port| *port > 0);
+                let waiting =
+                    app.account_form.oauth_pending && app.account_form.oauth_url.is_some();
+                let label = if waiting {
+                    "Waiting for browser..."
+                } else {
+                    "Sign in through browser"
+                };
+                if ui
+                    .add_enabled(
+                        client_ready && port.is_some() && !app.account_form.oauth_pending,
+                        primary_button(p, label),
+                    )
+                    .clicked()
+                    && let Some(port) = port
+                {
+                    let client_id = app.account_form.oauth_client_id.trim().to_owned();
+                    let host = crate::forge::normalize_host(
+                        &app.account_form.host,
+                        app.adapter_default_host(),
+                    );
+                    app.account_form.host = host.clone();
+                    app.account_form.oauth_pending = true;
+                    app.account_form.device_code = None;
+                    app.account_form.oauth_url = None;
+                    app.worker.send(Command::ForgejoPkceLogin {
+                        client_id,
+                        host,
+                        port,
+                    });
+                    app.set_status("Waiting for browser authorization...", false);
+                }
+                if let Some(url) = app.account_form.oauth_url.clone() {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(subtle_button(p, "Open browser again")).clicked() {
+                            let _ = open::that(&url);
+                        }
+                        ui.label(
+                            RichText::new("Finish authorization in the browser, then return here.")
+                                .small()
+                                .color(p.muted),
+                        );
+                    });
+                    ui.label(RichText::new(&url).small().color(p.brand_strong));
+                }
+            }
+        }
+
+        ui.add_space(10.0);
         if !app.config.demo_enabled && ui.add(subtle_button(p, "Load demo workspace")).clicked() {
             app.enable_demo();
         }

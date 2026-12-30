@@ -38,6 +38,8 @@ pub enum ForgeError {
     Api { status: u16, message: String },
     #[error("invalid JSON from forge: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("OAuth error: {0}")]
+    OAuth(String),
 }
 
 /// The contract every backend fulfills. Adapters translate between their

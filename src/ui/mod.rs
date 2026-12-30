@@ -348,21 +348,56 @@ impl JigitApp {
     fn drain_events(&mut self) {
         for event in self.worker.drain() {
             match event {
-                Event::AccountVerified(Ok(account)) => {
-                    self.account_form.token.clear();
-                    self.account_form.token_visible = false;
-                    if !self.config.accounts.iter().any(|a| a.id == account.id) {
-                        self.config.accounts.push(account.clone());
-                        self.save_config();
+                Event::AccountVerified(result) => {
+                    let via_oauth = self.account_form.oauth_pending;
+                    self.account_form.oauth_pending = false;
+                    self.account_form.device_code = None;
+                    self.account_form.oauth_url = None;
+                    match result {
+                        Ok(account) => {
+                            self.account_form.token.clear();
+                            self.account_form.token_visible = false;
+                            if !self.config.accounts.iter().any(|a| a.id == account.id) {
+                                self.config.accounts.push(account.clone());
+                                self.save_config();
+                            }
+                            self.set_status(
+                                format!("Connected to {} as @{}", account.forge, account.username),
+                                false,
+                            );
+                            self.refresh_account(&account);
+                        }
+                        Err(err) => {
+                            let prefix = if via_oauth {
+                                "Sign-in failed"
+                            } else {
+                                "Verification failed"
+                            };
+                            self.set_status(format!("{prefix}: {err}"), true);
+                        }
                     }
+                }
+                Event::DeviceCodeReady(info) => {
                     self.set_status(
-                        format!("Connected to {} as @{}", account.forge, account.username),
+                        format!("Enter code {} at {}", info.user_code, info.verification_uri),
                         false,
                     );
-                    self.refresh_account(&account);
+                    let _ = open::that(&info.verification_uri);
+                    self.account_form.device_code = Some(info);
                 }
-                Event::AccountVerified(Err(err)) => {
-                    self.set_status(format!("Verification failed: {err}"), true);
+                Event::OAuthUrlReady { url } => {
+                    if let Err(err) = open::that(&url) {
+                        self.set_status(
+                            format!("Open this URL in your browser: {url} ({err})"),
+                            true,
+                        );
+                    } else {
+                        self.set_status(
+                            "Browser opened. Finish authorization there, then return here.",
+                            false,
+                        );
+                    }
+                    self.account_form.oauth_url = Some(url);
                 }
                 Event::WorkspaceLoaded { account_id, result } => {
                     self.loading.retain(|id| id != &account_id);

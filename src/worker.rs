@@ -78,6 +78,15 @@ pub enum Command {
     ProbeLocalRepo {
         path: String,
     },
+    GithubDeviceLogin {
+        client_id: String,
+        host: String,
+    },
+    ForgejoPkceLogin {
+        client_id: String,
+        host: String,
+        port: u16,
+    },
     MarkNotificationRead {
         account: Account,
         notification_id: String,
@@ -123,6 +132,10 @@ pub enum Event {
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
     LocalRepoProbed(Result<LocalRepoInfo, String>),
+    DeviceCodeReady(crate::oauth::DeviceCodeInfo),
+    OAuthUrlReady {
+        url: String,
+    },
     NotificationMarked {
         account_id: String,
         notification_id: String,
@@ -166,12 +179,19 @@ impl Worker {
                     }
                 };
 
+                let handle = runtime.handle().clone();
                 for command in cmd_rx {
-                    let event = runtime.block_on(handle(command, &registry, &tokens, &http));
-                    if event_tx.send(event).is_err() {
-                        break;
-                    }
+                    let registry = registry.clone();
+                    let tokens = tokens.clone();
+                    let http = http.clone();
+                    let events = event_tx.clone();
+                    handle.spawn(async move {
+                        let event =
+                            handle_command(command, &registry, &tokens, &http, &events).await;
+                        let _ = events.send(event);
+                    });
                 }
+                runtime.shutdown_timeout(std::time::Duration::from_millis(500));
             })
             .expect("spawn jigit worker thread");
 
@@ -203,13 +223,90 @@ fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError
     })
 }
 
-async fn handle(
+async fn handle_command(
     command: Command,
     registry: &ForgeRegistry,
     tokens: &TokenStore,
     http: &Client,
+    events: &Sender<Event>,
 ) -> Event {
     match command {
+        Command::GithubDeviceLogin { client_id, host } => {
+            let client_id = client_id.trim().to_owned();
+            let result = async {
+                let host = crate::forge::normalize_host(&host, "github.com");
+                let kind = ForgeKind::from(ForgeKind::GITHUB);
+                let adapter = registry.adapter_for(&kind)?;
+                let (info, device_code) =
+                    crate::oauth::start_github_device_flow(http, &host, &client_id).await?;
+                let interval = info.interval;
+                let expires_in = info.expires_in;
+                let _ = events.send(Event::DeviceCodeReady(info));
+                let token = crate::oauth::poll_github_device_token(
+                    http,
+                    &host,
+                    &client_id,
+                    &device_code,
+                    interval,
+                    expires_in,
+                )
+                .await?;
+                let user = adapter.verify(http, &host, &token).await?;
+                let account = Account::from_remote(kind, host, user);
+                tokens.set(&account.id, &token).map_err(|err| {
+                    ForgeError::Unsupported(format!("token storage failed: {err}"))
+                })?;
+                Ok::<_, ForgeError>(account)
+            }
+            .await;
+            Event::AccountVerified(result.map_err(|e| e.to_string()))
+        }
+        Command::ForgejoPkceLogin {
+            client_id,
+            host,
+            port,
+        } => {
+            let client_id = client_id.trim().to_owned();
+            let result = async {
+                let host = crate::forge::normalize_host(&host, "codeberg.org");
+                let kind = ForgeKind::from(ForgeKind::CODEBERG);
+                let adapter = registry.adapter_for(&kind)?;
+                let (verifier, challenge) = crate::oauth::pkce_pair();
+                let state = crate::oauth::random_state();
+                let (listener, redirect_uri) = crate::oauth::bind_loopback(port).await?;
+                let url = crate::oauth::forgejo_authorize_url(
+                    &host,
+                    &client_id,
+                    &redirect_uri,
+                    &state,
+                    &challenge,
+                )?;
+                let _ = events.send(Event::OAuthUrlReady { url });
+                let code = crate::oauth::wait_for_callback(
+                    listener,
+                    &state,
+                    std::time::Duration::from_secs(300),
+                )
+                .await?;
+                let token = crate::oauth::exchange_forgejo_code(
+                    http,
+                    &host,
+                    &client_id,
+                    &code,
+                    &redirect_uri,
+                    &verifier,
+                )
+                .await?;
+                let user = adapter.verify(http, &host, &token).await?;
+                let account = Account::from_remote(kind, host, user);
+                tokens.set(&account.id, &token).map_err(|err| {
+                    ForgeError::Unsupported(format!("token storage failed: {err}"))
+                })?;
+                Ok::<_, ForgeError>(account)
+            }
+            .await;
+            Event::AccountVerified(result.map_err(|e| e.to_string()))
+        }
         Command::VerifyAccount { forge, host, token } => {
             let result = async {
                 let adapter = registry.adapter_for(&forge)?;

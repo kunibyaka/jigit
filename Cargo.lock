@@ -2223,6 +2223,7 @@ name = "jigit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "eframe",
@@ -2231,9 +2232,11 @@ dependencies = [
  "image",
  "keyring",
  "open",
+ "rand 0.8.8",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.27",
  "tokio",
 ]
