@@ -13,9 +13,28 @@ enum AvatarEntry {
     Failed,
 }
 
+/// Shared cache for avatars and Markdown images, keyed by absolute URL.
 #[derive(Default)]
 pub struct AvatarCache {
     entries: HashMap<String, AvatarEntry>,
+}
+
+impl JigitApp {
+    /// Request any remote image (avatar or Markdown image) once.
+    pub fn ensure_image(&mut self, url: Option<&str>) {
+        self.ensure_avatar(url);
+    }
+
+    pub fn image_texture(&self, url: Option<&str>) -> Option<TextureHandle> {
+        self.avatar_texture(url)
+    }
+
+    pub fn image_loading(&self, url: &str) -> bool {
+        matches!(
+            self.avatars.entries.get(url.trim()),
+            Some(AvatarEntry::Loading)
+        )
+    }
 }
 
 impl JigitApp {

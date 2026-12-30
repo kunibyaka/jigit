@@ -299,8 +299,18 @@ pub struct Worker {
 
 impl Worker {
     pub fn spawn(registry: ForgeRegistry) -> Self {
+        Self::spawn_with_wake(registry, || {})
+    }
+
+    /// Spawn the worker and invoke `wake` after every event is queued so the
+    /// GUI can repaint promptly even when it is otherwise idle.
+    pub fn spawn_with_wake(
+        registry: ForgeRegistry,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let (tx, cmd_rx) = mpsc::channel::<Command>();
         let (event_tx, rx) = mpsc::channel::<Event>();
+        let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(wake);
 
         thread::Builder::new()
             .name("jigit-worker".into())
@@ -332,10 +342,12 @@ impl Worker {
                     let tokens = tokens.clone();
                     let http = http.clone();
                     let events = event_tx.clone();
+                    let wake = std::sync::Arc::clone(&wake);
                     handle.spawn(async move {
                         let event =
                             handle_command(command, &registry, &tokens, &http, &events).await;
                         let _ = events.send(event);
+                        wake();
                     });
                 }
                 runtime.shutdown_timeout(std::time::Duration::from_millis(500));

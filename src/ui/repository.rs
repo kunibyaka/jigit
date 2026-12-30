@@ -4,7 +4,7 @@ use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
 use crate::model::{
-    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
+    Comment, ForgeKind, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
     RepoOverview, Review, ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -1449,10 +1449,38 @@ fn format_size(size: u64) -> String {
     }
 }
 
+fn raw_base_for(app: &JigitApp, branch: &str) -> Option<String> {
+    let selection = app.repository_view.selection.as_ref()?;
+    let account = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == selection.account_id)?;
+    let (owner, repo) = selection.full_name.split_once('/')?;
+    if account.forge == ForgeKind::GITHUB {
+        if account.host.eq_ignore_ascii_case("github.com") {
+            Some(format!(
+                "https://raw.githubusercontent.com/{owner}/{repo}/{branch}"
+            ))
+        } else {
+            Some(format!(
+                "https://{}/{owner}/{repo}/raw/{branch}",
+                account.host
+            ))
+        }
+    } else {
+        Some(format!(
+            "{}/{}/raw/branch/{branch}",
+            account.web_base(),
+            selection.full_name
+        ))
+    }
+}
+
 fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(overview) = browser_overview(app, ui, p, key) else {
         return;
     };
+    let raw_base = raw_base_for(app, &overview.branch);
     let current_branch = overview.branch.clone();
     ui.horizontal(|ui| {
         let mut selected = current_branch.clone();
@@ -1582,7 +1610,13 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 .id_salt("repo_readme")
                 .max_height(420.0)
                 .show(ui, |ui| {
-                    super::markdown::render_markdown(ui, p, &readme.content);
+                    super::markdown::render_markdown_with_base(
+                        app,
+                        ui,
+                        p,
+                        &readme.content,
+                        raw_base.as_deref(),
+                    );
                 });
         });
     } else if overview.path.is_empty() {
@@ -2150,11 +2184,11 @@ fn edit_form(
     });
 }
 
-fn body_view(ui: &mut egui::Ui, p: &Palette, body: Option<&str>) {
+fn body_view(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, body: Option<&str>) {
     let body = body.map(str::trim).filter(|body| !body.is_empty());
     match body {
         Some(body) => {
-            super::markdown::render_markdown(ui, p, body);
+            super::markdown::render_markdown(app, ui, p, body);
         }
         None => {
             ui.label(RichText::new("No description provided.").color(p.muted));
@@ -2619,7 +2653,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                         false,
                     );
                 } else {
-                    body_view(ui, p, issue.body.as_deref());
+                    body_view(app, ui, p, issue.body.as_deref());
                 }
                 comment_section(
                     app,
@@ -2872,7 +2906,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         true,
                     );
                 } else {
-                    body_view(ui, p, pull.body.as_deref());
+                    body_view(app, ui, p, pull.body.as_deref());
                 }
                 comment_section(
                     app,

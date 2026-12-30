@@ -293,7 +293,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let avatar_url = overview.profile.avatar_url.clone();
     app.ensure_avatar(avatar_url.as_deref());
     let avatar_texture = app.avatar_texture(avatar_url.as_deref());
-    profile_card(ui, p, &overview, &forge, avatar_texture.as_ref());
+    profile_card(app, ui, p, &overview, &forge, avatar_texture.as_ref());
     ui.add_space(12.0);
     activity_card(ui, p, &overview.activity);
 }
@@ -376,6 +376,7 @@ fn known_users(app: &JigitApp) -> Vec<(String, String)> {
 }
 
 fn profile_card(
+    app: &mut JigitApp,
     ui: &mut egui::Ui,
     p: &Palette,
     overview: &UserOverview,
@@ -415,7 +416,7 @@ fn profile_card(
         });
         if let Some(bio) = profile.bio.as_deref().filter(|bio| !bio.trim().is_empty()) {
             ui.add_space(6.0);
-            super::markdown::render_markdown(ui, p, bio);
+            super::markdown::render_markdown(app, ui, p, bio);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

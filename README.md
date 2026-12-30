@@ -40,10 +40,11 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   clickable account buttons at the bottom with real avatars loaded through the
   worker thread and sync status dots (green connected, red error, gold
   syncing, plus an All accounts mode). Selecting an account filters
-  repositories, issues, pull requests, and notifications to it. Profiles and
-  READMEs render Markdown (headings, links, images as link chips, code,
-  lists, quotes), and loading states use skeletons, spinners, and an animated
-  top progress bar.
+  repositories, issues, pull requests, and notifications to it. Profiles,
+  descriptions, and READMEs render Markdown (headings, links, code, lists,
+  quotes, and remote images loaded through the worker cache; unsupported
+  formats such as SVG fall back to a link chip), and loading states use
+  skeletons, spinners, and an animated top progress bar.
 - **Profile-style dashboard.** The main page shows the active account's profile
   card (avatar, bio, followers/following, repositories, join date) beside a
   greeting, summary tiles, recent repositories, and the yearly activity

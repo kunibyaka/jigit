@@ -283,7 +283,7 @@ fn profile_card(
                 .and_then(|profile| profile.bio.as_deref())
                 .filter(|bio| !bio.trim().is_empty())
             {
-                super::markdown::render_markdown(ui, p, bio);
+                super::markdown::render_markdown(app, ui, p, bio);
                 ui.add_space(8.0);
             }
             ui.separator();

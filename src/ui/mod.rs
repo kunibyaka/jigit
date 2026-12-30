@@ -114,7 +114,10 @@ impl JigitApp {
         let config = AppConfig::load();
         theme::install(&cc.egui_ctx, config.theme);
         let registry = ForgeRegistry::with_defaults();
-        let worker = Worker::spawn(registry.clone());
+        let worker = {
+            let ctx = cc.egui_ctx.clone();
+            Worker::spawn_with_wake(registry.clone(), move || ctx.request_repaint())
+        };
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
         let repo_sort = repos::RepoSort::from_key(&config.ui.repo_sort);
