@@ -6,9 +6,9 @@
 use crate::forge::{ForgeError, ForgeRegistry, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, Comment, CommitDetail, ForgeKind, Issue, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, PullRequest, Repo, RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput,
-    ReviewEvent, UserOverview, Workspace,
+    Account, Comment, CommitDetail, ForgeKind, Issue, ItemPage, ItemUpdate, Label, LanguageStat,
+    MergeMethod, Milestone, OwnerProfile, PullRequest, Repo, RepoCommit, RepoFile, RepoOverview,
+    Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -36,9 +36,19 @@ pub enum Command {
         account: Account,
         repo: String,
     },
+    LoadIssuesPage {
+        account: Account,
+        repo: String,
+        page: u32,
+    },
     LoadPullRequests {
         account: Account,
         repo: String,
+    },
+    LoadPullRequestsPage {
+        account: Account,
+        repo: String,
+        page: u32,
     },
     LoadComments {
         account: Account,
@@ -138,6 +148,10 @@ pub enum Command {
         account: Account,
         username: String,
     },
+    LoadOwnerProfile {
+        account: Account,
+        username: String,
+    },
     SearchRepositories {
         account: Account,
         query: String,
@@ -151,6 +165,11 @@ pub enum Command {
     LoadRepoDetails {
         account: Account,
         repo: String,
+    },
+    DownloadReleaseAsset {
+        account: Account,
+        url: String,
+        filename: String,
     },
     LoadLatestCommit {
         account: Account,
@@ -218,9 +237,19 @@ pub enum Event {
         key: String,
         result: Result<Vec<Issue>, String>,
     },
+    IssuesPageLoaded {
+        key: String,
+        page: u32,
+        result: Result<ItemPage<Issue>, String>,
+    },
     PullRequestsLoaded {
         key: String,
         result: Result<Vec<PullRequest>, String>,
+    },
+    PullRequestsPageLoaded {
+        key: String,
+        page: u32,
+        result: Result<ItemPage<PullRequest>, String>,
     },
     CommentsLoaded {
         key: String,
@@ -294,6 +323,11 @@ pub enum Event {
         key: String,
         result: Result<UserOverview, String>,
     },
+    OwnerProfileLoaded {
+        account_id: String,
+        username: String,
+        result: Result<OwnerProfile, String>,
+    },
     RepositoriesSearched {
         account_id: String,
         query: String,
@@ -315,6 +349,10 @@ pub enum Event {
         account_id: String,
         repo: String,
         result: Result<Repo, String>,
+    },
+    ReleaseAssetDownloaded {
+        filename: String,
+        result: Result<String, String>,
     },
     LatestCommitLoaded {
         account_id: String,
@@ -605,6 +643,60 @@ async fn handle_command(
             .await;
             Event::WorkspaceLoaded {
                 account_id: account.id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadIssuesPage {
+            account,
+            repo,
+            page,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .list_issues_page(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        page,
+                        crate::model::ITEMS_PAGE_SIZE as u32,
+                    )
+                    .await
+            }
+            .await;
+            Event::IssuesPageLoaded {
+                key,
+                page,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullRequestsPage {
+            account,
+            repo,
+            page,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .list_pull_requests_page(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        page,
+                        crate::model::ITEMS_PAGE_SIZE as u32,
+                    )
+                    .await
+            }
+            .await;
+            Event::PullRequestsPageLoaded {
+                key,
+                page,
                 result: result.map_err(|e| e.to_string()),
             }
         }
@@ -943,6 +1035,21 @@ async fn handle_command(
         Command::ProbeLocalRepo { path } => {
             Event::LocalRepoProbed(crate::git::probe(&path).await.map_err(|e| e.to_string()))
         }
+        Command::LoadOwnerProfile { account, username } => {
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .owner_profile(http, &account, &token, &username)
+                    .await
+            }
+            .await;
+            Event::OwnerProfileLoaded {
+                account_id: account.id,
+                username,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
         Command::LoadUserOverview { account, username } => {
             let key = user_key(&account.id, &username);
             let result = async {
@@ -992,6 +1099,42 @@ async fn handle_command(
                 key,
                 branch,
                 path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::DownloadReleaseAsset {
+            account,
+            url,
+            filename,
+        } => {
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                let bytes = adapter
+                    .download_release_asset(http, &account, &token, &url)
+                    .await?;
+                let safe_name = safe_filename(&filename);
+                tokio::task::spawn_blocking(move || -> Result<String, ForgeError> {
+                    let dir = dirs::download_dir()
+                        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    std::fs::create_dir_all(&dir).map_err(|err| {
+                        ForgeError::Unsupported(format!(
+                            "could not create download directory: {err}"
+                        ))
+                    })?;
+                    let path = unique_download_path(&dir, &safe_name);
+                    std::fs::write(&path, bytes).map_err(|err| {
+                        ForgeError::Unsupported(format!("could not save release asset: {err}"))
+                    })?;
+                    Ok(path.display().to_string())
+                })
+                .await
+                .map_err(|err| ForgeError::Unsupported(format!("download task failed: {err}")))?
+            }
+            .await;
+            Event::ReleaseAssetDownloaded {
+                filename,
                 result: result.map_err(|e| e.to_string()),
             }
         }
@@ -1188,6 +1331,43 @@ async fn handle_command(
             Event::AccountDeleted { account_id, result }
         }
     }
+}
+
+fn safe_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|ch| !ch.is_control() && *ch != '/' && *ch != '\\')
+        .collect();
+    if cleaned.is_empty() {
+        "release-asset".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn unique_download_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("release-asset");
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    for index in 1..10_000 {
+        let name = match extension {
+            Some(ext) => format!("{stem}-{index}.{ext}"),
+            None => format!("{stem}-{index}"),
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}-copy"))
 }
 
 #[cfg(test)]

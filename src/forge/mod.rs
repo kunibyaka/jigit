@@ -9,9 +9,10 @@ pub mod codeberg;
 pub mod github;
 
 use crate::model::{
-    Account, Comment, CommitDetail, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate,
-    Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo,
-    RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview,
+    Account, Comment, CommitDetail, ForgeCapabilities, ForgeKind, Issue, ItemPage, ItemState,
+    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile,
+    PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, Review, ReviewCommentInput,
+    ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -77,6 +78,15 @@ pub trait ForgeAdapter: Send + Sync {
         username: &str,
     ) -> Result<UserOverview, ForgeError>;
 
+    /// Load a public user/organization profile with their repositories.
+    async fn owner_profile(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<OwnerProfile, ForgeError>;
+
     async fn list_repos(
         &self,
         http: &Client,
@@ -106,6 +116,15 @@ pub trait ForgeAdapter: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<RepoOverview, ForgeError>;
+
+    /// Download a release asset or source archive through the authenticated client.
+    async fn download_release_asset(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        url: &str,
+    ) -> Result<Vec<u8>, ForgeError>;
 
     /// Fetch metadata for a single repository (used by tracked repositories
     /// that are not part of the account's own repository list).
@@ -186,6 +205,18 @@ pub trait ForgeAdapter: Send + Sync {
         repo_full_name: &str,
     ) -> Result<Vec<Issue>, ForgeError>;
 
+    /// Load one page of issues for progressive repository issue lists.
+    #[allow(clippy::too_many_arguments)]
+    async fn list_issues_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<Issue>, ForgeError>;
+
     /// List pull requests in one repository.
     async fn list_pull_requests(
         &self,
@@ -194,6 +225,18 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
         repo_full_name: &str,
     ) -> Result<Vec<PullRequest>, ForgeError>;
+
+    /// Load one page of pull requests for progressive repository lists.
+    #[allow(clippy::too_many_arguments)]
+    async fn list_pull_requests_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<PullRequest>, ForgeError>;
 
     /// List conversation comments on an issue or pull request.
     async fn list_comments(

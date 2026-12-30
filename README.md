@@ -91,7 +91,17 @@ palettes (see [DESIGN.md](DESIGN.md)).
   lines, status badges, renamed-file paths, truncation notice for huge diffs,
   and a clear notice for binary or omitted patches. An **Open on forge** link
   remains available inside the viewer. Forks show an **Upstream** button that
-  opens the parent repository in Jigit, plus an external link. Track any repository to follow its issues
+  opens the parent repository in Jigit, plus an external link. **Issues** and
+  **Pull requests** tabs show a searchable, filterable list (text search,
+  status, label, and sort order) with progressive page loading in the
+  background; opening an item switches to its full detail page with author
+  and commenter avatars, clickable profiles, comments, labels, assignees,
+  milestones, editing, and close/reopen/merge actions. Clicking a repository
+  owner, commit author, issue/PR author, or commenter opens an in-app profile
+  page listing their public repositories — this works for both users and
+  organizations. The **Releases** tab renders Markdown release notes with
+  working in-app links and lists downloadable assets plus source ZIP/TAR
+  archives, saving downloads to the system Downloads folder. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
   **Last updates** (sortable by update time, name, stars, or forks; metadata
   and the latest commit for tracked repositories outside your own account list
@@ -114,8 +124,10 @@ palettes (see [DESIGN.md](DESIGN.md)).
 - **Repository sorting and search.** Filter loaded repositories instantly by
   name, description, or language, sort by recent activity, name, stars, forks,
   or open issues, and use **Search connected forges** to find public
-  repositories owned by anyone on GitHub or Codeberg. The sort order and search
-  text are remembered between launches.
+  repositories owned by anyone on GitHub or Codeberg. Pasting a repository URL
+  from GitHub, Codeberg, or any connected forge host into the search field
+  opens that repository directly inside Jigit. The sort order and search text
+  are remembered between launches.
 - **Focused inbox.** Filter notifications by type and forge, search across
   repositories and notifications, and pick up where you left off — the active
   view, filters, and search text are restored on the next launch.

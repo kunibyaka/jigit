@@ -11,9 +11,10 @@ use crate::forge::{
 };
 use crate::model::{
     Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
-    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest,
-    RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease,
-    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
+    ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
+    OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
+    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
+    SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -235,6 +236,71 @@ impl ForgeAdapter for CodebergAdapter {
             .map(|(date, count)| ActivityDay { date, count })
             .collect();
         Ok(UserOverview { profile, activity })
+    }
+
+    async fn owner_profile(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<OwnerProfile, ForgeError> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(ForgeError::Unsupported("username is empty".into()));
+        }
+        let base = self.api_base(&account.host);
+        let profile_url = format!("{base}/users/{username}");
+        let org_url = format!("{base}/orgs/{username}");
+        let repos_url = format!("{base}/users/{username}/repos");
+        let profile_future = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, profile_url.clone(), token))
+                    .await?;
+            let raw: CbUserProfile = response.json().await?;
+            let is_organization =
+                send_with_retry(|| self.request(http, Method::GET, org_url.clone(), token))
+                    .await
+                    .is_ok();
+            Ok::<_, ForgeError>((
+                UserProfile {
+                    login: raw.login,
+                    name: raw.full_name,
+                    bio: raw.description,
+                    avatar_url: raw.avatar_url,
+                    html_url: raw
+                        .html_url
+                        .unwrap_or_else(|| format!("{}/{username}", account.web_base())),
+                    public_repos: 0,
+                    followers: raw.followers_count.unwrap_or_default(),
+                    following: raw.following_count.unwrap_or_default(),
+                    created_at: raw.created,
+                },
+                is_organization,
+            ))
+        };
+        let repos_future = async {
+            let raw: Vec<CbRepo> =
+                collect_offset_pages_cached(&self.cache, &repos_url, 50, |url, etag| {
+                    self.cached_get(http, url, token, etag)
+                })
+                .await?;
+            Ok::<_, ForgeError>(
+                raw.into_iter()
+                    .map(|repo| merge_repo(repo, account))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (profile_result, repos_result) =
+            futures_util::future::join(profile_future, repos_future).await;
+        let (mut profile, is_organization) = profile_result?;
+        let repos = repos_result?;
+        profile.public_repos = repos.len() as u64;
+        Ok(OwnerProfile {
+            profile,
+            is_organization,
+            repos,
+        })
     }
 
     async fn list_repos(
@@ -480,6 +546,18 @@ impl ForgeAdapter for CodebergAdapter {
                         published_at: release.published_at,
                         html_url: release.html_url,
                         prerelease: release.prerelease.unwrap_or(false),
+                        assets: release
+                            .assets
+                            .into_iter()
+                            .map(|asset| ReleaseAsset {
+                                name: asset.name,
+                                size: asset.size,
+                                download_count: asset.download_count,
+                                download_url: asset.browser_download_url,
+                            })
+                            .collect(),
+                        source_zip: release.zipball_url,
+                        source_tar: release.tarball_url,
                     })
                     .collect(),
                 Err(_) => Vec::new(),
@@ -497,6 +575,25 @@ impl ForgeAdapter for CodebergAdapter {
             releases,
             upstream,
         })
+    }
+
+    async fn download_release_asset(
+        &self,
+        http: &Client,
+        _account: &Account,
+        token: &str,
+        url: &str,
+    ) -> Result<Vec<u8>, ForgeError> {
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_owned(), token)).await?;
+        if let Some(length) = response.content_length()
+            && length > 512 * 1024 * 1024
+        {
+            return Err(ForgeError::Unsupported(
+                "release asset is larger than 512 MB".into(),
+            ));
+        }
+        Ok(response.bytes().await?.to_vec())
     }
 
     async fn repo_details(
@@ -814,6 +911,31 @@ impl ForgeAdapter for CodebergAdapter {
             .collect())
     }
 
+    async fn list_issues_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<Issue>, ForgeError> {
+        let url = format!(
+            "{}/issues?state=all&limit={per_page}&page={page}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<CbIssue> = response.json().await?;
+        let has_more = raw.len() >= per_page as usize;
+        let items = raw
+            .into_iter()
+            .filter(|issue| issue.pull_request.is_none())
+            .map(|issue| merge_issue(issue, account.id.clone(), repo_full_name))
+            .collect();
+        Ok(ItemPage { items, has_more })
+    }
+
     async fn list_pull_requests(
         &self,
         http: &Client,
@@ -833,6 +955,30 @@ impl ForgeAdapter for CodebergAdapter {
             .into_iter()
             .map(|pull| merge_pull(pull, account.id.clone(), repo_full_name))
             .collect())
+    }
+
+    async fn list_pull_requests_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<PullRequest>, ForgeError> {
+        let url = format!(
+            "{}/pulls?state=all&limit={per_page}&page={page}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<CbPull> = response.json().await?;
+        let has_more = raw.len() >= per_page as usize;
+        let items = raw
+            .into_iter()
+            .map(|pull| merge_pull(pull, account.id.clone(), repo_full_name))
+            .collect();
+        Ok(ItemPage { items, has_more })
     }
 
     async fn list_comments(
@@ -1481,6 +1627,7 @@ fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue 
             ItemState::Open
         },
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -1518,6 +1665,7 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         labels: raw.labels.into_iter().map(|label| label.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -1530,6 +1678,7 @@ fn merge_comment(raw: CbComment) -> Comment {
     Comment {
         id: raw.id.to_string(),
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         body: raw.body.unwrap_or_default(),
         created_at: raw.created_at,
         html_url: raw.html_url,
@@ -1649,6 +1798,8 @@ struct CbMilestone {
 #[derive(Debug, Deserialize)]
 struct CbUserShort {
     login: String,
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1806,6 +1957,22 @@ struct CbRelease {
     html_url: Option<String>,
     #[serde(default)]
     prerelease: Option<bool>,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    assets: Vec<CbReleaseAsset>,
+    #[serde(default)]
+    zipball_url: Option<String>,
+    #[serde(default)]
+    tarball_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbReleaseAsset {
+    name: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    download_count: Option<u64>,
+    browser_download_url: String,
 }
 
 #[derive(Debug, Deserialize)]

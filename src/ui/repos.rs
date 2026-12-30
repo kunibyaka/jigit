@@ -66,10 +66,108 @@ impl RepoSearchState {
     }
 }
 
+fn normalize_host(raw: &str) -> String {
+    let raw = raw.trim().trim_end_matches('/');
+    let raw = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .unwrap_or(raw);
+    let raw = raw.split('/').next().unwrap_or(raw);
+    let raw = raw.strip_prefix("www.").unwrap_or(raw);
+    raw.to_ascii_lowercase()
+}
+
+/// Extract `(host, owner/repo)` from a repository URL on a supported forge.
+pub fn parse_repo_url(input: &str) -> Option<(String, String)> {
+    let input = input.trim();
+    if input.is_empty() || input.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (host, path) = if let Some(rest) = input.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        (host.to_owned(), path.to_owned())
+    } else {
+        let has_scheme = input.starts_with("http://") || input.starts_with("https://");
+        if !has_scheme {
+            let first = input.split('/').next().unwrap_or(input);
+            if !first.contains('.') && !first.contains(':') && first != "localhost" {
+                return None;
+            }
+        }
+        let candidate = if has_scheme {
+            input.to_owned()
+        } else {
+            format!("https://{input}")
+        };
+        let url = reqwest::Url::parse(&candidate).ok()?;
+        let host = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str()?),
+            None => url.host_str()?.to_owned(),
+        };
+        (host, url.path().trim_start_matches('/').to_owned())
+    };
+    let host = normalize_host(&host);
+    let mut segments = path.trim_matches('/').split('/');
+    let owner = segments.next()?.trim();
+    let repo = segments.next()?.trim().trim_end_matches(".git");
+    if owner.is_empty() || repo.is_empty() || repo.contains('/') {
+        return None;
+    }
+    Some((host, format!("{owner}/{repo}")))
+}
+
 impl JigitApp {
+    /// If `input` is a repository URL for a connected forge, open that
+    /// repository and return `true`. Otherwise return `false` so normal
+    /// search can continue.
+    pub fn try_open_repo_url(&mut self, input: &str) -> bool {
+        let Some((host, full_name)) = parse_repo_url(input) else {
+            return false;
+        };
+        let accounts = self.all_accounts();
+        let mut account = accounts
+            .iter()
+            .find(|account| normalize_host(&account.host) == host)
+            .cloned();
+        if account.is_none() {
+            account = if host == "github.com" {
+                accounts
+                    .iter()
+                    .find(|account| account.forge == ForgeKind::GITHUB)
+                    .cloned()
+            } else if host == "codeberg.org" {
+                accounts
+                    .iter()
+                    .find(|account| account.forge == ForgeKind::CODEBERG)
+                    .cloned()
+            } else {
+                None
+            };
+        }
+        let Some(account) = account else {
+            self.set_status(
+                format!("Connect an account for {host} to open {full_name}."),
+                true,
+            );
+            return true;
+        };
+        if !self.is_demo(&account.id) && self.find_repo(&account.id, &full_name).is_none() {
+            self.worker.send(Command::LoadRepoDetails {
+                account: account.clone(),
+                repo: full_name.clone(),
+            });
+        }
+        self.open_repository(&account.id, &full_name);
+        self.set_status(format!("Opening {full_name} on {host}..."), false);
+        true
+    }
+
     pub fn start_repo_search(&mut self) {
         let query = self.search.trim().to_owned();
         if query.is_empty() {
+            return;
+        }
+        if self.try_open_repo_url(&query) {
             return;
         }
         self.repo_search.query = query.clone();
@@ -290,8 +388,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             )
             .labelled_by(label.id);
         let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if response.changed() && app.repo_search.query != app.search.trim() {
-            app.repo_search.reset();
+        if response.changed() {
+            if app.repo_search.query != app.search.trim() {
+                app.repo_search.reset();
+            }
+            let pasted = app.search.clone();
+            app.try_open_repo_url(&pasted);
         }
         if response.lost_focus() {
             app.persist_ui_prefs();
@@ -554,5 +656,41 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_repository_urls_for_supported_forges() {
+        assert_eq!(
+            parse_repo_url("https://github.com/kunibyaka/kvid"),
+            Some(("github.com".into(), "kunibyaka/kvid".into()))
+        );
+        assert_eq!(
+            parse_repo_url("https://github.com/kunibyaka/kvid.git?tab=readme#top"),
+            Some(("github.com".into(), "kunibyaka/kvid".into()))
+        );
+        assert_eq!(
+            parse_repo_url("https://codeberg.org/forgejo/forgejo/tree/main/src"),
+            Some(("codeberg.org".into(), "forgejo/forgejo".into()))
+        );
+        assert_eq!(
+            parse_repo_url("git@github.com:WarRaft/wc3-run.git"),
+            Some(("github.com".into(), "WarRaft/wc3-run".into()))
+        );
+        assert_eq!(
+            parse_repo_url("github.com/acme/relay"),
+            Some(("github.com".into(), "acme/relay".into()))
+        );
+        assert_eq!(
+            parse_repo_url("https://github.enterprise.test/team/project"),
+            Some(("github.enterprise.test".into(), "team/project".into()))
+        );
+        assert_eq!(parse_repo_url("just a search query"), None);
+        assert_eq!(parse_repo_url("owner/repo"), None);
+        assert_eq!(parse_repo_url("https://github.com/only-owner"), None);
     }
 }

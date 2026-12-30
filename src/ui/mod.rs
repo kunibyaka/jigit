@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod items;
 pub mod markdown;
 pub mod notifications;
+pub mod owner;
 pub mod repos;
 pub mod repository;
 pub mod settings;
@@ -46,6 +47,7 @@ pub enum View {
     Compose,
     Accounts,
     Settings,
+    Owner,
 }
 
 impl View {
@@ -61,6 +63,7 @@ impl View {
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
             Self::Settings => "Settings",
+            Self::Owner => "Profile",
         }
     }
 
@@ -75,6 +78,7 @@ impl View {
             Self::Compose => "compose",
             Self::Accounts => "accounts",
             Self::Settings => "settings",
+            Self::Owner => "owner",
         }
     }
 
@@ -88,6 +92,7 @@ impl View {
             "compose" => Self::Compose,
             "accounts" => Self::Accounts,
             "settings" => Self::Settings,
+            "owner" => Self::Owner,
             _ => Self::Dashboard,
         }
     }
@@ -125,6 +130,7 @@ pub struct JigitApp {
     pub dashboard_profile: users::ProfileSlot,
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
     pub settings: settings::SettingsState,
+    pub owner: owner::OwnerState,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
@@ -180,6 +186,7 @@ impl JigitApp {
             dashboard_profile: users::ProfileSlot::default(),
             dashboard_overviews: HashMap::new(),
             settings: settings::SettingsState::default(),
+            owner: owner::OwnerState::default(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
@@ -333,7 +340,9 @@ impl JigitApp {
                 .into_iter()
                 .find(|repo| repo.account_id == account_id && repo.full_name == full_name);
         }
-        None
+        self.tracked_repo_cache
+            .get(&tracked_repo_key(account_id, full_name))
+            .cloned()
     }
 
     pub fn combined_notifications(&self) -> Vec<crate::model::Notification> {
@@ -669,6 +678,11 @@ impl JigitApp {
     }
 
     pub fn go_back(&mut self) {
+        if self.view == View::Owner {
+            let view = self.owner.return_view;
+            self.set_view(view);
+            return;
+        }
         if self.view == View::Repository {
             if self.go_back_in_repository() {
                 return;
@@ -695,6 +709,32 @@ impl JigitApp {
             .into_iter()
             .find(|account| account.id == selection.account_id)?;
         Some(format!("{}/{}", account.web_base(), selection.full_name))
+    }
+
+    pub fn download_release_asset(&mut self, url: &str, filename: &str) {
+        let Some(selection) = self.repository_view.selection.as_ref() else {
+            return;
+        };
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.set_status(
+                "Downloads are unavailable in the offline demo workspace.",
+                false,
+            );
+            return;
+        }
+        self.set_status(format!("Downloading {filename}..."), false);
+        self.worker.send(Command::DownloadReleaseAsset {
+            account,
+            url: url.to_owned(),
+            filename: filename.to_owned(),
+        });
     }
 
     pub fn copy_repository_link(&mut self, ctx: &egui::Context) {
@@ -924,8 +964,14 @@ impl JigitApp {
                 Event::IssuesLoaded { key, result } => {
                     self.apply_issues_loaded(key, result);
                 }
+                Event::IssuesPageLoaded { key, page, result } => {
+                    self.apply_issues_page(key, page, result);
+                }
                 Event::PullRequestsLoaded { key, result } => {
                     self.apply_pulls_loaded(key, result);
+                }
+                Event::PullRequestsPageLoaded { key, page, result } => {
+                    self.apply_pulls_page(key, page, result);
                 }
                 Event::CommentsLoaded { key, result } => {
                     self.apply_comments_loaded(key, result);
@@ -1030,6 +1076,13 @@ impl JigitApp {
                 Event::UserLoaded { key, result } => {
                     self.apply_user_loaded(key, result);
                 }
+                Event::OwnerProfileLoaded {
+                    account_id,
+                    username,
+                    result,
+                } => {
+                    self.apply_owner_profile(account_id, username, result);
+                }
                 Event::RepositoriesSearched {
                     account_id,
                     query,
@@ -1088,6 +1141,14 @@ impl JigitApp {
                 } => {
                     self.apply_latest_commit(account_id, repo, result);
                 }
+                Event::ReleaseAssetDownloaded { filename, result } => match result {
+                    Ok(path) => {
+                        self.set_status(format!("Saved {filename} to {path}"), false);
+                    }
+                    Err(err) => {
+                        self.set_status(format!("Failed to download {filename}: {err}"), true);
+                    }
+                },
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);
                 }
@@ -1399,15 +1460,22 @@ impl JigitApp {
                                         search.request_focus();
                                         self.focus_search = false;
                                     }
+                                    let submitted = search.lost_focus()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
                                     if search.changed() {
                                         if self.repo_search.query != self.search.trim() {
                                             self.repo_search.reset();
                                         }
-                                        if !self.search.is_empty()
+                                        let query = self.search.trim().to_owned();
+                                        if !self.try_open_repo_url(&query)
+                                            && !self.search.is_empty()
                                             && self.view != View::Notifications
                                         {
                                             self.set_view(View::Repositories);
                                         }
+                                    }
+                                    if submitted && self.repo_search.loading.is_empty() {
+                                        self.start_repo_search();
                                     }
                                     if search.lost_focus() {
                                         self.persist_ui_prefs();
@@ -1474,6 +1542,7 @@ impl JigitApp {
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),
                                     View::Settings => settings::show(self, ui, p),
+                                    View::Owner => owner::show(self, ui, p),
                                 }
                             });
                     });

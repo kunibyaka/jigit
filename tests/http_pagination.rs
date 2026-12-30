@@ -1314,7 +1314,7 @@ async fn github_repo_overview_loads_code_page_data() {
             )
         } else if request.starts_with("GET /api/v3/repos/alice/demo/releases") {
             json_response(
-                r#"[{"tag_name":"v1.0","name":"Version 1","body":"Notes","published_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/alice/demo/releases/v1.0","prerelease":false}]"#,
+                r#"[{"tag_name":"v1.0","name":"Version 1","body":"Notes","published_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/alice/demo/releases/v1.0","prerelease":false,"assets":[{"name":"app.tar.gz","size":123,"browser_download_url":"https://github.com/alice/demo/releases/download/v1.0/app.tar.gz","download_count":5}],"zipball_url":"https://api.github.com/repos/alice/demo/zipball/v1.0","tarball_url":"https://api.github.com/repos/alice/demo/tarball/v1.0"}]"#,
                 "",
             )
         } else if request.starts_with("GET /api/v3/repos/alice/demo ") {
@@ -1357,6 +1357,11 @@ async fn github_repo_overview_loads_code_page_data() {
     assert_eq!(entry_commit.message, "Initial commit");
     assert_eq!(overview.releases[0].tag, "v1.0");
     assert_eq!(overview.releases[0].name, "Version 1");
+    assert_eq!(overview.releases[0].assets[0].name, "app.tar.gz");
+    assert_eq!(overview.releases[0].assets[0].size, 123);
+    assert_eq!(overview.releases[0].assets[0].download_count, Some(5));
+    assert!(overview.releases[0].source_zip.is_some());
+    assert!(overview.releases[0].source_tar.is_some());
     let upstream = overview.upstream.as_ref().expect("GitHub fork upstream");
     assert_eq!(upstream.full_name, "upstream/demo");
     assert_eq!(upstream.html_url, "https://github.com/upstream/demo");
@@ -1397,7 +1402,7 @@ async fn forgejo_repo_overview_loads_code_page_data() {
             )
         } else if request.starts_with("GET /api/v1/repos/alice/demo/releases") {
             json_response(
-                r#"[{"tag_name":"v2.0","name":null,"body":"Notes","published_at":"2026-01-02T00:00:00Z","html_url":"https://codeberg.org/alice/demo/releases/tag/v2.0","prerelease":true}]"#,
+                r#"[{"tag_name":"v2.0","name":null,"body":"Notes","published_at":"2026-01-02T00:00:00Z","html_url":"https://codeberg.org/alice/demo/releases/tag/v2.0","prerelease":true,"assets":[{"name":"app.zip","size":456,"browser_download_url":"https://codeberg.org/alice/demo/releases/download/v2.0/app.zip","download_count":3}],"zipball_url":"https://codeberg.org/alice/demo/archive/v2.0.zip","tarball_url":"https://codeberg.org/alice/demo/archive/v2.0.tar.gz"}]"#,
                 "",
             )
         } else if request.starts_with("GET /api/v1/repos/alice/demo ") {
@@ -1436,6 +1441,9 @@ async fn forgejo_repo_overview_loads_code_page_data() {
     assert_eq!(overview.releases[0].tag, "v2.0");
     assert_eq!(overview.releases[0].name, "v2.0");
     assert!(overview.releases[0].prerelease);
+    assert_eq!(overview.releases[0].assets[0].name, "app.zip");
+    assert_eq!(overview.releases[0].assets[0].size, 456);
+    assert!(overview.releases[0].source_zip.is_some());
     let upstream = overview.upstream.as_ref().expect("Forgejo fork upstream");
     assert_eq!(upstream.full_name, "upstream/demo");
     assert_eq!(upstream.html_url, "https://codeberg.org/upstream/demo");
@@ -1779,4 +1787,140 @@ async fn github_and_forgejo_repo_commit_count() {
             .unwrap(),
         77
     );
+}
+
+#[tokio::test]
+async fn github_and_forgejo_owner_profiles_include_organizations_and_repos() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/users/acme/repos") {
+            json_response(
+                r#"[{"full_name":"acme/relay","description":"Org repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":7,"forks_count":1,"open_issues_count":2,"updated_at":"2026-01-01T00:00:00Z","pushed_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/acme/relay"}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/users/acme") {
+            json_response(
+                r#"{"login":"acme","name":"Acme Org","bio":"Org bio","avatar_url":"https://avatars.example/acme","html_url":"https://github.com/acme","public_repos":1,"followers":5,"following":0,"created_at":"2020-01-01T00:00:00Z","type":"Organization"}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/users/acme/repos") {
+            json_response(
+                r#"[{"full_name":"acme/relay","description":"Org repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stars_count":7,"forks_count":1,"open_issues_count":2,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://codeberg.org/acme/relay"}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/orgs/acme") {
+            json_response(r#"{"id":1,"name":"acme"}"#, "")
+        } else if request.starts_with("GET /api/v1/users/acme") {
+            json_response(
+                r#"{"login":"acme","full_name":"Acme Org","description":"Org bio","avatar_url":"https://codeberg.org/avatars/acme","html_url":"https://codeberg.org/acme","followers_count":5,"following_count":0,"created":"2020-01-01T00:00:00Z"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let gh_account = local_account(ForgeKind::GITHUB, &base, "gh-owner");
+    let gh = jigit::forge::github::GithubAdapter::new();
+    let owner = gh
+        .owner_profile(&http, &gh_account, "token", "acme")
+        .await
+        .unwrap();
+    assert!(owner.is_organization);
+    assert_eq!(owner.profile.login, "acme");
+    assert_eq!(owner.profile.name.as_deref(), Some("Acme Org"));
+    assert_eq!(owner.repos.len(), 1);
+    assert_eq!(owner.repos[0].full_name, "acme/relay");
+    assert_eq!(owner.repos[0].account_id, "gh-owner");
+    assert_eq!(owner.repos[0].stars, 7);
+
+    let cb_account = local_account(ForgeKind::CODEBERG, &base, "cb-owner");
+    let cb = jigit::forge::codeberg::CodebergAdapter::new();
+    let owner = cb
+        .owner_profile(&http, &cb_account, "token", "acme")
+        .await
+        .unwrap();
+    assert!(owner.is_organization);
+    assert_eq!(owner.profile.login, "acme");
+    assert_eq!(owner.profile.public_repos, 1);
+    assert_eq!(owner.repos.len(), 1);
+    assert_eq!(owner.repos[0].full_name, "acme/relay");
+}
+
+#[tokio::test]
+async fn github_and_forgejo_paged_issue_and_pull_lists() {
+    let issue = r#"[{"number":1,"title":"Bug","body":"Body","state":"open","user":{"login":"alice","avatar_url":"https://avatars.example/alice"},"labels":[],"assignees":[],"comments":1,"html_url":"https://example.test/alice/demo/issues/1","created_at":"2026-01-01T00:00:00Z"}]"#;
+    let base = serve(move |request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/issues") {
+            assert!(request.contains("per_page=2"));
+            assert!(request.contains("page=1"));
+            json_response(
+                r#"[{"number":1,"title":"Bug","body":"Body","state":"open","user":{"login":"alice","avatar_url":"https://avatars.example/alice"},"labels":[],"assignees":[],"comments":1,"html_url":"https://github.com/alice/demo/issues/1","created_at":"2026-01-01T00:00:00Z"},{"number":2,"title":"PR","body":"","state":"open","user":{"login":"alice"},"labels":[],"assignees":[],"html_url":"https://github.com/alice/demo/pull/2","pull_request":{}}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/pulls") {
+            assert!(request.contains("per_page=2"));
+            json_response(
+                r#"[{"number":2,"title":"PR","body":"","state":"open","draft":false,"merged":false,"head":{"ref":"feature"},"base":{"ref":"main"},"user":{"login":"alice","avatar_url":"https://avatars.example/alice"},"labels":[],"assignees":[],"html_url":"https://github.com/alice/demo/pull/2","created_at":"2026-01-01T00:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/issues") {
+            assert!(request.contains("limit=2"));
+            assert!(request.contains("page=1"));
+            json_response(
+                r#"[{"number":1,"title":"Bug","body":"Body","state":"open","user":{"login":"alice","avatar_url":"https://codeberg.org/avatars/alice"},"labels":[],"assignees":[],"comments":1,"html_url":"https://codeberg.org/alice/demo/issues/1","created_at":"2026-01-01T00:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/pulls") {
+            assert!(request.contains("limit=2"));
+            json_response(
+                r#"[{"number":2,"title":"PR","body":"","state":"open","draft":false,"merged":false,"head":{"ref":"feature"},"base":{"ref":"main"},"user":{"login":"alice"},"labels":[],"assignees":[],"html_url":"https://codeberg.org/alice/demo/pull/2","created_at":"2026-01-01T00:00:00Z"}]"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let _ = issue;
+    let http = reqwest::Client::new();
+
+    let gh_account = local_account(ForgeKind::GITHUB, &base, "gh-paged");
+    let gh = jigit::forge::github::GithubAdapter::new();
+    let issues = gh
+        .list_issues_page(&http, &gh_account, "token", "alice/demo", 1, 2)
+        .await
+        .unwrap();
+    assert_eq!(issues.items.len(), 1);
+    assert!(issues.has_more);
+    assert_eq!(
+        issues.items[0].avatar_url.as_deref(),
+        Some("https://avatars.example/alice")
+    );
+    let pulls = gh
+        .list_pull_requests_page(&http, &gh_account, "token", "alice/demo", 1, 2)
+        .await
+        .unwrap();
+    assert_eq!(pulls.items.len(), 1);
+    assert!(!pulls.has_more);
+
+    let cb_account = local_account(ForgeKind::CODEBERG, &base, "cb-paged");
+    let cb = jigit::forge::codeberg::CodebergAdapter::new();
+    let issues = cb
+        .list_issues_page(&http, &cb_account, "token", "alice/demo", 1, 2)
+        .await
+        .unwrap();
+    assert_eq!(issues.items.len(), 1);
+    assert!(!issues.has_more);
+    assert_eq!(
+        issues.items[0].avatar_url.as_deref(),
+        Some("https://codeberg.org/avatars/alice")
+    );
+    let pulls = cb
+        .list_pull_requests_page(&http, &cb_account, "token", "alice/demo", 1, 2)
+        .await
+        .unwrap();
+    assert_eq!(pulls.items.len(), 1);
+    assert!(!pulls.has_more);
 }

@@ -7,9 +7,10 @@ use crate::forge::{
 };
 use crate::model::{
     Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
-    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, PullRequest,
-    RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease,
-    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
+    ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
+    OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
+    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
+    SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -218,6 +219,50 @@ impl ForgeAdapter for GithubAdapter {
             .map(|(date, count)| ActivityDay { date, count })
             .collect();
         Ok(UserOverview { profile, activity })
+    }
+
+    async fn owner_profile(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<OwnerProfile, ForgeError> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(ForgeError::Unsupported("username is empty".into()));
+        }
+        let base = self.api_base(&account.host);
+        let profile_url = format!("{base}/users/{username}");
+        let profile_future = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, profile_url.clone(), token))
+                    .await?;
+            let raw: GhUserProfile = response.json().await?;
+            let is_organization = raw.account_type.as_deref() == Some("Organization");
+            Ok::<_, ForgeError>((merge_user_profile(raw), is_organization))
+        };
+        let repos_url = format!("{base}/users/{username}/repos?per_page=100&sort=updated");
+        let repos_future = async {
+            let raw: Vec<GhRepo> =
+                collect_linked_pages_cached(&self.cache, repos_url, |url, etag| {
+                    self.cached_get(http, url, token, etag)
+                })
+                .await?;
+            Ok::<_, ForgeError>(
+                raw.into_iter()
+                    .map(|repo| merge_repo(repo, account))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (profile_result, repos_result) =
+            futures_util::future::join(profile_future, repos_future).await;
+        let (profile, is_organization) = profile_result?;
+        Ok(OwnerProfile {
+            profile,
+            is_organization,
+            repos: repos_result?,
+        })
     }
 
     async fn list_repos(
@@ -481,6 +526,18 @@ impl ForgeAdapter for GithubAdapter {
                         published_at: release.published_at,
                         html_url: release.html_url,
                         prerelease: release.prerelease,
+                        assets: release
+                            .assets
+                            .into_iter()
+                            .map(|asset| ReleaseAsset {
+                                name: asset.name,
+                                size: asset.size,
+                                download_count: asset.download_count,
+                                download_url: asset.url.unwrap_or(asset.browser_download_url),
+                            })
+                            .collect(),
+                        source_zip: release.zipball_url,
+                        source_tar: release.tarball_url,
                     })
                     .collect(),
                 Err(_) => Vec::new(),
@@ -498,6 +555,28 @@ impl ForgeAdapter for GithubAdapter {
             releases,
             upstream,
         })
+    }
+
+    async fn download_release_asset(
+        &self,
+        http: &Client,
+        _account: &Account,
+        token: &str,
+        url: &str,
+    ) -> Result<Vec<u8>, ForgeError> {
+        let response = send_with_retry(|| {
+            self.request(http, Method::GET, url.to_owned(), token)
+                .header(header::ACCEPT, "application/octet-stream")
+        })
+        .await?;
+        if let Some(length) = response.content_length()
+            && length > 512 * 1024 * 1024
+        {
+            return Err(ForgeError::Unsupported(
+                "release asset is larger than 512 MB".into(),
+            ));
+        }
+        Ok(response.bytes().await?.to_vec())
     }
 
     async fn repo_details(
@@ -763,6 +842,31 @@ impl ForgeAdapter for GithubAdapter {
             .collect())
     }
 
+    async fn list_issues_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<Issue>, ForgeError> {
+        let url = format!(
+            "{}/issues?state=all&per_page={per_page}&page={page}&sort=updated",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhIssue> = response.json().await?;
+        let has_more = raw.len() >= per_page as usize;
+        let items = raw
+            .into_iter()
+            .filter(|issue| issue.pull_request.is_none())
+            .map(|issue| merge_issue(issue, account.id.clone(), repo_full_name))
+            .collect();
+        Ok(ItemPage { items, has_more })
+    }
+
     async fn list_pull_requests(
         &self,
         http: &Client,
@@ -782,6 +886,30 @@ impl ForgeAdapter for GithubAdapter {
             .into_iter()
             .map(|pull| merge_pull(pull, account.id.clone(), repo_full_name))
             .collect())
+    }
+
+    async fn list_pull_requests_page(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ItemPage<PullRequest>, ForgeError> {
+        let url = format!(
+            "{}/pulls?state=all&per_page={per_page}&page={page}&sort=updated",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhPull> = response.json().await?;
+        let has_more = raw.len() >= per_page as usize;
+        let items = raw
+            .into_iter()
+            .map(|pull| merge_pull(pull, account.id.clone(), repo_full_name))
+            .collect();
+        Ok(ItemPage { items, has_more })
     }
 
     async fn list_comments(
@@ -1251,6 +1379,20 @@ fn merge_commit(raw: GhCommitEntry) -> RepoCommit {
     }
 }
 
+fn merge_user_profile(raw: GhUserProfile) -> UserProfile {
+    UserProfile {
+        login: raw.login,
+        name: raw.name,
+        bio: raw.bio,
+        avatar_url: raw.avatar_url,
+        html_url: raw.html_url,
+        public_repos: raw.public_repos.unwrap_or_default(),
+        followers: raw.followers.unwrap_or_default(),
+        following: raw.following.unwrap_or_default(),
+        created_at: raw.created_at,
+    }
+}
+
 fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
     let upstream = raw.parent.or(raw.source).map(|parent| RepoUpstream {
         full_name: parent.full_name,
@@ -1291,6 +1433,7 @@ fn merge_issue(raw: GhIssue, account_id: String, repo_full_name: &str) -> Issue 
             ItemState::Open
         },
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -1328,6 +1471,7 @@ fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequ
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         labels: raw.labels.into_iter().map(|label| label.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -1340,6 +1484,7 @@ fn merge_comment(raw: GhComment) -> Comment {
     Comment {
         id: raw.id.to_string(),
         author: raw.user.login,
+        avatar_url: raw.user.avatar_url,
         body: raw.body.unwrap_or_default(),
         created_at: raw.created_at,
         html_url: raw.html_url,
@@ -1364,6 +1509,8 @@ struct GhUserProfile {
     followers: Option<u64>,
     following: Option<u64>,
     created_at: Option<DateTime<Utc>>,
+    #[serde(rename = "type", default)]
+    account_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1458,6 +1605,8 @@ struct GhMilestone {
 #[derive(Debug, Deserialize)]
 struct GhUserShort {
     login: String,
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1614,6 +1763,24 @@ struct GhRelease {
     html_url: Option<String>,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    assets: Vec<GhReleaseAsset>,
+    #[serde(default)]
+    zipball_url: Option<String>,
+    #[serde(default)]
+    tarball_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReleaseAsset {
+    name: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    download_count: Option<u64>,
+    #[serde(default)]
+    url: Option<String>,
+    browser_download_url: String,
 }
 
 #[derive(Debug, Deserialize)]

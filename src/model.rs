@@ -190,6 +190,8 @@ impl ItemUpdate {
 pub struct Comment {
     pub id: String,
     pub author: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
     pub body: String,
     pub created_at: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
@@ -234,6 +236,14 @@ pub struct UserProfile {
     pub followers: u64,
     pub following: u64,
     pub created_at: Option<DateTime<Utc>>,
+}
+
+/// Profile and public repositories for a repository owner (user or organization).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OwnerProfile {
+    pub profile: UserProfile,
+    pub is_organization: bool,
+    pub repos: Vec<Repo>,
 }
 
 /// Activity total for one calendar day (UTC).
@@ -390,6 +400,16 @@ pub struct CommitDiffFile {
     pub patch: Option<String>,
 }
 
+/// One page of a gradually loaded repository item list.
+#[derive(Clone, Debug)]
+pub struct ItemPage<T> {
+    pub items: Vec<T>,
+    pub has_more: bool,
+}
+
+/// Number of issues / pull requests requested per progressive page.
+pub const ITEMS_PAGE_SIZE: usize = 30;
+
 /// Bytes of code attributed to one language in a repository.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LanguageStat {
@@ -422,6 +442,15 @@ pub struct RepoReadme {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub size: u64,
+    #[serde(default)]
+    pub download_count: Option<u64>,
+    pub download_url: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoRelease {
     pub tag: String,
     pub name: String,
@@ -429,6 +458,12 @@ pub struct RepoRelease {
     pub published_at: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
     pub prerelease: bool,
+    #[serde(default)]
+    pub assets: Vec<ReleaseAsset>,
+    #[serde(default)]
+    pub source_zip: Option<String>,
+    #[serde(default)]
+    pub source_tar: Option<String>,
 }
 
 /// Everything needed to render a Codeberg-style repository code page.
@@ -455,6 +490,8 @@ pub struct Issue {
     pub body: Option<String>,
     pub state: ItemState,
     pub author: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
     pub labels: Vec<String>,
     #[serde(default)]
     pub assignees: Vec<String>,
@@ -477,6 +514,8 @@ pub struct PullRequest {
     pub head: String,
     pub base: String,
     pub author: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]

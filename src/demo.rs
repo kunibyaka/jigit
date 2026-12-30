@@ -254,6 +254,7 @@ pub fn demo_issue(repo_full_name: &str, title: &str, body: &str, account_id: &st
         body: (!body.is_empty()).then(|| body.to_owned()),
         state: ItemState::Open,
         author: "mira".into(),
+        avatar_url: None,
         labels: vec!["demo".into()],
         assignees: Vec::new(),
         milestone: None,
@@ -287,6 +288,7 @@ pub fn demo_pull(
         head: head.to_owned(),
         base: base.to_owned(),
         author: "mira".into(),
+        avatar_url: None,
         labels: Vec::new(),
         assignees: Vec::new(),
         milestone: None,
@@ -353,6 +355,7 @@ pub fn issues_for(account: &Account, repo_full_name: &str) -> Vec<Issue> {
                 body: (!body.is_empty()).then(|| body.to_owned()),
                 state,
                 author: author.to_owned(),
+                avatar_url: None,
                 labels: labels.iter().map(|l| (*l).to_owned()).collect(),
                 assignees: Vec::new(),
                 milestone: None,
@@ -511,6 +514,7 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
                 head: head.to_owned(),
                 base: base.to_owned(),
                 author: author.to_owned(),
+                avatar_url: None,
                 labels: Vec::new(),
                 assignees: Vec::new(),
                 milestone: None,
@@ -572,6 +576,7 @@ pub fn comments_for(account: &Account, repo_full_name: &str, number: u64) -> Vec
         comments.push(Comment {
             id: format!("demo-comment:{}:{number}:{index}", account.id),
             author: author.to_owned(),
+            avatar_url: None,
             body: body.to_owned(),
             created_at: Some(now - Duration::hours(hours)),
             html_url: None,
@@ -785,10 +790,23 @@ pub fn repo_overview(
         RepoRelease {
             tag: "v0.4.0".into(),
             name: "v0.4.0".into(),
-            body: Some("Small fixes and a refreshed interface.".into()),
+            body: Some(
+                "## Highlights\n\n- Small fixes and a refreshed interface.\n- Read the updated [README](README.md) or browse `src/main.rs`.\n- **Note:** relative links in release notes open inside Jigit.\n".into(),
+            ),
             published_at: Some(now - Duration::days(6)),
             html_url: Some(format!("{}/{repo_full_name}/releases", account.web_base())),
             prerelease: false,
+            assets: vec![crate::model::ReleaseAsset {
+                name: "acme-relay-v0.4.0.tar.gz".into(),
+                size: 1_820_000,
+                download_count: Some(128),
+                download_url: format!(
+                    "{}/{repo_full_name}/releases/download/v0.4.0/acme-relay-v0.4.0.tar.gz",
+                    account.web_base()
+                ),
+            }],
+            source_zip: None,
+            source_tar: None,
         },
         RepoRelease {
             tag: "v0.3.0".into(),
@@ -797,6 +815,9 @@ pub fn repo_overview(
             published_at: Some(now - Duration::days(40)),
             html_url: Some(format!("{}/{repo_full_name}/releases", account.web_base())),
             prerelease: false,
+            assets: Vec::new(),
+            source_zip: None,
+            source_tar: None,
         },
     ];
     RepoOverview {

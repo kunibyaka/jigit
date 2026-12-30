@@ -251,6 +251,11 @@ fn all_views_render_with_demo_data() {
         maybe_save(&frame, name);
     }
 
+    h.state_mut().open_owner_profile(&account_id, "mira");
+    h.run();
+    let owner_img = h.render().expect("render owner profile");
+    maybe_save(&owner_img, "owner-profile.png");
+
     // Pull request composer with the local-git section expanded.
     h.state_mut().view = View::Compose;
     h.state_mut().compose.mode = jigit::ui::compose::ComposeMode::PullRequest;
@@ -298,9 +303,36 @@ fn all_views_render_with_demo_data() {
     h.run();
     let repository_issues_img = h.render().expect("render repository issues tab");
     maybe_save(&repository_issues_img, "repository-issues.png");
+    if let Some(issue_id) = h
+        .state()
+        .repository_view
+        .issues
+        .values()
+        .next()
+        .and_then(|items| items.first())
+        .map(|issue| issue.id.clone())
+    {
+        h.state_mut().repository_view.selected_item = Some(issue_id);
+        h.run();
+        let issue_detail = h.render().expect("render repository issue detail");
+        maybe_save(&issue_detail, "repository-issue-detail.png");
+        h.state_mut().repository_view.selected_item = None;
+        h.run();
+    }
 
     h.state_mut().repository_view.page_tab = jigit::ui::repository::RepoPageTab::PullRequests;
     h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::PullRequests;
+    if let Some(pull_id) = h
+        .state()
+        .repository_view
+        .pulls
+        .values()
+        .next()
+        .and_then(|items| items.first())
+        .map(|pull| pull.id.clone())
+    {
+        h.state_mut().repository_view.selected_item = Some(pull_id);
+    }
     h.state_mut().repository_view.merge_open = true;
     h.run();
     let repository_pulls_img = h.render().expect("render repository pulls");
