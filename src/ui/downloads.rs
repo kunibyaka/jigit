@@ -39,21 +39,33 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         return;
     }
 
-    let has_finished = app
-        .downloads
-        .iter()
-        .any(|entry| !matches!(entry.status, DownloadStatus::Downloading { .. }));
+    let has_finished = app.downloads.iter().any(|entry| {
+        !matches!(
+            entry.status,
+            DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+        )
+    });
     let active = app
         .downloads
         .iter()
         .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
         .count();
+    let paused = app
+        .downloads
+        .iter()
+        .filter(|entry| matches!(entry.status, DownloadStatus::Paused { .. }))
+        .count();
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format!("{} total · {} active", app.downloads.len(), active))
-                .small()
-                .color(p.muted),
-        );
+        let summary = if paused > 0 {
+            format!(
+                "{} total · {} active · {paused} paused",
+                app.downloads.len(),
+                active
+            )
+        } else {
+            format!("{} total · {} active", app.downloads.len(), active)
+        };
+        ui.label(RichText::new(summary).small().color(p.muted));
         if has_finished && ui.add(subtle_button(p, "Clear finished")).clicked() {
             app.clear_finished_downloads();
         }
@@ -79,6 +91,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         DownloadStatus::Downloading { .. } => {
                             ui.spinner();
                             ui.label(RichText::new("Downloading").small().color(p.brand_strong));
+                        }
+                        DownloadStatus::Paused { .. } => {
+                            badge(ui, p, "paused", p.gold_soft, p.warning);
                         }
                         DownloadStatus::Done { .. } => {
                             badge(ui, p, "saved", p.success_soft, p.success);
@@ -140,9 +155,70 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         );
                     }
                     ui.add_space(4.0);
-                    if ui.add(subtle_button(p, "Cancel download")).clicked() {
-                        app.cancel_download(entry.id);
+                    ui.horizontal(|ui| {
+                        if entry.pause_requested {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Pausing after the current chunk...")
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        } else if ui
+                            .add(subtle_button(p, "Pause"))
+                            .on_hover_text("Pause and keep the partial file for resuming")
+                            .clicked()
+                        {
+                            app.pause_download(entry.id);
+                        }
+                        if ui
+                            .add(subtle_button(p, "Cancel download"))
+                            .on_hover_text("Stop and delete the partial file")
+                            .clicked()
+                        {
+                            app.cancel_download(entry.id);
+                        }
+                    });
+                }
+                DownloadStatus::Paused { downloaded, total } => {
+                    let speed = "paused";
+                    if let Some(total) = total.filter(|total| *total > 0) {
+                        let fraction = (*downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .desired_width(ui.available_width())
+                                .text(format!(
+                                    "{} / {} · {speed}",
+                                    format_bytes(*downloaded),
+                                    format_bytes(total)
+                                )),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} downloaded · {speed}",
+                                format_bytes(*downloaded)
+                            ))
+                            .small()
+                            .color(p.muted),
+                        );
                     }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(subtle_button(p, "Resume"))
+                            .on_hover_text("Continue downloading from where it stopped")
+                            .clicked()
+                        {
+                            app.resume_download(entry.id);
+                        }
+                        if ui
+                            .add(subtle_button(p, "Cancel"))
+                            .on_hover_text("Delete the partial file")
+                            .clicked()
+                        {
+                            app.cancel_download(entry.id);
+                        }
+                    });
                 }
                 DownloadStatus::Done { path, bytes } => {
                     ui.label(

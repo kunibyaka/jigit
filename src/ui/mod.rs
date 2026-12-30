@@ -30,11 +30,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Background refresh interval for connected (non-demo) accounts.
-pub const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
-
 pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
     format!("{account_id}::{full_name}")
+}
+
+/// Best-effort desktop notification using the system `notify-send` helper.
+fn notify_desktop(body: &str) {
+    let _ = std::process::Command::new("notify-send")
+        .args(["Jigit", body])
+        .spawn();
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +111,7 @@ impl View {
 #[derive(Clone, Debug)]
 pub enum DownloadStatus {
     Downloading { downloaded: u64, total: Option<u64> },
+    Paused { downloaded: u64, total: Option<u64> },
     Done { path: String, bytes: u64 },
     Cancelled,
     Failed { error: String },
@@ -123,6 +128,8 @@ pub struct DownloadEntry {
     pub speed_bps: f64,
     pub last_bytes: u64,
     pub last_progress: Instant,
+    pub partial_path: Option<String>,
+    pub pause_requested: bool,
     pub status: DownloadStatus,
 }
 
@@ -174,10 +181,17 @@ impl JigitApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         theme::install(&cc.egui_ctx, config.theme);
-        let registry = ForgeRegistry::with_defaults();
+        let registry = ForgeRegistry::with_cache_limits(
+            config.cache_max_entries,
+            config.cache_max_mb.saturating_mul(1024 * 1024),
+        );
         let worker = {
             let ctx = cc.egui_ctx.clone();
-            Worker::spawn_with_wake(registry.clone(), move || ctx.request_repaint())
+            Worker::spawn_with_wake_and_proxy(
+                registry.clone(),
+                Some(config.proxy.clone()),
+                move || ctx.request_repaint(),
+            )
         };
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
@@ -235,6 +249,9 @@ impl JigitApp {
         }
         let accounts = app.config.accounts.clone();
         for account in &accounts {
+            app.worker.send(Command::LoadCachedWorkspace {
+                account_id: account.id.clone(),
+            });
             app.refresh_account(account);
         }
         app
@@ -666,11 +683,12 @@ impl JigitApp {
             // Pending worker events will wake the UI when they arrive.
             return;
         }
+        let interval = Duration::from_secs(self.config.auto_refresh_secs.max(30));
         let elapsed = self.last_refresh.elapsed();
-        if elapsed >= AUTO_REFRESH_INTERVAL {
+        if elapsed >= interval {
             self.refresh_all();
         } else {
-            ctx.request_repaint_after(AUTO_REFRESH_INTERVAL - elapsed);
+            ctx.request_repaint_after(interval - elapsed);
         }
     }
 
@@ -886,6 +904,8 @@ impl JigitApp {
                 speed_bps: 0.0,
                 last_bytes: 0,
                 last_progress: Instant::now(),
+                partial_path: None,
+                pause_requested: false,
                 status: DownloadStatus::Downloading {
                     downloaded: 0,
                     total: None,
@@ -898,6 +918,8 @@ impl JigitApp {
             account,
             url: url.to_owned(),
             filename: filename.to_owned(),
+            resume_from: 0,
+            partial_path: None,
         });
     }
 
@@ -912,6 +934,12 @@ impl JigitApp {
         else {
             return;
         };
+        if let Some(partial) = entry.partial_path.clone() {
+            self.worker.send(Command::CancelDownload {
+                id: entry.id,
+                partial_path: Some(partial),
+            });
+        }
         let new_id = self.next_download_id;
         self.next_download_id += 1;
         if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
@@ -923,28 +951,108 @@ impl JigitApp {
             slot.speed_bps = 0.0;
             slot.last_bytes = 0;
             slot.last_progress = Instant::now();
+            slot.partial_path = None;
+            slot.pause_requested = false;
         }
-        self.set_status(format!("Downloading {}...", entry.filename), false);
+        let filename = self
+            .downloads
+            .iter()
+            .find(|item| item.id == new_id)
+            .map(|item| item.filename.clone())
+            .unwrap_or_default();
+        self.set_status(format!("Downloading {filename}..."), false);
         self.worker.send(Command::DownloadReleaseAsset {
             id: new_id,
             account,
             url: entry.url,
             filename: entry.filename,
+            resume_from: 0,
+            partial_path: None,
+        });
+    }
+
+    pub fn pause_download(&mut self, id: u64) {
+        let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id) else {
+            return;
+        };
+        if !matches!(entry.status, DownloadStatus::Downloading { .. }) || entry.pause_requested {
+            return;
+        }
+        entry.pause_requested = true;
+        self.worker.send(Command::PauseDownload { id });
+    }
+
+    pub fn resume_download(&mut self, id: u64) {
+        let Some(entry) = self.downloads.iter().find(|entry| entry.id == id).cloned() else {
+            return;
+        };
+        let DownloadStatus::Paused { downloaded, total } = entry.status else {
+            return;
+        };
+        let Some(partial_path) = entry.partial_path.clone() else {
+            return;
+        };
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == entry.account_id)
+        else {
+            return;
+        };
+        let new_id = self.next_download_id;
+        self.next_download_id += 1;
+        if let Some(slot) = self.downloads.iter_mut().find(|item| item.id == id) {
+            slot.id = new_id;
+            slot.status = DownloadStatus::Downloading { downloaded, total };
+            slot.speed_bps = 0.0;
+            slot.last_bytes = downloaded;
+            slot.last_progress = Instant::now();
+            slot.pause_requested = false;
+        }
+        self.set_status(format!("Resuming {}...", entry.filename), false);
+        self.worker.send(Command::DownloadReleaseAsset {
+            id: new_id,
+            account,
+            url: entry.url,
+            filename: entry.filename,
+            resume_from: downloaded,
+            partial_path: Some(partial_path),
         });
     }
 
     pub fn cancel_download(&mut self, id: u64) {
-        self.worker.send(Command::CancelDownload { id });
+        let partial = self
+            .downloads
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| {
+                matches!(entry.status, DownloadStatus::Paused { .. })
+                    .then(|| entry.partial_path.clone())
+                    .flatten()
+            });
+        self.worker.send(Command::CancelDownload {
+            id,
+            partial_path: partial,
+        });
         if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
-            && matches!(entry.status, DownloadStatus::Downloading { .. })
+            && matches!(
+                entry.status,
+                DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+            )
         {
             entry.status = DownloadStatus::Cancelled;
+            entry.partial_path = None;
+            entry.pause_requested = false;
         }
     }
 
     pub fn clear_finished_downloads(&mut self) {
-        self.downloads
-            .retain(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }));
+        self.downloads.retain(|entry| {
+            matches!(
+                entry.status,
+                DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+            )
+        });
     }
 
     pub fn copy_repository_link(&mut self, ctx: &egui::Context) {
@@ -1145,15 +1253,36 @@ impl JigitApp {
                     }
                     self.account_form.oauth_url = Some(url);
                 }
+                Event::WorkspaceCacheLoaded {
+                    account_id,
+                    workspace,
+                } => {
+                    if let Some(workspace) = workspace
+                        && !self.workspaces.contains_key(&account_id)
+                    {
+                        self.workspaces.insert(account_id, workspace);
+                        self.invalidate_combined_cache();
+                    }
+                }
                 Event::WorkspaceLoaded { account_id, result } => {
                     self.loading.retain(|id| id != &account_id);
                     match result {
                         Ok(ws) => {
                             let repo_count = ws.repos.len();
                             let warning = ws.warnings.first().cloned();
+                            let previous_unread = self.workspaces.get(&account_id).map(|old| {
+                                old.notifications.iter().filter(|note| note.unread).count()
+                            });
+                            let new_unread =
+                                ws.notifications.iter().filter(|note| note.unread).count();
                             self.account_errors.remove(&account_id);
                             self.workspaces.insert(account_id, ws);
                             self.invalidate_combined_cache();
+                            if self.config.desktop_notifications
+                                && previous_unread.is_some_and(|old| new_unread > old)
+                            {
+                                notify_desktop(&format!("{new_unread} unread notifications"));
+                            }
                             match warning {
                                 Some(warning) => self.set_status(
                                     format!("Synced {repo_count} repositories; {warning}"),
@@ -1372,11 +1501,45 @@ impl JigitApp {
                         entry.status = DownloadStatus::Downloading { downloaded, total };
                     }
                 }
+                Event::DownloadPaused {
+                    id,
+                    path,
+                    downloaded,
+                    total,
+                } => {
+                    let mut drop_partial = false;
+                    if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id) {
+                        if matches!(entry.status, DownloadStatus::Downloading { .. }) {
+                            entry.status = DownloadStatus::Paused { downloaded, total };
+                            entry.partial_path = Some(path);
+                            entry.pause_requested = false;
+                            entry.speed_bps = 0.0;
+                        } else {
+                            drop_partial = true;
+                        }
+                    }
+                    if drop_partial {
+                        self.worker.send(Command::CancelDownload {
+                            id,
+                            partial_path: self
+                                .downloads
+                                .iter()
+                                .find(|entry| entry.id == id)
+                                .and_then(|entry| entry.partial_path.clone()),
+                        });
+                    }
+                }
+                Event::Noop => {}
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
-                        && matches!(entry.status, DownloadStatus::Downloading { .. })
+                        && matches!(
+                            entry.status,
+                            DownloadStatus::Downloading { .. } | DownloadStatus::Paused { .. }
+                        )
                     {
                         entry.status = DownloadStatus::Cancelled;
+                        entry.partial_path = None;
+                        entry.pause_requested = false;
                     }
                 }
                 Event::ReleaseAssetDownloaded {
@@ -1389,12 +1552,15 @@ impl JigitApp {
                         {
                             let bytes = match entry.status {
                                 DownloadStatus::Downloading { downloaded, .. } => downloaded,
+                                DownloadStatus::Paused { downloaded, .. } => downloaded,
                                 _ => 0,
                             };
                             entry.status = DownloadStatus::Done {
                                 path: path.clone(),
                                 bytes,
                             };
+                            entry.partial_path = None;
+                            entry.pause_requested = false;
                         }
                         self.set_status(format!("Saved {filename} to {path}"), false);
                     }
@@ -1403,6 +1569,8 @@ impl JigitApp {
                             && !matches!(entry.status, DownloadStatus::Cancelled)
                         {
                             entry.status = DownloadStatus::Failed { error: err.clone() };
+                            entry.partial_path = None;
+                            entry.pause_requested = false;
                         }
                         if err != "Download cancelled." {
                             self.set_status(format!("Failed to download {filename}: {err}"), true);

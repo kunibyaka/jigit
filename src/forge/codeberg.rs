@@ -26,17 +26,36 @@ use std::collections::BTreeMap;
 
 pub struct CodebergAdapter {
     cache: ResponseCache,
+    kind: &'static str,
+    label: &'static str,
+    default_host: &'static str,
 }
 
 impl CodebergAdapter {
     pub fn new() -> Self {
         Self {
             cache: ResponseCache::new(),
+            kind: "codeberg",
+            label: "Codeberg",
+            default_host: "codeberg.org",
         }
     }
 
     pub fn with_cache(cache: ResponseCache) -> Self {
-        Self { cache }
+        Self {
+            cache,
+            ..Self::new()
+        }
+    }
+
+    /// Generic Gitea instance using the same Gitea/Forgejo REST API family.
+    pub fn gitea_with_cache(cache: ResponseCache) -> Self {
+        Self {
+            cache,
+            kind: "gitea",
+            label: "Gitea",
+            default_host: "gitea.com",
+        }
     }
 
     fn cached_get(
@@ -118,15 +137,15 @@ impl Default for CodebergAdapter {
 #[async_trait]
 impl ForgeAdapter for CodebergAdapter {
     fn kind(&self) -> &str {
-        "codeberg"
+        self.kind
     }
 
     fn label(&self) -> &'static str {
-        "Codeberg"
+        self.label
     }
 
     fn default_host(&self) -> &'static str {
-        "codeberg.org"
+        self.default_host
     }
 
     fn capabilities(&self) -> ForgeCapabilities {

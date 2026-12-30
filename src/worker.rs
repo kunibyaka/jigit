@@ -3,7 +3,10 @@
 //! UI code only sends [`Command`] values and drains [`Event`] values; no
 //! blocking network or keyring I/O ever happens inside `eframe::App::ui`.
 
-use crate::forge::{ForgeError, ForgeRegistry, download_http_client, http_client, send_with_retry};
+use crate::forge::{
+    ForgeError, ForgeRegistry, download_http_client_with_proxy, http_client_with_proxy,
+    send_with_retry,
+};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage, ItemUpdate, Label,
@@ -36,6 +39,9 @@ pub enum Command {
     },
     LoadWorkspace {
         account: Account,
+    },
+    LoadCachedWorkspace {
+        account_id: String,
     },
     LoadIssues {
         account: Account,
@@ -180,9 +186,15 @@ pub enum Command {
         account: Account,
         url: String,
         filename: String,
+        resume_from: u64,
+        partial_path: Option<String>,
+    },
+    PauseDownload {
+        id: u64,
     },
     CancelDownload {
         id: u64,
+        partial_path: Option<String>,
     },
     LoadLatestCommit {
         account: Account,
@@ -329,6 +341,10 @@ pub enum Event {
         account_id: String,
         result: Result<Workspace, String>,
     },
+    WorkspaceCacheLoaded {
+        account_id: String,
+        workspace: Option<Workspace>,
+    },
     IssuesLoaded {
         key: String,
         result: Result<Vec<Issue>, String>,
@@ -460,6 +476,12 @@ pub enum Event {
         filename: String,
         result: Result<String, String>,
     },
+    DownloadPaused {
+        id: u64,
+        path: String,
+        downloaded: u64,
+        total: Option<u64>,
+    },
     DownloadCancelled {
         id: u64,
     },
@@ -509,6 +531,7 @@ pub enum Event {
         account_id: String,
         result: Result<(), String>,
     },
+    Noop,
     RepoFileRawLoaded {
         key: String,
         branch: String,
@@ -585,6 +608,16 @@ impl Worker {
         registry: ForgeRegistry,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        Self::spawn_with_wake_and_proxy(registry, None, wake)
+    }
+
+    /// Spawn the worker with an optional HTTP(S) proxy used for all forge
+    /// requests and downloads.
+    pub fn spawn_with_wake_and_proxy(
+        registry: ForgeRegistry,
+        proxy: Option<String>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let (tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Command>();
         let (event_tx, rx) = mpsc::channel::<Event>();
         let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(wake);
@@ -603,14 +636,18 @@ impl Worker {
                     }
                 };
                 let tokens = TokenStore::new();
-                let http = match http_client() {
+                let proxy = proxy
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|proxy| !proxy.is_empty());
+                let http = match http_client_with_proxy(proxy) {
                     Ok(client) => client,
                     Err(err) => {
                         eprintln!("jigit: failed to build HTTP client: {err}");
                         return;
                     }
                 };
-                let download_http = match download_http_client() {
+                let download_http = match download_http_client_with_proxy(proxy) {
                     Ok(client) => client,
                     Err(err) => {
                         eprintln!("jigit: failed to build download client: {err}");
@@ -619,9 +656,8 @@ impl Worker {
                 };
 
                 runtime.block_on(async move {
-                    let download_cancels: Arc<
-                        Mutex<HashMap<u64, tokio::sync::watch::Sender<bool>>>,
-                    > = Arc::new(Mutex::new(HashMap::new()));
+                    let download_cancels: Arc<Mutex<HashMap<u64, tokio::sync::watch::Sender<u8>>>> =
+                        Arc::new(Mutex::new(HashMap::new()));
                     while let Some(command) = cmd_rx.recv().await {
                         let registry = registry.clone();
                         let tokens = tokens.clone();
@@ -633,7 +669,7 @@ impl Worker {
                         let cancels_cleanup = Arc::clone(&download_cancels);
                         let (cancel_rx, download_id) = match &command {
                             Command::DownloadReleaseAsset { id, .. } => {
-                                let (tx, rx) = tokio::sync::watch::channel(false);
+                                let (tx, rx) = tokio::sync::watch::channel(0u8);
                                 cancels.lock().unwrap().insert(*id, tx);
                                 (Some(rx), Some(*id))
                             }
@@ -734,8 +770,8 @@ async fn handle_command(
     http: &Client,
     download_http: &Client,
     events: &Sender<Event>,
-    mut cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
-    download_cancels: &Arc<Mutex<HashMap<u64, tokio::sync::watch::Sender<bool>>>>,
+    mut cancel_rx: Option<tokio::sync::watch::Receiver<u8>>,
+    download_cancels: &Arc<Mutex<HashMap<u64, tokio::sync::watch::Sender<u8>>>>,
 ) -> Event {
     match command {
         Command::GithubDeviceLogin { client_id, host } => {
@@ -845,9 +881,28 @@ async fn handle_command(
                 })
             }
             .await;
+            if let Ok(workspace) = &result {
+                let account_id = account.id.clone();
+                let workspace = workspace.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = crate::storage::save_workspace_cache(&account_id, &workspace);
+                })
+                .await;
+            }
             Event::WorkspaceLoaded {
                 account_id: account.id,
                 result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCachedWorkspace { account_id } => {
+            let id = account_id.clone();
+            let workspace =
+                tokio::task::spawn_blocking(move || crate::storage::load_workspace_cache(&id))
+                    .await
+                    .unwrap_or(None);
+            Event::WorkspaceCacheLoaded {
+                account_id,
+                workspace,
             }
         }
         Command::LoadIssuesPage {
@@ -1306,10 +1361,20 @@ async fn handle_command(
                 result: result.map_err(|e| e.to_string()),
             }
         }
-        Command::CancelDownload { id } => {
+        Command::PauseDownload { id } => {
             let sender = download_cancels.lock().unwrap().get(&id).cloned();
             if let Some(sender) = sender {
-                let _ = sender.send(true);
+                let _ = sender.send(1);
+            }
+            Event::Noop
+        }
+        Command::CancelDownload { id, partial_path } => {
+            let sender = download_cancels.lock().unwrap().get(&id).cloned();
+            if let Some(sender) = sender {
+                let _ = sender.send(2);
+            }
+            if let Some(path) = partial_path {
+                let _ = tokio::fs::remove_file(path).await;
             }
             Event::DownloadCancelled { id }
         }
@@ -1318,14 +1383,21 @@ async fn handle_command(
             account,
             url,
             filename,
+            resume_from,
+            partial_path,
         } => {
-            let result = async {
+            let outcome = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 let mut response = adapter
-                    .download_release_asset(download_http, &account, &token, &url, None)
+                    .download_release_asset(
+                        download_http,
+                        &account,
+                        &token,
+                        &url,
+                        (resume_from > 0).then_some(resume_from),
+                    )
                     .await?;
-                let total = response.content_length();
                 let safe_name = safe_filename(&filename);
                 let dir = dirs::download_dir()
                     .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
@@ -1333,25 +1405,63 @@ async fn handle_command(
                 tokio::fs::create_dir_all(&dir).await.map_err(|err| {
                     ForgeError::Unsupported(format!("could not create download directory: {err}"))
                 })?;
-                let path = unique_download_path(&dir, &safe_name);
-                let mut file = tokio::fs::File::create(&path).await.map_err(|err| {
-                    ForgeError::Unsupported(format!("could not create {safe_name}: {err}"))
-                })?;
-                let mut downloaded = 0_u64;
+                let part_path = match partial_path.as_deref().filter(|path| !path.is_empty()) {
+                    Some(path) => std::path::PathBuf::from(path),
+                    None => {
+                        let final_guess = unique_download_path(&dir, &safe_name);
+                        let mut part = final_guess.into_os_string();
+                        part.push(".part");
+                        std::path::PathBuf::from(part)
+                    }
+                };
+                let resumed =
+                    resume_from > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+                let total = if resumed {
+                    content_range_total(response.headers())
+                        .or_else(|| response.content_length().map(|len| resume_from + len))
+                } else {
+                    response.content_length()
+                };
+                let mut downloaded = if resumed { resume_from } else { 0 };
+                let mut file = if resumed {
+                    tokio::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&part_path)
+                        .await
+                        .map_err(|err| {
+                            ForgeError::Unsupported(format!(
+                                "could not resume partial download: {err}"
+                            ))
+                        })?
+                } else {
+                    tokio::fs::File::create(&part_path).await.map_err(|err| {
+                        ForgeError::Unsupported(format!("could not create {safe_name}: {err}"))
+                    })?
+                };
                 let mut last_report = Instant::now();
+                let mut paused = false;
                 let mut cancelled = false;
                 let _ = events.send(Event::ReleaseAssetProgress {
                     id,
-                    downloaded: 0,
+                    downloaded,
                     total,
                 });
                 loop {
                     let chunk = if let Some(rx) = cancel_rx.as_mut() {
                         tokio::select! {
                             changed = rx.changed() => {
-                                let _ = changed;
-                                cancelled = true;
-                                break;
+                                match changed {
+                                    Ok(()) => {
+                                        let signal = *rx.borrow();
+                                        if signal == 2 {
+                                            cancelled = true;
+                                        } else {
+                                            paused = true;
+                                        }
+                                        break;
+                                    }
+                                    Err(_) => response.chunk().await,
+                                }
                             }
                             chunk = response.chunk() => chunk,
                         }
@@ -1360,9 +1470,13 @@ async fn handle_command(
                     };
                     match chunk {
                         Ok(Some(chunk)) => {
-                            file.write_all(&chunk).await.map_err(|err| {
-                                ForgeError::Unsupported(format!("could not write download: {err}"))
-                            })?;
+                            if let Err(err) = file.write_all(&chunk).await {
+                                drop(file);
+                                let _ = tokio::fs::remove_file(&part_path).await;
+                                return Err(ForgeError::Unsupported(format!(
+                                    "could not write download: {err}"
+                                )));
+                            }
                             downloaded += chunk.len() as u64;
                             if last_report.elapsed() >= Duration::from_millis(120) {
                                 let _ = events.send(Event::ReleaseAssetProgress {
@@ -1374,6 +1488,8 @@ async fn handle_command(
                             }
                         }
                         Err(err) => {
+                            drop(file);
+                            let _ = tokio::fs::remove_file(&part_path).await;
                             return Err(ForgeError::Unsupported(format!(
                                 "download interrupted: {err}"
                             )));
@@ -1383,24 +1499,60 @@ async fn handle_command(
                 }
                 if cancelled {
                     drop(file);
-                    let _ = tokio::fs::remove_file(&path).await;
-                    return Err(ForgeError::Unsupported("Download cancelled.".into()));
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    return Ok(DownloadTaskOutcome::Cancelled);
+                }
+                if paused {
+                    file.flush().await.map_err(|err| {
+                        ForgeError::Unsupported(format!("could not pause download: {err}"))
+                    })?;
+                    drop(file);
+                    return Ok(DownloadTaskOutcome::Paused {
+                        path: part_path.display().to_string(),
+                        downloaded,
+                        total,
+                    });
                 }
                 file.flush().await.map_err(|err| {
                     ForgeError::Unsupported(format!("could not finish download: {err}"))
                 })?;
+                drop(file);
+                let final_path = unique_download_path(&dir, &safe_name);
+                tokio::fs::rename(&part_path, &final_path)
+                    .await
+                    .map_err(|err| {
+                        ForgeError::Unsupported(format!("could not finalize download: {err}"))
+                    })?;
                 let _ = events.send(Event::ReleaseAssetProgress {
                     id,
                     downloaded,
                     total,
                 });
-                Ok::<_, ForgeError>(path.display().to_string())
+                Ok::<_, ForgeError>(DownloadTaskOutcome::Done(final_path.display().to_string()))
             }
             .await;
-            Event::ReleaseAssetDownloaded {
-                id,
-                filename,
-                result: result.map_err(|e| e.to_string()),
+            match outcome {
+                Ok(DownloadTaskOutcome::Done(path)) => Event::ReleaseAssetDownloaded {
+                    id,
+                    filename,
+                    result: Ok(path),
+                },
+                Ok(DownloadTaskOutcome::Paused {
+                    path,
+                    downloaded,
+                    total,
+                }) => Event::DownloadPaused {
+                    id,
+                    path,
+                    downloaded,
+                    total,
+                },
+                Ok(DownloadTaskOutcome::Cancelled) => Event::DownloadCancelled { id },
+                Err(err) => Event::ReleaseAssetDownloaded {
+                    id,
+                    filename,
+                    result: Err(err.to_string()),
+                },
             }
         }
         Command::LoadLatestCommit {
@@ -1965,6 +2117,22 @@ async fn handle_command(
             Event::AccountDeleted { account_id, result }
         }
     }
+}
+
+enum DownloadTaskOutcome {
+    Done(String),
+    Paused {
+        path: String,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Cancelled,
+}
+
+fn content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let value = headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+    let (_, total) = value.rsplit_once('/')?;
+    total.trim().parse::<u64>().ok()
 }
 
 fn safe_filename(name: &str) -> String {

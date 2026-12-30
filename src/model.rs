@@ -19,6 +19,7 @@ pub struct ForgeKind(String);
 impl ForgeKind {
     pub const GITHUB: &'static str = "github";
     pub const CODEBERG: &'static str = "codeberg";
+    pub const GITEA: &'static str = "gitea";
 
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into().trim().to_ascii_lowercase())

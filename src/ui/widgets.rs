@@ -144,7 +144,9 @@ fn clickable_name_impl(
             Stroke::new(1.0, p.brand_strong),
         );
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    response
 }
 
 fn fit_with_ellipsis(
@@ -283,5 +285,7 @@ pub fn full_row_button(
         egui::FontId::proportional(11.5),
         p.muted,
     );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    response
 }

@@ -111,6 +111,113 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     section_title(
         ui,
         p,
+        "Refresh, cache and notifications",
+        Some("background sync and memory limits"),
+    );
+    ui.add_space(8.0);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Auto-refresh interval").color(p.text));
+            let mut secs = app.config.auto_refresh_secs;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut secs)
+                        .range(30..=3600)
+                        .suffix(" s"),
+                )
+                .on_hover_text("How often connected accounts refresh in the background")
+                .changed()
+            {
+                app.config.auto_refresh_secs = secs.clamp(30, 3600);
+                changed = true;
+            }
+            ui.label(RichText::new("minimum 30 seconds").small().color(p.muted));
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("HTTP cache pages").color(p.text));
+            let mut entries = app.config.cache_max_entries;
+            if ui
+                .add(egui::DragValue::new(&mut entries).range(0..=4096))
+                .on_hover_text("Maximum cached API responses; 0 disables the cache")
+                .changed()
+            {
+                app.config.cache_max_entries = entries.min(4096);
+                changed = true;
+            }
+            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(RichText::new("Cache size (MiB)").color(p.text));
+            let mut megabytes = app.config.cache_max_mb;
+            if ui
+                .add(egui::DragValue::new(&mut megabytes).range(0..=128))
+                .on_hover_text("Maximum memory used by cached API response bodies")
+                .changed()
+            {
+                app.config.cache_max_mb = megabytes.min(128);
+                changed = true;
+            }
+            ui.label(
+                RichText::new("applies after restart")
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Proxy URL").color(p.text));
+            let mut proxy = app.config.proxy.clone();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut proxy)
+                        .hint_text("http://127.0.0.1:7890")
+                        .desired_width(300.0),
+                )
+                .labelled_by(label.id)
+                .on_hover_text(
+                    "Optional HTTP(S) proxy applied to all forge requests; applies after restart",
+                )
+                .changed()
+            {
+                app.config.proxy = proxy.trim().to_owned();
+                changed = true;
+            }
+            ui.label(
+                RichText::new("applies after restart")
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        ui.add_space(4.0);
+        let mut desktop = app.config.desktop_notifications;
+        if ui
+            .checkbox(
+                &mut desktop,
+                RichText::new("Desktop notifications for new unread items").color(p.text),
+            )
+            .on_hover_text("Uses notify-send when a background refresh finds new notifications")
+            .changed()
+        {
+            app.config.desktop_notifications = desktop;
+            changed = true;
+        }
+        if changed {
+            app.save_config();
+        }
+        ui.label(
+            RichText::new(
+                "Workspace snapshots are cached on disk so repositories and notifications appear instantly on the next launch, then refresh in the background.",
+            )
+            .small()
+            .color(p.muted),
+        );
+    });
+    ui.add_space(18.0);
+
+    section_title(
+        ui,
+        p,
         "Navigation",
         Some("optional keyboard-driven scrolling"),
     );

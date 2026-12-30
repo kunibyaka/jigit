@@ -668,7 +668,8 @@ impl ForgeRegistry {
         let mut registry = Self::default();
         let cache = ResponseCache::with_limits(max_entries, max_bytes);
         registry.register(github::GithubAdapter::with_cache(cache.clone()));
-        registry.register(codeberg::CodebergAdapter::with_cache(cache));
+        registry.register(codeberg::CodebergAdapter::with_cache(cache.clone()));
+        registry.register(codeberg::CodebergAdapter::gitea_with_cache(cache));
         registry
     }
 
@@ -695,21 +696,35 @@ impl ForgeRegistry {
 
 /// Build the shared HTTP client used by all adapters.
 pub fn http_client() -> Result<Client, ForgeError> {
-    Client::builder()
+    http_client_with_proxy(None)
+}
+
+/// HTTP client with an optional proxy applied to every request.
+pub fn http_client_with_proxy(proxy: Option<&str>) -> Result<Client, ForgeError> {
+    let mut builder = Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(std::time::Duration::from_secs(25))
-        .build()
-        .map_err(ForgeError::Http)
+        .timeout(std::time::Duration::from_secs(25));
+    if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
+    builder.build().map_err(ForgeError::Http)
 }
 
 /// Client for large streaming downloads: no total-request timeout (only a
 /// connect timeout), so slow multi-hundred-MB assets are not aborted.
 pub fn download_http_client() -> Result<Client, ForgeError> {
-    Client::builder()
+    download_http_client_with_proxy(None)
+}
+
+/// Download client with an optional proxy applied to every request.
+pub fn download_http_client_with_proxy(proxy: Option<&str>) -> Result<Client, ForgeError> {
+    let mut builder = Client::builder()
         .user_agent(USER_AGENT)
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(ForgeError::Http)
+        .connect_timeout(std::time::Duration::from_secs(20));
+    if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
+    builder.build().map_err(ForgeError::Http)
 }
 
 /// Apply an adapter's auth header to a request builder.
@@ -1276,10 +1291,13 @@ mod tests {
     #[test]
     fn registry_has_github_and_codeberg() {
         let registry = ForgeRegistry::with_defaults();
-        assert_eq!(registry.kinds(), vec!["codeberg", "github"]);
+        assert_eq!(registry.kinds(), vec!["codeberg", "gitea", "github"]);
         assert!(registry.get(&ForgeKind::GITHUB.into()).is_some());
         assert!(registry.get(&ForgeKind::CODEBERG.into()).is_some());
+        assert!(registry.get(&ForgeKind::GITEA.into()).is_some());
         assert!(registry.get(&"gitlab".into()).is_none());
+        let limited = ForgeRegistry::with_cache_limits(0, 0);
+        assert!(limited.get(&ForgeKind::GITHUB.into()).is_some());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! config directory. Tokens are kept in the OS keyring when available, with a
 //! `0600` file fallback for headless or misconfigured environments.
 
-use crate::model::Account;
+use crate::model::{Account, Workspace};
 use crate::shortcuts::KeyBindings;
 use crate::theme::ThemeMode;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ pub enum StorageError {
     Keyring(#[from] keyring::Error),
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub accounts: Vec<Account>,
@@ -41,6 +41,51 @@ pub struct AppConfig {
     pub demo_enabled: bool,
     #[serde(default)]
     pub ui: UiPrefs,
+    /// Background refresh interval in seconds (minimum 30).
+    #[serde(default = "default_auto_refresh_secs")]
+    pub auto_refresh_secs: u64,
+    /// Maximum number of HTTP response pages kept in memory (0 disables the cache).
+    #[serde(default = "default_cache_entries")]
+    pub cache_max_entries: usize,
+    /// Maximum size of cached HTTP response bodies in MiB (0 disables the cache).
+    #[serde(default = "default_cache_mb")]
+    pub cache_max_mb: usize,
+    /// Send a desktop notification when new unread notifications arrive.
+    #[serde(default)]
+    pub desktop_notifications: bool,
+    /// Optional HTTP(S) proxy URL applied to all forge requests.
+    #[serde(default)]
+    pub proxy: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            accounts: Vec::new(),
+            theme: ThemeMode::default(),
+            keybindings: KeyBindings::default(),
+            vim_mode: false,
+            demo_enabled: false,
+            ui: UiPrefs::default(),
+            auto_refresh_secs: default_auto_refresh_secs(),
+            cache_max_entries: default_cache_entries(),
+            cache_max_mb: default_cache_mb(),
+            desktop_notifications: false,
+            proxy: String::new(),
+        }
+    }
+}
+
+fn default_auto_refresh_secs() -> u64 {
+    300
+}
+
+fn default_cache_entries() -> usize {
+    256
+}
+
+fn default_cache_mb() -> usize {
+    6
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.
@@ -129,6 +174,34 @@ fn config_path() -> PathBuf {
     config_dir()
         .map(|dir| dir.join("accounts.json"))
         .unwrap_or_else(|_| PathBuf::from("accounts.json"))
+}
+
+fn workspace_cache_path(account_id: &str) -> Result<PathBuf, StorageError> {
+    let key: String = account_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Ok(config_dir()?.join("cache").join(format!("{key}.json")))
+}
+
+/// Load the last successful workspace snapshot for an account, if any.
+pub fn load_workspace_cache(account_id: &str) -> Option<Workspace> {
+    let path = workspace_cache_path(account_id).ok()?;
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Persist the latest workspace snapshot so the next launch can render
+/// repositories and notifications immediately while the network refresh runs.
+pub fn save_workspace_cache(account_id: &str, workspace: &Workspace) -> Result<(), StorageError> {
+    let path = workspace_cache_path(account_id)?;
+    write_json(&path, workspace)
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
@@ -260,6 +333,7 @@ mod tests {
                     full_name: "alice/demo".into(),
                 }],
             },
+            ..AppConfig::default()
         };
         let json = serde_json::to_string(&config).unwrap();
         let decoded: AppConfig = serde_json::from_str(&json).unwrap();

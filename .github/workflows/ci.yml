@@ -4,35 +4,24 @@ on:
   push:
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  check:
-    name: Format, lint, and test
+  rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install system libraries
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev pkg-config
-
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb1-dev \
+            libx11-dev libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
       - uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
+      - name: Format
         run: cargo fmt --check
-
-      - name: Lint
+      - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
-
       - name: Test
-        run: cargo test
-
-      - name: Build
-        run: cargo build
+        run: cargo test --all-targets
