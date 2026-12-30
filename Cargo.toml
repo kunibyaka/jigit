@@ -1,0 +1,23 @@
+[package]
+name = "jigit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A unified, forge-pluggable desktop client for GitHub, Codeberg and beyond"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/jigit/jigit"
+keywords = ["git", "github", "codeberg", "forgejo", "gui"]
+categories = ["development-tools", "gui"]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "wayland",
+    "x11",
+    "default_fonts",
+    "system_fonts",
+    "clipboard",
+    "links",
+] }
+egui = "0.38"

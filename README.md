@@ -1,0 +1,102 @@
+# Jigit
+
+A unified desktop client for Git forges, written in Rust. Sign in to GitHub and
+Codeberg side by side, browse repositories, triage notifications, and create
+issues or pull requests from one interface.
+
+The interface takes visual cues from Codeberg's clean, utilitarian web layout
+while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
+
+> **Status: early prototype.** The UI, theme, account storage, forge adapter
+> layer, and a built-in offline demo dataset are in place. Live API calls are
+> implemented for GitHub and Codeberg personal access tokens; OAuth device/PKCE
+> login, caching, and local git branch pushing for PR creation are on the
+> roadmap.
+
+## Highlights
+
+- **One inbox for multiple forges.** Accounts are keyed by forge kind, host,
+  and username so a GitHub account and a Codeberg account coexist cleanly.
+- **Pluggable adapters.** The core talks to a `ForgeAdapter` trait through a
+  `ForgeRegistry`; `ForgeKind` is an extensible string identifier, not a closed
+  enum. Adding GitLab, Gitea, or Forgejo instances later does not require
+  changing the domain model or the UI.
+- **Token hygiene.** Personal access tokens are stored in the OS keyring when
+  available, with a `0600` fallback file otherwise. Tokens are never written to
+  `accounts.json`.
+- **Immediate preview.** Launch with no accounts and load the built-in demo
+  workspace to explore the full interface offline.
+
+## Running
+
+```bash
+cargo run
+```
+
+```bash
+cargo test
+cargo fmt --check
+cargo clippy --all-targets
+```
+
+## Adding an account
+
+1. Open **Accounts** in the sidebar and choose **GitHub** or **Codeberg**.
+2. Paste a personal access token:
+   - GitHub: fine-grained token with `Read access to metadata` plus the
+     `Issues` and `Pull requests` scopes as needed.
+   - Codeberg: token with `read:user`, `read:repository`, `read:notification`,
+     and `write:issue` / `write:pull` for write actions.
+3. Click **Verify & save**. Jigit calls the forge's `/user` endpoint to resolve
+   your username before saving.
+
+The host field defaults to `github.com` and `codeberg.org`. Selecting the
+**Codeberg** adapter with a different host also works against any compatible
+Forgejo instance.
+
+## Architecture
+
+```
+src/
+  main.rs          eframe bootstrap and window icon
+  lib.rs           library root
+  model.rs         forge-neutral domain types + extensible ForgeKind
+  forge/
+    mod.rs         ForgeAdapter trait, ForgeRegistry, shared HTTP helpers
+    github.rs      GitHub REST API implementation
+    codeberg.rs    Codeberg / Forgejo REST API implementation
+  storage.rs       account metadata + keyring token store
+  demo.rs          offline sample workspace
+  worker.rs        async command bridge (UI thread -> tokio runtime)
+  theme.rs         Fjord palette and egui Visuals
+  ui/
+    mod.rs         application shell, top bar, sidebar, view routing
+    widgets.rs     shared styled widgets
+    dashboard.rs   overview and recent activity
+    repos.rs       repository browser
+    notifications.rs unified notification inbox
+    compose.rs     create issue / pull request
+    accounts.rs    account management
+```
+
+The GUI thread never performs network I/O. It sends `Command` values to
+`worker.rs`, which runs them on a Tokio runtime and returns `Event` values that
+the UI consumes on its next frame.
+
+## Roadmap
+
+- [x] Multi-account model and pluggable forge registry
+- [x] GitHub and Codeberg read/write adapters for PATs
+- [x] Fjord light/dark theme and Codeberg-inspired layout
+- [x] Demo workspace, repository browser, unified notifications, issue/PR composer
+- [ ] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE
+- [ ] Response caching with `ETag`, rate-limit awareness, and exponential backoff
+- [ ] Local git integration for pushing a feature branch before opening a PR
+- [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+Jigit is an independent project and is not affiliated with Codeberg e.V. or
+GitHub, Inc.
