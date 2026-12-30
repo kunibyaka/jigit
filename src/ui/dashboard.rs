@@ -19,6 +19,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let profile = app.dashboard_profile.overview.clone();
     let loading = app.dashboard_profile.loading;
     let error = app.dashboard_profile.error.clone();
+    let workspace_loading = app.loading.contains(&account.id);
+    let avatar_url = profile
+        .as_ref()
+        .and_then(|overview| overview.profile.avatar_url.clone())
+        .or_else(|| account.avatar_url.clone());
+    app.ensure_avatar(avatar_url.as_deref());
+    let avatar_texture = app.avatar_texture(avatar_url.as_deref());
     let mut repos: Vec<_> = if let Some(workspace) = app.workspaces.get(&account.id) {
         workspace
             .repos
@@ -44,7 +51,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         // Left profile column.
         ui.vertical(|ui| {
             ui.set_width(left_width);
-            profile_card(app, ui, p, &account, profile.as_ref());
+            profile_card(
+                app,
+                ui,
+                p,
+                &account,
+                profile.as_ref(),
+                avatar_texture.as_ref(),
+            );
         });
         ui.add_space(18.0);
         ui.separator();
@@ -147,10 +161,22 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add_space(6.0);
             card(ui, p, |ui| {
                 if repos.is_empty() {
-                    ui.label(
-                        RichText::new("No repositories loaded yet. Press Refresh to sync this account.")
+                    if workspace_loading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Loading repositories...")
+                                    .color(p.muted),
+                            );
+                        });
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "No repositories loaded yet. Press Refresh to sync this account.",
+                            )
                             .color(p.muted),
-                    );
+                        );
+                    }
                 }
                 for (index, repo) in repos.iter().take(6).enumerate() {
                     if index > 0 {
@@ -213,6 +239,7 @@ fn profile_card(
     p: &Palette,
     account: &Account,
     overview: Option<&UserOverview>,
+    avatar_texture: Option<&egui::TextureHandle>,
 ) {
     let profile = overview.map(|overview| &overview.profile);
     egui::Frame::default()
@@ -223,20 +250,15 @@ fn profile_card(
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), egui::Sense::hover());
-                let painter = ui.painter();
-                painter.rect_filled(rect, 12.0, p.forge_dot(&account.forge));
-                let initials = account.initials();
-                let color = if account.forge == crate::model::ForgeKind::GITHUB {
-                    p.sidebar_text
-                } else {
-                    p.on_brand
-                };
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    initials,
-                    egui::FontId::proportional(30.0),
-                    color,
+                super::avatars::paint_avatar(
+                    ui,
+                    rect,
+                    p,
+                    &account.initials(),
+                    &account.forge,
+                    avatar_texture,
+                    12.0,
+                    30.0,
                 );
                 ui.add_space(10.0);
                 ui.label(
@@ -261,7 +283,7 @@ fn profile_card(
                 .and_then(|profile| profile.bio.as_deref())
                 .filter(|bio| !bio.trim().is_empty())
             {
-                ui.label(RichText::new(bio).color(p.text));
+                super::markdown::render_markdown(ui, p, bio);
                 ui.add_space(8.0);
             }
             ui.separator();

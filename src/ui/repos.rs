@@ -239,7 +239,41 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
     });
 }
 
+fn skeleton_list(ui: &mut egui::Ui, p: &Palette) {
+    let time = ui.input(|input| input.time) as f32;
+    let width = ui.available_width();
+    for row in 0..5 {
+        let pulse = ((time * 2.2 - row as f32 * 0.25).sin() * 0.5 + 0.5) * 0.55 + 0.2;
+        let color = super::lerp_color(p.panel, p.border, pulse);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(width * 0.45, 14.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 4.0, color);
+        ui.add_space(6.0);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(width * 0.85, 10.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 4.0, color);
+        ui.add_space(12.0);
+    }
+    ui.ctx().request_repaint();
+}
+
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    let visible_accounts = app.visible_accounts();
+    let loading_accounts: Vec<String> = visible_accounts
+        .iter()
+        .filter(|account| {
+            !app.is_demo(&account.id)
+                && (app.loading.contains(&account.id)
+                    || (!app.workspaces.contains_key(&account.id)
+                        && !app.account_errors.contains_key(&account.id)))
+        })
+        .map(|account| account.label())
+        .collect();
+    let syncing_accounts: Vec<String> = visible_accounts
+        .iter()
+        .filter(|account| !app.is_demo(&account.id) && app.loading.contains(&account.id))
+        .map(|account| account.label())
+        .collect();
     ui.label(RichText::new("Repositories").heading().color(p.text));
     ui.label(
         RichText::new(
@@ -410,10 +444,50 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     );
     ui.add_space(6.0);
 
-    if repos.is_empty() {
-        card(ui, p, |ui| {
-            ui.label(RichText::new("No repositories match the current filters.").color(p.muted));
+    if !syncing_accounts.is_empty() && !repos.is_empty() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(format!(
+                    "Syncing {} in the background...",
+                    syncing_accounts.join(", ")
+                ))
+                .small()
+                .color(p.muted),
+            );
         });
+        ui.add_space(6.0);
+    }
+
+    if repos.is_empty() {
+        if !loading_accounts.is_empty() {
+            card(ui, p, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(format!(
+                            "Loading repositories for {}...",
+                            loading_accounts.join(", ")
+                        ))
+                        .strong()
+                        .color(p.text),
+                    );
+                });
+                ui.label(
+                    RichText::new("Fetching repositories from the forge. This can take a moment for large accounts.")
+                        .small()
+                        .color(p.muted),
+                );
+                ui.add_space(10.0);
+                skeleton_list(ui, p);
+            });
+        } else {
+            card(ui, p, |ui| {
+                ui.label(
+                    RichText::new("No repositories match the current filters.").color(p.muted),
+                );
+            });
+        }
     } else {
         card(ui, p, |ui| {
             for (idx, repo) in repos.iter().enumerate() {

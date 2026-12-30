@@ -654,7 +654,7 @@ pub fn user_overview(account: &Account, username: &str) -> UserOverview {
         login: username.to_owned(),
         name,
         bio: Some(format!(
-            "Building open tools on {} (demo profile).",
+            "Building open tools on {} — **demo profile**.\n\n[Profile guide](https://example.org) · ![Demo badge](https://example.org/badge.svg)",
             account.forge
         )),
         avatar_url: None,

@@ -1,0 +1,310 @@
+//! Small Markdown renderer for profile bios and repository READMEs.
+
+use crate::theme::Palette;
+use egui::{RichText, Ui};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
+use std::ops::Range;
+
+/// Render Markdown into egui widgets using the active palette.
+pub fn render_markdown(ui: &mut Ui, p: &Palette, markdown: &str) {
+    let events: Vec<Event<'_>> = Parser::new(markdown).collect();
+    render_range(ui, p, &events, 0..events.len(), 0, None);
+}
+
+fn matching_end(events: &[Event<'_>], start: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, event) in events.iter().enumerate().skip(start) {
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index;
+                }
+            }
+            _ => {}
+        }
+    }
+    events.len().saturating_sub(1)
+}
+
+fn render_range(
+    ui: &mut Ui,
+    p: &Palette,
+    events: &[Event<'_>],
+    range: Range<usize>,
+    quote_depth: usize,
+    base_size: Option<f32>,
+) {
+    let mut index = range.start;
+    while index < range.end {
+        match &events[index] {
+            Event::Start(Tag::Paragraph) => {
+                let end = matching_end(events, index);
+                ui.add_space(4.0);
+                if quote_depth > 0 {
+                    ui.horizontal(|ui| {
+                        let bar = egui::Rect::from_min_size(
+                            ui.cursor().left_top(),
+                            egui::vec2(3.0, 18.0),
+                        );
+                        ui.painter().rect_filled(bar, 1.0, p.brand);
+                        ui.add_space(7.0);
+                        ui.vertical(|ui| {
+                            render_inline(ui, p, &events[index + 1..end], base_size, quote_depth);
+                        });
+                    });
+                } else {
+                    render_inline(ui, p, &events[index + 1..end], base_size, quote_depth);
+                }
+                index = end + 1;
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                let end = matching_end(events, index);
+                let size = match level {
+                    HeadingLevel::H1 => 24.0,
+                    HeadingLevel::H2 => 20.0,
+                    HeadingLevel::H3 => 17.0,
+                    _ => 15.0,
+                };
+                ui.add_space(if matches!(level, HeadingLevel::H1) {
+                    10.0
+                } else {
+                    7.0
+                });
+                render_inline(ui, p, &events[index + 1..end], Some(size), quote_depth);
+                index = end + 1;
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                let end = matching_end(events, index);
+                let mut code = String::new();
+                for event in &events[index + 1..end] {
+                    if let Event::Text(text) = event {
+                        code.push_str(text);
+                    }
+                }
+                ui.add_space(4.0);
+                egui::Frame::default()
+                    .fill(p.canvas)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(5.0)
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(code.trim_end()).monospace().color(p.text),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(4.0);
+                index = end + 1;
+            }
+            Event::Start(Tag::List(start)) => {
+                let end = matching_end(events, index);
+                render_list(ui, p, events, index + 1..end, *start, quote_depth);
+                index = end + 1;
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                let end = matching_end(events, index);
+                render_range(ui, p, events, index + 1..end, quote_depth + 1, base_size);
+                index = end + 1;
+            }
+            Event::Rule => {
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                index += 1;
+            }
+            Event::Start(_) => {
+                let end = matching_end(events, index);
+                render_range(ui, p, events, index + 1..end, quote_depth, base_size);
+                index = end + 1;
+            }
+            Event::Text(text) | Event::Code(text) => {
+                let text = text.trim();
+                if !text.is_empty() {
+                    ui.label(
+                        RichText::new(text)
+                            .size(base_size.unwrap_or(14.0))
+                            .color(p.text),
+                    );
+                }
+                index += 1;
+            }
+            Event::End(_) => index += 1,
+            _ => index += 1,
+        }
+    }
+}
+
+fn render_list(
+    ui: &mut Ui,
+    p: &Palette,
+    events: &[Event<'_>],
+    range: Range<usize>,
+    start: Option<u64>,
+    quote_depth: usize,
+) {
+    let mut index = range.start;
+    let mut number = start.unwrap_or(1);
+    while index < range.end {
+        if let Event::Start(Tag::Item) = &events[index] {
+            let end = matching_end(events, index);
+            let marker = if start.is_some() {
+                format!("{number}.")
+            } else {
+                "•".to_owned()
+            };
+            number += 1;
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(marker).strong().color(p.brand_strong));
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width());
+                    render_range(ui, p, events, index + 1..end, quote_depth, None);
+                });
+            });
+            index = end + 1;
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn render_inline(
+    ui: &mut Ui,
+    p: &Palette,
+    events: &[Event<'_>],
+    base_size: Option<f32>,
+    quote_depth: usize,
+) {
+    let mut bold = 0usize;
+    let mut italic = 0usize;
+    let mut strike = 0usize;
+    let mut link: Option<String> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+        let mut index = 0;
+        while index < events.len() {
+            match &events[index] {
+                Event::Start(Tag::Strong) => {
+                    bold += 1;
+                    index += 1;
+                }
+                Event::End(pulldown_cmark::TagEnd::Strong) => {
+                    bold = bold.saturating_sub(1);
+                    index += 1;
+                }
+                Event::Start(Tag::Emphasis) => {
+                    italic += 1;
+                    index += 1;
+                }
+                Event::End(pulldown_cmark::TagEnd::Emphasis) => {
+                    italic = italic.saturating_sub(1);
+                    index += 1;
+                }
+                Event::Start(Tag::Strikethrough) => {
+                    strike += 1;
+                    index += 1;
+                }
+                Event::End(pulldown_cmark::TagEnd::Strikethrough) => {
+                    strike = strike.saturating_sub(1);
+                    index += 1;
+                }
+                Event::Start(Tag::Link { dest_url, .. }) => {
+                    link = Some(dest_url.to_string());
+                    index += 1;
+                }
+                Event::End(pulldown_cmark::TagEnd::Link) => {
+                    link = None;
+                    index += 1;
+                }
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    let end = matching_end(events, index);
+                    let mut alt = String::new();
+                    for event in &events[index + 1..end] {
+                        if let Event::Text(text) | Event::Code(text) = event {
+                            alt.push_str(text);
+                        }
+                    }
+                    let alt = alt.trim().to_owned();
+                    let target = link.clone().unwrap_or_else(|| dest_url.to_string());
+                    let label = if alt.is_empty() {
+                        "image".to_owned()
+                    } else {
+                        alt
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(label).small().color(p.brand_strong))
+                                .fill(p.brand_soft)
+                                .corner_radius(4.0),
+                        )
+                        .on_hover_text(target.clone())
+                        .clicked()
+                    {
+                        let _ = open::that(&target);
+                    }
+                    index = end + 1;
+                }
+                Event::Text(text) => {
+                    let words: Vec<&str> = text.split_whitespace().collect();
+                    for (word_index, word) in words.into_iter().enumerate() {
+                        if word_index > 0 {
+                            ui.add_space(1.0);
+                        }
+                        let mut rich = RichText::new(word)
+                            .color(p.text)
+                            .size(base_size.unwrap_or(14.0));
+                        if base_size.is_some() {
+                            rich = rich.strong();
+                        }
+                        if bold > 0 {
+                            rich = rich.strong();
+                        }
+                        if italic > 0 {
+                            rich = rich.italics();
+                        }
+                        if strike > 0 {
+                            rich = rich.strikethrough();
+                        }
+                        if let Some(url) = &link {
+                            if ui
+                                .add(egui::Link::new(rich.color(p.brand_strong)))
+                                .on_hover_text(url)
+                                .clicked()
+                            {
+                                let _ = open::that(url);
+                            }
+                        } else {
+                            ui.label(rich);
+                        }
+                    }
+                    index += 1;
+                }
+                Event::Code(code) => {
+                    let rich = RichText::new(code.as_ref())
+                        .monospace()
+                        .color(p.text)
+                        .background_color(p.canvas)
+                        .size(base_size.unwrap_or(14.0) - 1.0);
+                    ui.label(rich);
+                    index += 1;
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    ui.add_space(2.0);
+                    index += 1;
+                }
+                Event::Html(html) | Event::InlineHtml(html) => {
+                    let text = html.trim();
+                    if !text.is_empty() && quote_depth == 0 {
+                        ui.label(RichText::new(text).small().color(p.muted));
+                    }
+                    index += 1;
+                }
+                _ => index += 1,
+            }
+        }
+    });
+}

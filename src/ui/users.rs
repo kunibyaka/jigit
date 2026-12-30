@@ -1,7 +1,7 @@
 //! User profile and daily activity heatmap.
 
 use super::JigitApp;
-use super::widgets::{avatar, card, link_button, status_line};
+use super::widgets::{card, link_button, status_line};
 use crate::demo;
 use crate::model::{ActivityDay, ForgeKind, UserOverview};
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -290,7 +290,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .as_deref()
         .map(|account_id| app.forge_for(account_id))
         .unwrap_or_else(|| ForgeKind::GITHUB.into());
-    profile_card(ui, p, &overview, &forge);
+    let avatar_url = overview.profile.avatar_url.clone();
+    app.ensure_avatar(avatar_url.as_deref());
+    let avatar_texture = app.avatar_texture(avatar_url.as_deref());
+    profile_card(ui, p, &overview, &forge, avatar_texture.as_ref());
     ui.add_space(12.0);
     activity_card(ui, p, &overview.activity);
 }
@@ -372,7 +375,13 @@ fn known_users(app: &JigitApp) -> Vec<(String, String)> {
     users
 }
 
-fn profile_card(ui: &mut egui::Ui, p: &Palette, overview: &UserOverview, forge: &ForgeKind) {
+fn profile_card(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    overview: &UserOverview,
+    forge: &ForgeKind,
+    avatar_texture: Option<&egui::TextureHandle>,
+) {
     let profile = &overview.profile;
     card(ui, p, |ui| {
         ui.horizontal(|ui| {
@@ -383,7 +392,8 @@ fn profile_card(ui: &mut egui::Ui, p: &Palette, overview: &UserOverview, forge: 
                 .take(2)
                 .collect::<String>()
                 .to_uppercase();
-            avatar(ui, p, &initials, forge);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
+            super::avatars::paint_avatar(ui, rect, p, &initials, forge, avatar_texture, 9.0, 17.0);
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.label(
@@ -405,7 +415,7 @@ fn profile_card(ui: &mut egui::Ui, p: &Palette, overview: &UserOverview, forge: 
         });
         if let Some(bio) = profile.bio.as_deref().filter(|bio| !bio.trim().is_empty()) {
             ui.add_space(6.0);
-            ui.label(RichText::new(bio).color(p.text));
+            super::markdown::render_markdown(ui, p, bio);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

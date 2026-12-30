@@ -3,7 +3,7 @@
 //! UI code only sends [`Command`] values and drains [`Event`] values; no
 //! blocking network or keyring I/O ever happens inside `eframe::App::ui`.
 
-use crate::forge::{ForgeError, ForgeRegistry, http_client};
+use crate::forge::{ForgeError, ForgeRegistry, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
@@ -147,6 +147,9 @@ pub enum Command {
         branch: String,
         path: String,
     },
+    LoadAvatar {
+        url: String,
+    },
     GithubDeviceLogin {
         client_id: String,
         host: String,
@@ -265,6 +268,10 @@ pub enum Event {
         branch: String,
         path: String,
         result: Result<RepoOverview, String>,
+    },
+    AvatarLoaded {
+        url: String,
+        result: Result<Vec<u8>, String>,
     },
     DeviceCodeReady(crate::oauth::DeviceCodeInfo),
     OAuthUrlReady {
@@ -881,6 +888,23 @@ async fn handle_command(
                 key,
                 branch,
                 path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadAvatar { url } => {
+            let result = async {
+                let response = send_with_retry(|| http.get(url.clone())).await?;
+                let bytes = response.bytes().await?;
+                if bytes.len() > 4 * 1024 * 1024 {
+                    return Err(ForgeError::Unsupported(
+                        "avatar image is larger than 4 MB".into(),
+                    ));
+                }
+                Ok::<_, ForgeError>(bytes.to_vec())
+            }
+            .await;
+            Event::AvatarLoaded {
+                url,
                 result: result.map_err(|e| e.to_string()),
             }
         }

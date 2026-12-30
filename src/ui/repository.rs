@@ -1582,7 +1582,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 .id_salt("repo_readme")
                 .max_height(420.0)
                 .show(ui, |ui| {
-                    ui.label(RichText::new(&readme.content).color(p.text));
+                    super::markdown::render_markdown(ui, p, &readme.content);
                 });
         });
     } else if overview.path.is_empty() {
@@ -2154,7 +2154,7 @@ fn body_view(ui: &mut egui::Ui, p: &Palette, body: Option<&str>) {
     let body = body.map(str::trim).filter(|body| !body.is_empty());
     match body {
         Some(body) => {
-            ui.label(RichText::new(body).color(p.text));
+            super::markdown::render_markdown(ui, p, body);
         }
         None => {
             ui.label(RichText::new("No description provided.").color(p.muted));

@@ -37,10 +37,13 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 - **Codeberg-inspired workspace.** Dark Fjord theme by default, a full-screen
   **Add account** call to action on first launch, a left sidebar with
   Dashboard, Repositories, Issues, Pull requests, and Notifications, and
-  clickable account buttons at the bottom with avatars and sync status dots
-  (green connected, red error, gold syncing, plus an All accounts mode).
-  Selecting an account filters repositories, issues, pull requests, and
-  notifications to it.
+  clickable account buttons at the bottom with real avatars loaded through the
+  worker thread and sync status dots (green connected, red error, gold
+  syncing, plus an All accounts mode). Selecting an account filters
+  repositories, issues, pull requests, and notifications to it. Profiles and
+  READMEs render Markdown (headings, links, images as link chips, code,
+  lists, quotes), and loading states use skeletons, spinners, and an animated
+  top progress bar.
 - **Profile-style dashboard.** The main page shows the active account's profile
   card (avatar, bio, followers/following, repositories, join date) beside a
   greeting, summary tiles, recent repositories, and the yearly activity
@@ -152,6 +155,8 @@ src/
     repos.rs       repository browser, sorting, and forge-wide search
     repository.rs  repository code page plus issues / PRs / releases / activity
     items.rs       cross-repository issues and pull requests for tracked repos
+    avatars.rs     avatar download cache and rounded image painting
+    markdown.rs    lightweight Markdown renderer for bios and READMEs
     users.rs       user profiles and daily activity heatmap
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
@@ -183,6 +188,7 @@ requests.
 - [x] Codeberg-style redesign: onboarding, clickable account switcher, profile dashboard
 - [x] Repository code page with branches, files, README, releases, and commit activity
 - [x] Tracked repositories with cross-repository Issues and Pull requests views
+- [x] Real avatar loading, Markdown bios and READMEs, loading skeletons, and UI animations
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

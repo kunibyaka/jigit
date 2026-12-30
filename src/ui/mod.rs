@@ -1,9 +1,11 @@
 //! Application shell, navigation, and state.
 
 pub mod accounts;
+pub mod avatars;
 pub mod compose;
 pub mod dashboard;
 pub mod items;
+pub mod markdown;
 pub mod notifications;
 pub mod repos;
 pub mod repository;
@@ -103,6 +105,7 @@ pub struct JigitApp {
     pub dashboard_profile: users::ProfileSlot,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
+    pub avatars: avatars::AvatarCache,
     last_refresh: Instant,
 }
 
@@ -143,6 +146,7 @@ impl JigitApp {
             dashboard_profile: users::ProfileSlot::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
+            avatars: avatars::AvatarCache::default(),
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
@@ -568,7 +572,7 @@ impl JigitApp {
             .unwrap_or_default()
     }
 
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self, ctx: &egui::Context) {
         for event in self.worker.drain() {
             match event {
                 Event::AccountVerified(result) => {
@@ -772,6 +776,9 @@ impl JigitApp {
                 } => {
                     self.apply_repo_overview(key, branch, path, result);
                 }
+                Event::AvatarLoaded { url, result } => {
+                    self.apply_avatar_loaded(ctx, url, result);
+                }
                 Event::NotificationMarked {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),
@@ -802,7 +809,7 @@ impl JigitApp {
 
 impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.drain_events();
+        self.drain_events(ui.ctx());
         if self.applied_theme != self.config.theme {
             theme::install(ui.ctx(), self.config.theme);
             self.applied_theme = self.config.theme;
@@ -901,6 +908,9 @@ impl JigitApp {
         let unread = self.unread_notification_count();
         let accounts = self.all_accounts();
         let active_account = self.config.ui.active_account.clone();
+        for account in &accounts {
+            self.ensure_avatar(account.avatar_url.as_deref());
+        }
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
@@ -1024,7 +1034,8 @@ impl JigitApp {
                         } else {
                             p.danger
                         };
-                        if account_row(ui, p, account, selected, dot) {
+                        let texture = self.avatar_texture(account.avatar_url.as_deref());
+                        if account_row(ui, p, account, selected, dot, texture.as_ref()) {
                             self.set_active_account(Some(account.id.clone()));
                         }
                     }
@@ -1123,6 +1134,30 @@ impl JigitApp {
                     ],
                     egui::Stroke::new(1.0, p.border),
                 );
+                if !self.loading.is_empty() {
+                    let time = ui.input(|input| input.time) as f32;
+                    let phase = (time * 0.65).fract();
+                    let width = ui.available_width();
+                    let top = ui.min_rect().bottom() - 1.0;
+                    let track = egui::Rect::from_min_size(
+                        egui::pos2(ui.min_rect().left(), top),
+                        egui::vec2(width, 2.0),
+                    );
+                    let head = width * 0.28;
+                    let x = track.left() + (width + head) * phase - head;
+                    let start = x.max(track.left());
+                    let end = (x + head).min(track.right());
+                    let painter = ui.painter();
+                    painter.rect_filled(track, 0.0, p.border);
+                    if end > start {
+                        let bar = egui::Rect::from_min_max(
+                            egui::pos2(start, top),
+                            egui::pos2(end, top + 2.0),
+                        );
+                        painter.rect_filled(bar, 1.0, p.brand);
+                    }
+                    ui.ctx().request_repaint();
+                }
 
                 egui::ScrollArea::vertical()
                     .id_salt("main_scroll")
@@ -1153,69 +1188,88 @@ impl JigitApp {
     }
 }
 
+pub(crate) fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    egui::Color32::from_rgba_unmultiplied(
+        lerp(a.r(), b.r()),
+        lerp(a.g(), b.g()),
+        lerp(a.b(), b.b()),
+        lerp(a.a(), b.a()),
+    )
+}
+
 fn account_row(
     ui: &mut egui::Ui,
     p: &Palette,
     account: &Account,
     selected: bool,
     status: egui::Color32,
+    texture: Option<&egui::TextureHandle>,
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("account_hover", &account.id)),
+        response.hovered() && !selected,
+        0.14,
+    );
     let fill = if selected {
         p.brand
-    } else if response.hovered() {
-        p.sidebar_hover
     } else {
-        egui::Color32::TRANSPARENT
+        lerp_color(p.sidebar, p.sidebar_hover, hover_t)
     };
-    {
-        let painter = ui.painter();
-        painter.rect_filled(rect, 6.0, fill);
-        let avatar_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 8.0, rect.center().y - 13.0),
-            egui::vec2(26.0, 26.0),
-        );
-        painter.rect_filled(avatar_rect, 7.0, p.forge_dot(&account.forge));
-        let initials_color = if account.forge == ForgeKind::GITHUB {
-            p.sidebar_text
-        } else {
-            p.on_brand
-        };
-        painter.text(
-            avatar_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            account.initials(),
-            egui::FontId::proportional(10.0),
-            initials_color,
-        );
-        let text_x = avatar_rect.right() + 8.0;
-        let name_color = if selected { p.on_brand } else { p.sidebar_text };
-        let sub_color = if selected {
-            p.on_brand
-        } else {
-            p.sidebar_muted
-        };
-        painter.text(
-            egui::pos2(text_x, rect.center().y - 8.0),
-            egui::Align2::LEFT_CENTER,
-            account.label(),
-            egui::FontId::proportional(13.0),
-            name_color,
-        );
-        painter.text(
-            egui::pos2(text_x, rect.center().y + 7.0),
-            egui::Align2::LEFT_CENTER,
-            format!("@{} · {}", account.username, account.host),
-            egui::FontId::proportional(10.0),
-            sub_color,
-        );
-        painter.circle_filled(
-            egui::pos2(rect.right() - 14.0, rect.center().y),
-            4.5,
-            status,
-        );
-    }
+    ui.painter().rect_filled(rect, 6.0, fill);
+    let avatar_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, rect.center().y - 13.0),
+        egui::vec2(26.0, 26.0),
+    );
+    avatars::paint_avatar(
+        ui,
+        avatar_rect,
+        p,
+        &account.initials(),
+        &account.forge,
+        texture,
+        7.0,
+        10.0,
+    );
+    let text_x = avatar_rect.right() + 8.0;
+    let name_color = if selected { p.on_brand } else { p.sidebar_text };
+    let sub_color = if selected {
+        p.on_brand
+    } else {
+        p.sidebar_muted
+    };
+    let painter = ui.painter();
+    painter.text(
+        egui::pos2(text_x, rect.center().y - 8.0),
+        egui::Align2::LEFT_CENTER,
+        account.label(),
+        egui::FontId::proportional(13.0),
+        name_color,
+    );
+    painter.text(
+        egui::pos2(text_x, rect.center().y + 7.0),
+        egui::Align2::LEFT_CENTER,
+        format!("@{} · {}", account.username, account.host),
+        egui::FontId::proportional(10.0),
+        sub_color,
+    );
+    let pulsing = status == p.gold;
+    let radius = if pulsing {
+        let time = ui.input(|input| input.time) as f32;
+        ui.ctx().request_repaint();
+        4.2 + 1.3 * ((time * 4.0).sin() * 0.5 + 0.5)
+    } else {
+        4.5
+    };
+    let painter = ui.painter();
+    painter.circle_filled(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        radius,
+        status,
+    );
     let response = response
         .on_hover_text(format!(
             "{} · @{} on {}",
@@ -1237,12 +1291,15 @@ fn nav_item(
 ) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("nav_hover", label)),
+        response.hovered() && !selected,
+        0.14,
+    );
     let fill = if selected {
         p.brand
-    } else if response.hovered() {
-        p.sidebar_hover
     } else {
-        egui::Color32::TRANSPARENT
+        lerp_color(p.sidebar, p.sidebar_hover, hover_t)
     };
     let text_color = if selected { p.on_brand } else { p.sidebar_text };
     let hint = match label {
