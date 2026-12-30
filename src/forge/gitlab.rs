@@ -1711,15 +1711,40 @@ impl ForgeAdapter for GitlabAdapter {
 
     async fn issue_timeline(
         &self,
-        _http: &Client,
-        _account: &Account,
-        _token: &str,
-        _repo_full_name: &str,
-        _number: u64,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
     ) -> Result<Vec<TimelineEvent>, ForgeError> {
-        Err(ForgeError::Unsupported(
-            "GitLab issue timelines are not supported yet".into(),
-        ))
+        let notes = self
+            .get_notes(http, account, token, repo_full_name, number)
+            .await?;
+        Ok(notes
+            .into_iter()
+            .filter_map(|note| {
+                let summary = note.body.trim().to_owned();
+                if summary.is_empty() {
+                    return None;
+                }
+                let system = note.system.unwrap_or(false);
+                Some(TimelineEvent {
+                    kind: if system {
+                        "system".to_owned()
+                    } else {
+                        "comment".to_owned()
+                    },
+                    actor: note.author.username,
+                    avatar_url: note.author.avatar_url,
+                    summary: if system {
+                        summary
+                    } else {
+                        "commented".to_owned()
+                    },
+                    created_at: note.created_at,
+                })
+            })
+            .collect())
     }
 }
 
