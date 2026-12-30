@@ -1,10 +1,10 @@
 //! Offline demo workspace for exploring the UI without credentials.
 
 use crate::model::{
-    Account, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification, PullRequest,
-    RemoteUser, Repo, Review, SubjectType, Workspace,
+    Account, ActivityDay, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification,
+    PullRequest, RemoteUser, Repo, Review, SubjectType, UserOverview, UserProfile, Workspace,
 };
-use chrono::{Duration, Utc};
+use chrono::{Datelike, Duration, Utc};
 
 pub fn accounts() -> Vec<Account> {
     let now = Utc::now();
@@ -627,6 +627,59 @@ pub fn reviews_for(account: &Account, repo_full_name: &str, number: u64) -> Vec<
         ("mira/harbor", 11) => vec![review("mira", "APPROVED", None, 20)],
         _ => Vec::new(),
     }
+}
+
+fn hash_str(text: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Deterministic demo profile and a year of activity cubes.
+pub fn user_overview(account: &Account, username: &str) -> UserOverview {
+    let username = username.trim().trim_start_matches('@');
+    let name = match username.to_ascii_lowercase().as_str() {
+        "mira" => Some("Mira Solis".to_owned()),
+        "jules" => Some("Jules Park".to_owned()),
+        "devon" => Some("Devon Lane".to_owned()),
+        _ => None,
+    };
+    let seed = hash_str(username);
+    let now = Utc::now();
+    let profile = UserProfile {
+        login: username.to_owned(),
+        name,
+        bio: Some(format!(
+            "Building open tools on {} (demo profile).",
+            account.forge
+        )),
+        avatar_url: None,
+        html_url: format!("{}/{username}", account.web_base()),
+        public_repos: 5 + seed % 28,
+        followers: 12 + (seed >> 8) % 180,
+        following: 3 + (seed >> 16) % 60,
+        created_at: Some(now - Duration::days(420 + (seed % 1400) as i64)),
+    };
+    let today = now.date_naive();
+    let start = today - Duration::days(370);
+    let mut activity = Vec::with_capacity(371);
+    for offset in 0..371 {
+        let date = start + Duration::days(offset);
+        let weekday = date.weekday().num_days_from_monday();
+        let weekend = weekday >= 5;
+        let cell = hash_str(&format!("{username}:{date}"));
+        let quiet_chance = if weekend { 55 } else { 32 };
+        let count = if cell % 100 < quiet_chance {
+            0
+        } else {
+            1 + (cell % 9) as u32
+        };
+        activity.push(ActivityDay { date, count });
+    }
+    UserOverview { profile, activity }
 }
 
 pub fn demo_remote_user() -> RemoteUser {

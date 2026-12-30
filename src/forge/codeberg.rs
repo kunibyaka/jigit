@@ -9,15 +9,16 @@ use crate::forge::{
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Milestone, Notification, PullRequest, RemoteUser, Repo, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType,
+    Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
+    ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use reqwest::{Client, Method, header};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 pub struct CodebergAdapter {
     cache: ResponseCache,
@@ -126,6 +127,70 @@ impl ForgeAdapter for CodebergAdapter {
             display_name: user.full_name,
             avatar_url: user.avatar_url,
         })
+    }
+
+    async fn user_overview(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<UserOverview, ForgeError> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(ForgeError::Unsupported("username is empty".into()));
+        }
+        let base = self.api_base(&account.host);
+        let url = format!("{base}/users/{username}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: CbUserProfile = response.json().await?;
+        let repos_url = format!("{base}/users/{username}/repos?limit=1");
+        let public_repos =
+            match send_with_retry(|| self.request(http, Method::GET, repos_url.clone(), token))
+                .await
+            {
+                Ok(response) => response
+                    .headers()
+                    .get("x-total-count")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(0),
+                Err(_) => 0,
+            };
+        let heatmap_url = format!("{base}/users/{username}/heatmap");
+        let heatmap: Vec<CbHeatmapEntry> =
+            send_with_retry(|| self.request(http, Method::GET, heatmap_url.clone(), token))
+                .await?
+                .json()
+                .await?;
+        let mut counts: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+        for entry in heatmap {
+            if let Some(created) = DateTime::<Utc>::from_timestamp(entry.timestamp, 0) {
+                let contributions = entry.contributions.max(0) as u32;
+                if contributions > 0 {
+                    *counts.entry(created.date_naive()).or_insert(0) += contributions;
+                }
+            }
+        }
+        let profile = UserProfile {
+            login: raw.login,
+            name: raw.full_name,
+            bio: raw.description,
+            avatar_url: raw.avatar_url,
+            html_url: raw
+                .html_url
+                .unwrap_or_else(|| format!("{}/{username}", account.web_base())),
+            public_repos,
+            followers: raw.followers_count.unwrap_or_default(),
+            following: raw.following_count.unwrap_or_default(),
+            created_at: raw.created,
+        };
+        let activity = counts
+            .into_iter()
+            .map(|(date, count)| ActivityDay { date, count })
+            .collect();
+        Ok(UserOverview { profile, activity })
     }
 
     async fn list_repos(
@@ -794,6 +859,33 @@ struct CbUser {
     login: String,
     full_name: Option<String>,
     avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbUserProfile {
+    login: String,
+    #[serde(default)]
+    full_name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    followers_count: Option<u64>,
+    #[serde(default)]
+    following_count: Option<u64>,
+    #[serde(default)]
+    created: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbHeatmapEntry {
+    #[serde(default)]
+    timestamp: i64,
+    #[serde(default)]
+    contributions: i64,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1546,9 +1546,25 @@ fn milestone_editor(
     }
 }
 
+fn user_link(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, account_id: &str, username: &str) {
+    if ui
+        .button(
+            RichText::new(format!("@{username}"))
+                .small()
+                .color(p.brand_strong),
+        )
+        .on_hover_text("View profile and activity")
+        .clicked()
+    {
+        app.open_user(account_id, username);
+    }
+}
+
 fn item_meta_line(
+    app: &mut JigitApp,
     ui: &mut egui::Ui,
     p: &Palette,
+    account_id: &str,
     assignees: &[String],
     milestone: Option<&Milestone>,
 ) {
@@ -1557,16 +1573,10 @@ fn item_meta_line(
     }
     ui.horizontal(|ui| {
         if !assignees.is_empty() {
-            let names = assignees
-                .iter()
-                .map(|login| format!("@{login}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            ui.label(
-                RichText::new(format!("Assigned to {names}"))
-                    .small()
-                    .color(p.muted),
-            );
+            ui.label(RichText::new("Assigned to").small().color(p.muted));
+            for login in assignees {
+                user_link(app, ui, p, account_id, login);
+            }
         }
         if let Some(milestone) = milestone {
             badge(
@@ -1651,11 +1661,7 @@ fn comment_section(
             for comment in &comments {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("@{}", comment.author))
-                            .strong()
-                            .color(p.text),
-                    );
+                    user_link(app, ui, p, account_id, &comment.author);
                     if let Some(created) = comment.created_at {
                         ui.label(
                             RichText::new(super::relative_time(created))
@@ -1753,11 +1759,7 @@ fn review_section(
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     review_badge(ui, p, &review.state);
-                    ui.label(
-                        RichText::new(format!("@{}", review.author))
-                            .strong()
-                            .color(p.text),
-                    );
+                    user_link(app, ui, p, account_id, &review.author);
                     if let Some(submitted) = review.submitted_at {
                         ui.label(
                             RichText::new(super::relative_time(submitted))
@@ -2002,11 +2004,8 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("opened by @{}", issue.author))
-                            .small()
-                            .color(p.muted),
-                    );
+                    ui.label(RichText::new("opened by").small().color(p.muted));
+                    user_link(app, ui, p, &issue.account_id, &issue.author);
                     if let Some(created) = issue.created_at {
                         ui.label(
                             RichText::new(super::relative_time(created))
@@ -2023,7 +2022,14 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                         }
                     });
                 }
-                item_meta_line(ui, p, &issue.assignees, issue.milestone.as_ref());
+                item_meta_line(
+                    app,
+                    ui,
+                    p,
+                    &issue.account_id,
+                    &issue.assignees,
+                    issue.milestone.as_ref(),
+                );
                 ui.add_space(6.0);
                 action_buttons(
                     app,
@@ -2180,11 +2186,8 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("opened by @{}", pull.author))
-                            .small()
-                            .color(p.muted),
-                    );
+                    ui.label(RichText::new("opened by").small().color(p.muted));
+                    user_link(app, ui, p, &pull.account_id, &pull.author);
                     if let Some(created) = pull.created_at {
                         ui.label(
                             RichText::new(super::relative_time(created))
@@ -2210,7 +2213,14 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         }
                     });
                 }
-                item_meta_line(ui, p, &pull.assignees, pull.milestone.as_ref());
+                item_meta_line(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.assignees,
+                    pull.milestone.as_ref(),
+                );
                 ui.add_space(6.0);
                 action_buttons(
                     app,

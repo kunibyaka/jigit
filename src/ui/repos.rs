@@ -6,6 +6,48 @@ use crate::model::ForgeKind;
 use crate::theme::{Palette, subtle_button};
 use egui::RichText;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RepoSort {
+    #[default]
+    Updated,
+    Name,
+    Stars,
+    Forks,
+    Issues,
+}
+
+impl RepoSort {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Updated => "updated",
+            Self::Name => "name",
+            Self::Stars => "stars",
+            Self::Forks => "forks",
+            Self::Issues => "issues",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "name" => Self::Name,
+            "stars" => Self::Stars,
+            "forks" => Self::Forks,
+            "issues" => Self::Issues,
+            _ => Self::Updated,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Updated => "Recently updated",
+            Self::Name => "Name (A-Z)",
+            Self::Stars => "Most stars",
+            Self::Forks => "Most forks",
+            Self::Issues => "Most open issues",
+        }
+    }
+}
+
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.label(RichText::new("Repositories").heading().color(p.text));
     ui.label(RichText::new("Every connected forge, one list.").color(p.muted));
@@ -53,6 +95,26 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 app.persist_ui_prefs();
             }
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut selected = app.repo_sort;
+            egui::ComboBox::new("repo_sort", RichText::new("Sort by").small().color(p.muted))
+                .selected_text(selected.label())
+                .show_ui(ui, |ui| {
+                    for sort in [
+                        RepoSort::Updated,
+                        RepoSort::Name,
+                        RepoSort::Stars,
+                        RepoSort::Forks,
+                        RepoSort::Issues,
+                    ] {
+                        ui.selectable_value(&mut selected, sort, sort.label());
+                    }
+                });
+            if selected != app.repo_sort {
+                app.repo_sort = selected;
+                app.persist_ui_prefs();
+            }
+        });
     });
     ui.add_space(10.0);
 
@@ -76,7 +138,34 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .contains(&query)
         });
     }
-    repos.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    let sort = app.repo_sort;
+    match sort {
+        RepoSort::Updated => repos.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.full_name.cmp(&b.full_name))
+        }),
+        RepoSort::Name => repos.sort_by(|a, b| {
+            a.full_name
+                .to_ascii_lowercase()
+                .cmp(&b.full_name.to_ascii_lowercase())
+        }),
+        RepoSort::Stars => repos.sort_by(|a, b| {
+            b.stars
+                .cmp(&a.stars)
+                .then_with(|| a.full_name.cmp(&b.full_name))
+        }),
+        RepoSort::Forks => repos.sort_by(|a, b| {
+            b.forks
+                .cmp(&a.forks)
+                .then_with(|| a.full_name.cmp(&b.full_name))
+        }),
+        RepoSort::Issues => repos.sort_by(|a, b| {
+            b.open_issues
+                .cmp(&a.open_issues)
+                .then_with(|| a.full_name.cmp(&b.full_name))
+        }),
+    }
 
     if repos.is_empty() {
         card(ui, p, |ui| {

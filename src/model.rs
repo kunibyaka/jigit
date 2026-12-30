@@ -3,7 +3,7 @@
 //! Nothing in this module knows about GitHub or Codeberg JSON representations.
 //! Backend-specific decoding lives in `crate::forge`.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -220,6 +220,34 @@ impl MergeMethod {
             Self::Rebase => "Rebase",
         }
     }
+}
+
+/// Public profile details for a forge user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserProfile {
+    pub login: String,
+    pub name: Option<String>,
+    pub bio: Option<String>,
+    pub avatar_url: Option<String>,
+    pub html_url: String,
+    pub public_repos: u64,
+    pub followers: u64,
+    pub following: u64,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+/// Activity total for one calendar day (UTC).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActivityDay {
+    pub date: NaiveDate,
+    pub count: u32,
+}
+
+/// A user page snapshot: profile plus daily activity for the heatmap.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserOverview {
+    pub profile: UserProfile,
+    pub activity: Vec<ActivityDay>,
 }
 
 /// Verdict submitted with a pull request review.

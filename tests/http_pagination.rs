@@ -1119,3 +1119,106 @@ async fn forgejo_issues_tolerate_null_labels_and_assignees() {
     assert!(issues[0].assignees.is_empty());
     assert!(issues[0].milestone.is_none());
 }
+
+#[tokio::test]
+async fn github_user_overview_and_activity() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/users/alice/events/public") {
+            json_response(
+                r#"[{"created_at":"2026-01-01T10:00:00Z"},{"created_at":"2026-01-01T12:00:00Z"},{"created_at":"2026-01-02T09:00:00Z"}]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/users/alice") {
+            json_response(
+                r#"{"login":"alice","name":"Alice","bio":"Builder","avatar_url":null,"html_url":"https://github.com/alice","public_repos":12,"followers":5,"following":3,"created_at":"2020-05-01T00:00:00Z"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-user");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let overview = adapter
+        .user_overview(&http, &account, "token", "alice")
+        .await
+        .unwrap();
+    assert_eq!(overview.profile.login, "alice");
+    assert_eq!(overview.profile.name.as_deref(), Some("Alice"));
+    assert_eq!(overview.profile.bio.as_deref(), Some("Builder"));
+    assert_eq!(overview.profile.public_repos, 12);
+    assert_eq!(overview.profile.followers, 5);
+    let day1 = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let day2 = chrono::NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+    assert_eq!(overview.activity.len(), 2);
+    assert_eq!(
+        (overview.activity[0].date, overview.activity[0].count),
+        (day1, 2)
+    );
+    assert_eq!(
+        (overview.activity[1].date, overview.activity[1].count),
+        (day2, 1)
+    );
+}
+
+#[tokio::test]
+async fn forgejo_user_overview_and_heatmap() {
+    let t1 = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+        .unwrap()
+        .and_hms_opt(10, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    let t2 = chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
+        .unwrap()
+        .and_hms_opt(8, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    let heatmap = format!(
+        r#"[{{"timestamp":{t1},"contributions":2}},{{"timestamp":{},"contributions":1}},{{"timestamp":{t2},"contributions":4}}]"#,
+        t1 + 3600
+    );
+    let base = serve(move |request| {
+        if request.starts_with("GET /api/v1/users/alice/repos") {
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Total-Count: 7\r\nContent-Length: 2\r\n\r\n[]"
+                .to_string()
+        } else if request.starts_with("GET /api/v1/users/alice/heatmap") {
+            json_response(&heatmap, "")
+        } else if request.starts_with("GET /api/v1/users/alice") {
+            json_response(
+                r#"{"login":"alice","full_name":"Alice","description":"Builder","avatar_url":null,"html_url":"https://codeberg.org/alice","followers_count":4,"following_count":2,"created":"2020-05-01T00:00:00Z"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-user");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let overview = adapter
+        .user_overview(&http, &account, "token", "alice")
+        .await
+        .unwrap();
+    assert_eq!(overview.profile.login, "alice");
+    assert_eq!(overview.profile.bio.as_deref(), Some("Builder"));
+    assert_eq!(overview.profile.public_repos, 7);
+    assert_eq!(overview.profile.followers, 4);
+    let day1 = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let day2 = chrono::NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+    assert_eq!(overview.activity.len(), 2);
+    assert_eq!(
+        (overview.activity[0].date, overview.activity[0].count),
+        (day1, 3)
+    );
+    assert_eq!(
+        (overview.activity[1].date, overview.activity[1].count),
+        (day2, 4)
+    );
+}

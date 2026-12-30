@@ -7,7 +7,7 @@ use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Review, ReviewCommentInput, ReviewEvent, Workspace,
+    Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -133,6 +133,10 @@ pub enum Command {
     ProbeLocalRepo {
         path: String,
     },
+    LoadUserOverview {
+        account: Account,
+        username: String,
+    },
     GithubDeviceLogin {
         client_id: String,
         host: String,
@@ -237,6 +241,10 @@ pub enum Event {
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
     LocalRepoProbed(Result<LocalRepoInfo, String>),
+    UserLoaded {
+        key: String,
+        result: Result<UserOverview, String>,
+    },
     DeviceCodeReady(crate::oauth::DeviceCodeInfo),
     OAuthUrlReady {
         url: String,
@@ -324,6 +332,14 @@ pub fn repo_items_key(account_id: &str, repo: &str) -> String {
 /// Stable cache key for the comments of one issue or pull request.
 pub fn comments_key(account_id: &str, repo: &str, number: u64) -> String {
     format!("{account_id}:{repo}#{number}")
+}
+
+/// Stable request key for a user profile lookup.
+pub fn user_key(account_id: &str, username: &str) -> String {
+    format!(
+        "{account_id}:{}",
+        username.trim().trim_start_matches('@').to_ascii_lowercase()
+    )
 }
 
 fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
@@ -792,6 +808,21 @@ async fn handle_command(
         }
         Command::ProbeLocalRepo { path } => {
             Event::LocalRepoProbed(crate::git::probe(&path).await.map_err(|e| e.to_string()))
+        }
+        Command::LoadUserOverview { account, username } => {
+            let key = user_key(&account.id, &username);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .user_overview(http, &account, &token, &username)
+                    .await
+            }
+            .await;
+            Event::UserLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
         }
         Command::MarkNotificationRead {
             account,

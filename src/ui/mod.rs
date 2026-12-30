@@ -6,6 +6,7 @@ pub mod dashboard;
 pub mod notifications;
 pub mod repos;
 pub mod repository;
+pub mod users;
 pub mod widgets;
 
 use crate::demo;
@@ -28,6 +29,7 @@ pub enum View {
     Repositories,
     Repository,
     Notifications,
+    People,
     Compose,
     Accounts,
 }
@@ -39,6 +41,7 @@ impl View {
             Self::Repositories => "Repositories",
             Self::Repository => "Repository",
             Self::Notifications => "Notifications",
+            Self::People => "People",
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
         }
@@ -49,6 +52,7 @@ impl View {
             Self::Dashboard => "dashboard",
             Self::Repositories | Self::Repository => "repositories",
             Self::Notifications => "notifications",
+            Self::People => "people",
             Self::Compose => "compose",
             Self::Accounts => "accounts",
         }
@@ -58,6 +62,7 @@ impl View {
         match key {
             "repositories" => Self::Repositories,
             "notifications" => Self::Notifications,
+            "people" => Self::People,
             "compose" => Self::Compose,
             "accounts" => Self::Accounts,
             _ => Self::Dashboard,
@@ -80,9 +85,11 @@ pub struct JigitApp {
     pub compose: compose::ComposeForm,
     pub created_items: Vec<compose::CreatedItem>,
     pub repo_filter: Option<ForgeKind>,
+    pub repo_sort: repos::RepoSort,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
+    pub user_view: users::UserViewState,
     last_refresh: Instant,
 }
 
@@ -94,6 +101,7 @@ impl JigitApp {
         let worker = Worker::spawn(registry.clone());
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
+        let repo_sort = repos::RepoSort::from_key(&config.ui.repo_sort);
         let notification_filter =
             notifications::NotificationFilter::from_key(&config.ui.notification_filter);
         let notification_forge = config.ui.notification_forge.as_deref().map(ForgeKind::from);
@@ -113,9 +121,11 @@ impl JigitApp {
             compose: compose::ComposeForm::default(),
             created_items: Vec::new(),
             repo_filter,
+            repo_sort,
             notification_filter,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
+            user_view: users::UserViewState::default(),
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
@@ -245,6 +255,7 @@ impl JigitApp {
     pub fn persist_ui_prefs(&mut self) {
         self.config.ui.view = self.view.key().to_owned();
         self.config.ui.repo_filter = self.repo_filter.as_ref().map(ForgeKind::to_string);
+        self.config.ui.repo_sort = self.repo_sort.key().to_owned();
         self.config.ui.notification_filter = self.notification_filter.key().to_owned();
         self.config.ui.notification_forge =
             self.notification_forge.as_ref().map(ForgeKind::to_string);
@@ -294,8 +305,9 @@ impl JigitApp {
             (Key::Num1, View::Dashboard),
             (Key::Num2, View::Repositories),
             (Key::Num3, View::Notifications),
-            (Key::Num4, View::Compose),
-            (Key::Num5, View::Accounts),
+            (Key::Num4, View::People),
+            (Key::Num5, View::Compose),
+            (Key::Num6, View::Accounts),
         ] {
             let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
@@ -608,6 +620,9 @@ impl JigitApp {
                     }
                     self.compose.local_probe = Some(result);
                 }
+                Event::UserLoaded { key, result } => {
+                    self.apply_user_loaded(key, result);
+                }
                 Event::NotificationMarked {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),
@@ -731,6 +746,9 @@ impl JigitApp {
                         self.set_view(View::Notifications);
                     },
                 );
+                nav_item(ui, p, "People", self.view == View::People, None, || {
+                    self.set_view(View::People);
+                });
                 nav_item(ui, p, "Create", self.view == View::Compose, None, || {
                     self.set_view(View::Compose);
                 });
@@ -768,9 +786,22 @@ impl JigitApp {
                 for account in &accounts {
                     ui.horizontal(|ui| {
                         widgets::forge_dot(ui, p, &account.forge);
-                        ui.label(RichText::new(&account.username).color(p.sidebar_text));
+                        let account_forge = account.forge.clone();
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(&account.username).color(p.sidebar_text),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("View profile and activity")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.open_user(&account.id, &account.username);
+                        }
                         ui.label(
-                            RichText::new(format!("· {}", self.adapter_label(&account.forge)))
+                            RichText::new(format!("· {}", self.adapter_label(&account_forge)))
                                 .small()
                                 .color(p.sidebar_muted),
                         );
@@ -815,7 +846,7 @@ impl JigitApp {
                                 |ui| {
                                     if ui
                                         .add(theme::primary_button(p, "New"))
-                                        .on_hover_text("Create an issue or pull request (Ctrl+4)")
+                                        .on_hover_text("Create an issue or pull request (Ctrl+5)")
                                         .clicked()
                                     {
                                         self.compose.mode = compose::ComposeMode::Issue;
@@ -885,6 +916,7 @@ impl JigitApp {
                                     View::Repositories => repos::show(self, ui, p),
                                     View::Repository => repository::show(self, ui, p),
                                     View::Notifications => notifications::show(self, ui, p),
+                                    View::People => users::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),
                                 }
@@ -902,43 +934,53 @@ fn nav_item(
     badge: Option<String>,
     on_click: impl FnOnce(),
 ) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
     let fill = if selected {
         p.brand
+    } else if response.hovered() {
+        p.sidebar_hover
     } else {
         egui::Color32::TRANSPARENT
     };
-    let text = RichText::new(label).color(if selected { p.on_brand } else { p.sidebar_text });
-    let response = ui.add_sized(
-        [ui.available_width(), 32.0],
-        egui::Button::new(text)
-            .fill(fill)
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(5.0),
-    );
+    let text_color = if selected { p.on_brand } else { p.sidebar_text };
     let hint = match label {
         "Dashboard" => "Ctrl+1",
         "Repositories" => "Ctrl+2",
         "Notifications" => "Ctrl+3",
-        "Create" => "Ctrl+4",
-        "Accounts" => "Ctrl+5",
+        "People" => "Ctrl+4",
+        "Create" => "Ctrl+5",
+        "Accounts" => "Ctrl+6",
         _ => "",
     };
+    {
+        let painter = ui.painter();
+        painter.rect_filled(rect, 5.0, fill);
+        let galley = painter.layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::proportional(14.0),
+            text_color,
+        );
+        let text_pos = egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
+        painter.add(egui::Shape::galley(text_pos, galley, text_color));
+        if let Some(badge_text) = &badge {
+            let pos = rect.right_center() + egui::vec2(-14.0, 0.0);
+            painter.circle_filled(pos, 9.0, p.gold);
+            painter.text(
+                pos,
+                egui::Align2::CENTER_CENTER,
+                badge_text,
+                egui::FontId::proportional(10.0),
+                p.sidebar,
+            );
+        }
+    }
     let response = if hint.is_empty() {
         response
     } else {
         response.on_hover_text(format!("{label} ({hint})"))
     };
-    if let Some(badge_text) = badge {
-        let pos = response.rect.right_center() + egui::vec2(-14.0, 0.0);
-        ui.painter().circle_filled(pos, 9.0, p.gold);
-        ui.painter().text(
-            pos,
-            egui::Align2::CENTER_CENTER,
-            badge_text,
-            egui::FontId::proportional(10.0),
-            p.sidebar,
-        );
-    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
         on_click();
     }

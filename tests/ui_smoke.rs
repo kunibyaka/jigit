@@ -220,7 +220,8 @@ fn all_views_render_with_demo_data() {
 
     let img = h.render().expect("render dashboard");
     // Sidebar occupies the left 216 pixels and uses the Fjord ink color.
-    let sidebar_pixel = img.get_pixel(20, 400).0;
+    // Sample the inner margin where no button or label is painted.
+    let sidebar_pixel = img.get_pixel(5, 600).0;
     assert_eq!(
         [sidebar_pixel[0], sidebar_pixel[1], sidebar_pixel[2]],
         p.sidebar.to_array()[..3],
@@ -286,6 +287,19 @@ fn all_views_render_with_demo_data() {
     let repository_review_img = h.render().expect("render repository review composer");
     maybe_save(&repository_review_img, "repository-review.png");
     h.state_mut().repository_view.reset_review_composer();
+
+    // People view with demo profile and activity heatmap.
+    h.state_mut().open_user(&account_id, "mira");
+    h.run();
+    let people_img = h.render().expect("render people view");
+    maybe_save(&people_img, "people.png");
+
+    // Repository list sorted by stars.
+    h.state_mut().repo_sort = jigit::ui::repos::RepoSort::Stars;
+    h.state_mut().view = View::Repositories;
+    h.run();
+    let repos_sorted_img = h.render().expect("render repositories sorted");
+    maybe_save(&repos_sorted_img, "repositories-sorted.png");
 
     // Dark mode render.
     h.state_mut().config.theme = ThemeMode::Dark;

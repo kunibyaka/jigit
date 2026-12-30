@@ -5,15 +5,16 @@ use crate::forge::{
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
-    Milestone, Notification, PullRequest, RemoteUser, Repo, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType,
+    Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
+    ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use reqwest::{Client, Method, header};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 const ACCEPT: &str = "application/vnd.github+json";
 const API_VERSION: &str = "2022-11-28";
@@ -127,6 +128,52 @@ impl ForgeAdapter for GithubAdapter {
             display_name: user.name,
             avatar_url: user.avatar_url,
         })
+    }
+
+    async fn user_overview(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<UserOverview, ForgeError> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(ForgeError::Unsupported("username is empty".into()));
+        }
+        let base = self.api_base(&account.host);
+        let url = format!("{base}/users/{username}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: GhUserProfile = response.json().await?;
+        let profile = UserProfile {
+            login: raw.login,
+            name: raw.name,
+            bio: raw.bio,
+            avatar_url: raw.avatar_url,
+            html_url: raw.html_url,
+            public_repos: raw.public_repos.unwrap_or_default(),
+            followers: raw.followers.unwrap_or_default(),
+            following: raw.following.unwrap_or_default(),
+            created_at: raw.created_at,
+        };
+        let events_url = format!("{base}/users/{username}/events/public?per_page=100");
+        let events: Vec<GhEvent> =
+            collect_linked_pages_cached(&self.cache, events_url, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
+        let mut counts: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+        for event in events {
+            if let Some(created) = event.created_at {
+                *counts.entry(created.date_naive()).or_insert(0) += 1;
+            }
+        }
+        let activity = counts
+            .into_iter()
+            .map(|(date, count)| ActivityDay { date, count })
+            .collect();
+        Ok(UserOverview { profile, activity })
     }
 
     async fn list_repos(
@@ -791,6 +838,24 @@ struct GhUser {
     login: String,
     name: Option<String>,
     avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhUserProfile {
+    login: String,
+    name: Option<String>,
+    bio: Option<String>,
+    avatar_url: Option<String>,
+    html_url: String,
+    public_repos: Option<u64>,
+    followers: Option<u64>,
+    following: Option<u64>,
+    created_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhEvent {
+    created_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]

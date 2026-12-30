@@ -47,6 +47,11 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 - **Keeps itself current.** Connected accounts refresh in the background every
   five minutes; unchanged pages are revalidated with cached `ETag`s instead of
   being downloaded again.
+- **People and activity.** Open a user from a connected account, a repo
+  author/assignee, or by typing a username to see their profile and a
+  contribution-style heatmap where one cube is one day over the last year.
+- **Repository sorting.** Browse repositories by recent activity, name, stars,
+  forks, or open issues; the chosen order is remembered between launches.
 - **Focused inbox.** Filter notifications by type and forge, search across
   repositories and notifications, and pick up where you left off — the active
   view, filters, and search text are restored on the next launch.
@@ -72,7 +77,7 @@ fallback file in a custom directory (useful for portable installs and tests).
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+1` … `Ctrl+5` | Switch to Dashboard, Repositories, Notifications, Create, Accounts |
+| `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Notifications, People, Create, Accounts |
 | `Ctrl+R` or `F5` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
 | `Esc` | Go back from a repository or clear the search |
@@ -125,6 +130,7 @@ src/
     dashboard.rs   overview and recent activity
     repos.rs       repository browser
     repository.rs  repository issues and pull requests with inline preview
+    users.rs       user profiles and daily activity heatmap
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
     accounts.rs    account management
@@ -151,6 +157,7 @@ requests.
 - [x] Pull request reviews (approve/request changes/comment) with inline line comments
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
+- [x] Repository sorting and user profiles with daily activity heatmap
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

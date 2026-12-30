@@ -45,6 +45,8 @@ pub struct UiPrefs {
     pub view: String,
     #[serde(default)]
     pub repo_filter: Option<String>,
+    #[serde(default = "default_repo_sort")]
+    pub repo_sort: String,
     #[serde(default = "default_notification_filter")]
     pub notification_filter: String,
     #[serde(default)]
@@ -58,6 +60,7 @@ impl Default for UiPrefs {
         Self {
             view: default_view(),
             repo_filter: None,
+            repo_sort: default_repo_sort(),
             notification_filter: default_notification_filter(),
             notification_forge: None,
             search: String::new(),
@@ -71,6 +74,10 @@ fn default_view() -> String {
 
 fn default_notification_filter() -> String {
     "all".to_owned()
+}
+
+fn default_repo_sort() -> String {
+    "updated".to_owned()
 }
 
 impl AppConfig {
@@ -216,6 +223,7 @@ mod tests {
             ui: UiPrefs {
                 view: "notifications".into(),
                 repo_filter: Some("codeberg".into()),
+                repo_sort: "stars".into(),
                 notification_filter: "unread".into(),
                 notification_forge: Some("github".into()),
                 search: "release".into(),
@@ -228,6 +236,7 @@ mod tests {
         assert_eq!(decoded.theme, ThemeMode::Dark);
         assert_eq!(decoded.ui.view, "notifications");
         assert_eq!(decoded.ui.repo_filter.as_deref(), Some("codeberg"));
+        assert_eq!(decoded.ui.repo_sort, "stars");
         assert_eq!(decoded.ui.search, "release");
         assert!(!json.contains("token"));
     }
@@ -238,6 +247,7 @@ mod tests {
             serde_json::from_str(r#"{"accounts":[],"theme":"Light","demo_enabled":true}"#).unwrap();
         assert_eq!(config.ui.view, "dashboard");
         assert_eq!(config.ui.notification_filter, "all");
+        assert_eq!(config.ui.repo_sort, "updated");
         assert!(config.ui.notification_forge.is_none());
     }
 }

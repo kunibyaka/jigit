@@ -11,7 +11,7 @@ pub mod github;
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
     MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
-    ReviewCommentInput, ReviewEvent,
+    ReviewCommentInput, ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -65,6 +65,15 @@ pub trait ForgeAdapter: Send + Sync {
         host: &str,
         token: &str,
     ) -> Result<RemoteUser, ForgeError>;
+
+    /// Public profile and daily activity for one user.
+    async fn user_overview(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<UserOverview, ForgeError>;
 
     async fn list_repos(
         &self,
