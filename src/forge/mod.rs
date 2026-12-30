@@ -9,10 +9,10 @@ pub mod codeberg;
 pub mod github;
 
 use crate::model::{
-    Account, Comment, CommitDetail, ForgeCapabilities, ForgeKind, Issue, ItemPage, ItemState,
-    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile,
+    Account, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind, Issue, ItemPage,
+    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile,
     PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, Review,
-    ReviewCommentInput, ReviewEvent, UserOverview,
+    ReviewCommentInput, ReviewEvent, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -117,13 +117,16 @@ pub trait ForgeAdapter: Send + Sync {
         path: &str,
     ) -> Result<RepoOverview, ForgeError>;
 
-    /// Start downloading a release asset or source archive.
+    /// Start downloading a release asset or source archive. When
+    /// `range_start` is set, the request asks for the remaining bytes so an
+    /// interrupted download can resume.
     async fn download_release_asset(
         &self,
         http: &Client,
         account: &Account,
         token: &str,
         url: &str,
+        range_start: Option<u64>,
     ) -> Result<reqwest::Response, ForgeError>;
 
     /// Fetch metadata for a single repository (used by tracked repositories
@@ -425,6 +428,228 @@ pub trait ForgeAdapter: Send + Sync {
         account: &Account,
         token: &str,
     ) -> Result<(), ForgeError>;
+
+    /// Raw bytes of a repository file, used for image previews.
+    async fn repo_file_raw(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _branch: &str,
+        _path: &str,
+    ) -> Result<Vec<u8>, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "raw file previews are not supported by this forge".into(),
+        ))
+    }
+
+    /// Commit history for a single path.
+    #[allow(clippy::too_many_arguments)]
+    async fn repo_file_history(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _branch: &str,
+        _path: &str,
+        _limit: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "file history is not supported by this forge".into(),
+        ))
+    }
+
+    /// Commits included in a pull request.
+    async fn pull_request_commits(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "pull request commits are not supported by this forge".into(),
+        ))
+    }
+
+    /// Changed files and diffs for a pull request.
+    async fn pull_request_files(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<CommitDiffFile>, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "pull request files are not supported by this forge".into(),
+        ))
+    }
+
+    /// Activity timeline for an issue or pull request.
+    async fn issue_timeline(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<TimelineEvent>, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "issue timelines are not supported by this forge".into(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_release(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _tag: &str,
+        _name: &str,
+        _body: &str,
+        _prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "creating releases is not supported by this forge".into(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn update_release(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _release_id: &str,
+        _tag: &str,
+        _name: &str,
+        _body: &str,
+        _prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "editing releases is not supported by this forge".into(),
+        ))
+    }
+
+    async fn delete_release(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _release_id: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "deleting releases is not supported by this forge".into(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn upload_release_asset(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _release_id: &str,
+        _asset_name: &str,
+        _bytes: Vec<u8>,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "uploading release assets is not supported by this forge".into(),
+        ))
+    }
+
+    async fn is_repo_starred(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        Ok(false)
+    }
+
+    async fn set_repo_starred(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _starred: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "starring repositories is not supported by this forge".into(),
+        ))
+    }
+
+    async fn is_repo_watched(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        Ok(false)
+    }
+
+    async fn set_repo_watched(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _watched: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "watching repositories is not supported by this forge".into(),
+        ))
+    }
+
+    async fn fork_repo(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+    ) -> Result<Repo, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "forking repositories is not supported by this forge".into(),
+        ))
+    }
+
+    async fn create_repo(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _name: &str,
+        _description: &str,
+        _private: bool,
+    ) -> Result<Repo, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "creating repositories is not supported by this forge".into(),
+        ))
+    }
+
+    async fn delete_repo(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "deleting repositories is not supported by this forge".into(),
+        ))
+    }
 }
 
 /// Registry of available adapters. Open for extension, closed for modification.
@@ -435,8 +660,13 @@ pub struct ForgeRegistry {
 
 impl ForgeRegistry {
     pub fn with_defaults() -> Self {
+        Self::with_cache_limits(MAX_CACHE_ENTRIES, MAX_CACHE_BYTES)
+    }
+
+    /// Registry whose adapters share a response cache with custom limits.
+    pub fn with_cache_limits(max_entries: usize, max_bytes: usize) -> Self {
         let mut registry = Self::default();
-        let cache = ResponseCache::new();
+        let cache = ResponseCache::with_limits(max_entries, max_bytes);
         registry.register(github::GithubAdapter::with_cache(cache.clone()));
         registry.register(codeberg::CodebergAdapter::with_cache(cache));
         registry
@@ -631,11 +861,24 @@ pub const MAX_CACHE_ENTRIES: usize = 256;
 /// Maximum total response body bytes kept in the shared HTTP response cache.
 pub const MAX_CACHE_BYTES: usize = 6 * 1024 * 1024;
 
-#[derive(Default)]
 struct CacheInner {
     entries: HashMap<String, CachedPage>,
     order: VecDeque<String>,
     total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for CacheInner {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            total_bytes: 0,
+            max_entries: MAX_CACHE_ENTRIES,
+            max_bytes: MAX_CACHE_BYTES,
+        }
+    }
 }
 
 /// In-memory conditional-GET cache keyed by full request URL.
@@ -646,14 +889,33 @@ struct CacheInner {
 /// pagination headers instead of consuming the rate limit. The cache is
 /// bounded by entry count and total body bytes, evicting the oldest pages.
 /// Any successful write clears the cache.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ResponseCache {
     inner: Arc<Mutex<CacheInner>>,
 }
 
+impl Default for ResponseCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ResponseCache {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: Arc::new(Mutex::new(CacheInner::default())),
+        }
+    }
+
+    /// Create a cache with explicit caps (0 entries disables caching).
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CacheInner {
+                max_entries,
+                max_bytes,
+                ..CacheInner::default()
+            })),
+        }
     }
 
     fn with_inner<R>(&self, f: impl FnOnce(&mut CacheInner) -> R) -> R {
@@ -677,7 +939,13 @@ impl ResponseCache {
                 inner.order.push_back(url.to_owned());
             }
             inner.total_bytes += bytes;
-            while inner.entries.len() > MAX_CACHE_ENTRIES || inner.total_bytes > MAX_CACHE_BYTES {
+            if inner.max_entries == 0 || inner.max_bytes == 0 {
+                inner.entries.clear();
+                inner.order.clear();
+                inner.total_bytes = 0;
+                return;
+            }
+            while inner.entries.len() > inner.max_entries || inner.total_bytes > inner.max_bytes {
                 let Some(oldest) = inner.order.pop_front() else {
                     break;
                 };

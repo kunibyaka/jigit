@@ -6,9 +6,10 @@
 use crate::forge::{ForgeError, ForgeRegistry, download_http_client, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, Comment, CommitDetail, ForgeKind, Issue, ItemPage, ItemUpdate, Label, LanguageStat,
-    MergeMethod, Milestone, OwnerProfile, PullRequest, Repo, RepoCommit, RepoFile, RepoOverview,
-    RepoRelease, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    Account, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage, ItemUpdate, Label,
+    LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Repo, RepoCommit, RepoFile,
+    RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, TimelineEvent,
+    UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -236,6 +237,89 @@ pub enum Command {
     DeleteAccount {
         account_id: String,
     },
+    LoadRepoFileRaw {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+    },
+    LoadFileHistory {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+    },
+    LoadPullCommits {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    LoadPullFiles {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    LoadTimeline {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    LoadRepoFlags {
+        account: Account,
+        repo: String,
+    },
+    SetRepoStarred {
+        account: Account,
+        repo: String,
+        starred: bool,
+    },
+    SetRepoWatched {
+        account: Account,
+        repo: String,
+        watched: bool,
+    },
+    ForkRepo {
+        account: Account,
+        repo: String,
+    },
+    CreateRepo {
+        account: Account,
+        name: String,
+        description: String,
+        private: bool,
+    },
+    DeleteRepo {
+        account: Account,
+        repo: String,
+    },
+    CreateRelease {
+        account: Account,
+        repo: String,
+        tag: String,
+        name: String,
+        body: String,
+        prerelease: bool,
+    },
+    UpdateRelease {
+        account: Account,
+        repo: String,
+        release_id: String,
+        tag: String,
+        name: String,
+        body: String,
+        prerelease: bool,
+    },
+    DeleteRelease {
+        account: Account,
+        repo: String,
+        release_id: String,
+    },
+    UploadReleaseAsset {
+        account: Account,
+        repo: String,
+        release_id: String,
+        path: String,
+    },
 }
 
 #[derive(Debug)]
@@ -424,6 +508,64 @@ pub enum Event {
     AccountDeleted {
         account_id: String,
         result: Result<(), String>,
+    },
+    RepoFileRawLoaded {
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<Vec<u8>, String>,
+    },
+    FileHistoryLoaded {
+        key: String,
+        path: String,
+        result: Result<Vec<RepoCommit>, String>,
+    },
+    PullCommitsLoaded {
+        key: String,
+        number: u64,
+        result: Result<Vec<RepoCommit>, String>,
+    },
+    PullFilesLoaded {
+        key: String,
+        number: u64,
+        result: Result<Vec<CommitDiffFile>, String>,
+    },
+    TimelineLoaded {
+        key: String,
+        number: u64,
+        result: Result<Vec<TimelineEvent>, String>,
+    },
+    RepoFlagsLoaded {
+        key: String,
+        result: Result<RepoFlags, String>,
+    },
+    RepoStarred {
+        key: String,
+        starred: bool,
+        result: Result<(), String>,
+    },
+    RepoWatched {
+        key: String,
+        watched: bool,
+        result: Result<(), String>,
+    },
+    RepoForked {
+        account_id: String,
+        repo: String,
+        result: Result<Repo, String>,
+    },
+    RepoCreated {
+        account_id: String,
+        result: Result<Repo, String>,
+    },
+    RepoDeleted {
+        account_id: String,
+        repo: String,
+        result: Result<(), String>,
+    },
+    ReleaseMutated {
+        key: String,
+        result: Result<String, String>,
     },
 }
 
@@ -1181,7 +1323,7 @@ async fn handle_command(
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 let mut response = adapter
-                    .download_release_asset(download_http, &account, &token, &url)
+                    .download_release_asset(download_http, &account, &token, &url, None)
                     .await?;
                 let total = response.content_length();
                 let safe_name = safe_filename(&filename);
@@ -1456,6 +1598,362 @@ async fn handle_command(
                 account_id: account.id,
                 result: result.map_err(|e| e.to_string()),
             }
+        }
+        Command::LoadRepoFileRaw {
+            account,
+            repo,
+            branch,
+            path,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_file_raw(http, &account, &token, &repo, &branch, &path)
+                    .await
+            }
+            .await;
+            Event::RepoFileRawLoaded {
+                key,
+                branch,
+                path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadFileHistory {
+            account,
+            repo,
+            branch,
+            path,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_file_history(http, &account, &token, &repo, &branch, &path, 12)
+                    .await
+            }
+            .await;
+            Event::FileHistoryLoaded {
+                key,
+                path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullCommits {
+            account,
+            repo,
+            number,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_commits(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::PullCommitsLoaded {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullFiles {
+            account,
+            repo,
+            number,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_files(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::PullFilesLoaded {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadTimeline {
+            account,
+            repo,
+            number,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .issue_timeline(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::TimelineLoaded {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoFlags { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                let (starred, watched) = tokio::join!(
+                    adapter.is_repo_starred(http, &account, &token, &repo),
+                    adapter.is_repo_watched(http, &account, &token, &repo)
+                );
+                Ok::<_, String>(RepoFlags {
+                    starred: starred.unwrap_or(false),
+                    watched: watched.unwrap_or(false),
+                })
+            }
+            .await;
+            Event::RepoFlagsLoaded { key, result }
+        }
+        Command::SetRepoStarred {
+            account,
+            repo,
+            starred,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_repo_starred(http, &account, &token, &repo, starred)
+                    .await
+            }
+            .await;
+            Event::RepoStarred {
+                key,
+                starred,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetRepoWatched {
+            account,
+            repo,
+            watched,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_repo_watched(http, &account, &token, &repo, watched)
+                    .await
+            }
+            .await;
+            Event::RepoWatched {
+                key,
+                watched,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::ForkRepo { account, repo } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .fork_repo(http, &account, &token, &repo)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::RepoForked {
+                account_id: account.id,
+                repo,
+                result,
+            }
+        }
+        Command::CreateRepo {
+            account,
+            name,
+            description,
+            private,
+        } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .create_repo(http, &account, &token, &name, &description, private)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::RepoCreated {
+                account_id: account.id,
+                result,
+            }
+        }
+        Command::DeleteRepo { account, repo } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .delete_repo(http, &account, &token, &repo)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::RepoDeleted {
+                account_id: account.id,
+                repo,
+                result,
+            }
+        }
+        Command::CreateRelease {
+            account,
+            repo,
+            tag,
+            name,
+            body,
+            prerelease,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .create_release(
+                        http, &account, &token, &repo, &tag, &name, &body, prerelease,
+                    )
+                    .await
+                    .map(|_| format!("Release {tag} published."))
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::ReleaseMutated { key, result }
+        }
+        Command::UpdateRelease {
+            account,
+            repo,
+            release_id,
+            tag,
+            name,
+            body,
+            prerelease,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .update_release(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        &release_id,
+                        &tag,
+                        &name,
+                        &body,
+                        prerelease,
+                    )
+                    .await
+                    .map(|_| format!("Release {tag} updated."))
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::ReleaseMutated { key, result }
+        }
+        Command::DeleteRelease {
+            account,
+            repo,
+            release_id,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .delete_release(http, &account, &token, &repo, &release_id)
+                    .await
+                    .map(|_| "Release deleted.".to_owned())
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::ReleaseMutated { key, result }
+        }
+        Command::UploadReleaseAsset {
+            account,
+            repo,
+            release_id,
+            path,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let bytes = tokio::fs::read(&path)
+                    .await
+                    .map_err(|err| format!("could not read {path}: {err}"))?;
+                if bytes.len() > 64 * 1024 * 1024 {
+                    return Err("release asset is larger than 64 MB".to_owned());
+                }
+                let asset_name = std::path::Path::new(&path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.trim().is_empty())
+                    .ok_or_else(|| "the file path has no name".to_owned())?
+                    .to_owned();
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .upload_release_asset(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        &release_id,
+                        &asset_name,
+                        bytes,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(format!("Uploaded {asset_name}."))
+            }
+            .await;
+            Event::ReleaseMutated { key, result }
         }
         Command::DeleteAccount { account_id } => {
             let tokens = tokens.clone();

@@ -285,6 +285,7 @@ pub fn demo_pull(
         } else {
             ItemState::Open
         },
+        draft,
         head: head.to_owned(),
         base: base.to_owned(),
         author: "mira".into(),
@@ -511,6 +512,7 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
                 title: title.to_owned(),
                 body: (!body.is_empty()).then(|| body.to_owned()),
                 state,
+                draft: state == ItemState::Draft,
                 head: head.to_owned(),
                 base: base.to_owned(),
                 author: author.to_owned(),
@@ -788,6 +790,7 @@ pub fn repo_overview(
     }
     let releases = vec![
         RepoRelease {
+            id: "demo-release-1".into(),
             tag: "v0.4.0".into(),
             name: "v0.4.0".into(),
             body: Some(
@@ -809,6 +812,7 @@ pub fn repo_overview(
             source_tar: None,
         },
         RepoRelease {
+            id: "demo-release-2".into(),
             tag: "v0.3.0".into(),
             name: "v0.3.0".into(),
             body: Some("First public preview.".into()),

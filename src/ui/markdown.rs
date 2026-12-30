@@ -10,7 +10,9 @@ use crate::model::ForgeKind;
 use crate::theme::Palette;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Ui};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 use std::ops::Range;
 
 const BODY_SIZE: f32 = 14.0;
@@ -89,8 +91,11 @@ pub fn render_markdown_with_repo(
     base_url: Option<&str>,
     repo: Option<&RepoLinkContext>,
 ) {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_FOOTNOTES;
     let events: Vec<Event<'_>> = Parser::new_ext(markdown, options).collect();
     render_range(
         app,
@@ -402,6 +407,43 @@ fn append_text(
     }
 }
 
+/// Extract `src` and `alt` from a raw HTML `<img>` tag. Other raw HTML is
+/// ignored, matching most forge Markdown renderers which sanitize it.
+fn parse_html_img(html: &str) -> Option<(String, String)> {
+    let trimmed = html.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("<img") {
+        return None;
+    }
+    let attribute = |name: &str| -> Option<String> {
+        let lower = trimmed.to_ascii_lowercase();
+        let mut offset = 0usize;
+        while let Some(found) = lower[offset..].find(name) {
+            let start = offset + found;
+            let before_ok = start == 0 || lower.as_bytes()[start - 1].is_ascii_whitespace();
+            let after = trimmed[start + name.len()..].trim_start();
+            if before_ok && after.starts_with('=') {
+                let value = after[1..].trim_start();
+                let quote = value.chars().next()?;
+                if quote == '"' || quote == '\'' {
+                    let rest = &value[quote.len_utf8()..];
+                    let end = rest.find(quote)?;
+                    return Some(rest[..end].to_owned());
+                }
+                let end = value
+                    .find(|ch: char| ch.is_whitespace() || ch == '>')
+                    .unwrap_or(value.len());
+                return Some(value[..end].trim_end_matches('/').to_owned());
+            }
+            offset = start + name.len();
+        }
+        None
+    };
+    let src = attribute("src")?;
+    let alt = attribute("alt").unwrap_or_default();
+    Some((src, alt))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_inline(
     events: &[Event<'_>],
@@ -606,6 +648,13 @@ fn collect_inline(
                         inline_format(p, style, false),
                         None,
                     );
+                } else if let Some((src, alt)) = parse_html_img(html) {
+                    let url = resolve_url(&src, base_url);
+                    let target = style
+                        .link
+                        .clone()
+                        .unwrap_or_else(|| LinkTarget::External(url.clone()));
+                    images.push(InlineImage { url, target, alt });
                 }
                 index += 1;
             }
@@ -926,7 +975,7 @@ fn render_range(
                 }
                 index = end + 1;
             }
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 let end = matching_end(events, index);
                 let mut code = String::new();
                 for event in &events[index + 1..end] {
@@ -934,6 +983,12 @@ fn render_range(
                         code.push_str(text);
                     }
                 }
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => {
+                        super::highlight::language_from_info(info.as_ref())
+                    }
+                    CodeBlockKind::Indented => "plain",
+                };
                 ui.add_space(6.0);
                 egui::Frame::default()
                     .fill(p.field_bg)
@@ -942,13 +997,9 @@ fn render_range(
                     .inner_margin(Margin::symmetric(14, 12))
                     .show(ui, |ui| {
                         ui.set_max_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(code.trim_end()).monospace().color(p.text),
-                            )
-                            .selectable(true)
-                            .wrap(),
-                        );
+                        let job =
+                            super::highlight::highlight_code(p, code.trim_end(), language, 13.0);
+                        ui.add(egui::Label::new(job).selectable(true).wrap());
                     });
                 ui.add_space(6.0);
                 index = end + 1;
@@ -970,27 +1021,69 @@ fn render_range(
                 ui.add_space(2.0);
                 index = end + 1;
             }
-            Event::Start(Tag::BlockQuote(_)) => {
+            Event::Start(Tag::BlockQuote(kind)) => {
                 let end = matching_end(events, index);
-                egui::Frame::default()
-                    .fill(p.field_bg)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        render_range(
-                            app,
-                            ui,
-                            p,
-                            events,
-                            index + 1..end,
-                            quote_depth + 1,
-                            base_size,
-                            base_url,
-                            repo,
-                            compact,
-                        );
-                    });
+                let alert = match kind {
+                    Some(BlockQuoteKind::Note) => {
+                        Some(("Note", p.brand_soft, p.brand_strong, p.brand))
+                    }
+                    Some(BlockQuoteKind::Tip) => {
+                        Some(("Tip", p.success_soft, p.success, p.success))
+                    }
+                    Some(BlockQuoteKind::Important) => {
+                        Some(("Important", p.gold_soft, p.warning, p.warning))
+                    }
+                    Some(BlockQuoteKind::Warning) => {
+                        Some(("Warning", p.gold_soft, p.warning, p.warning))
+                    }
+                    Some(BlockQuoteKind::Caution) => {
+                        Some(("Caution", p.danger_soft, p.danger, p.danger))
+                    }
+                    None => None,
+                };
+                if let Some((label, fill, text_color, border)) = alert {
+                    egui::Frame::default()
+                        .fill(fill)
+                        .stroke(Stroke::new(1.5, border))
+                        .corner_radius(8.0)
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(label).strong().small().color(text_color));
+                            ui.add_space(2.0);
+                            render_range(
+                                app,
+                                ui,
+                                p,
+                                events,
+                                index + 1..end,
+                                quote_depth + 1,
+                                base_size,
+                                base_url,
+                                repo,
+                                compact,
+                            );
+                        });
+                } else {
+                    egui::Frame::default()
+                        .fill(p.field_bg)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(8.0)
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            render_range(
+                                app,
+                                ui,
+                                p,
+                                events,
+                                index + 1..end,
+                                quote_depth + 1,
+                                base_size,
+                                base_url,
+                                repo,
+                                compact,
+                            );
+                        });
+                }
                 index = end + 1;
             }
             Event::Start(Tag::Table(_)) => {
@@ -1232,6 +1325,19 @@ fn render_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_html_img_tags() {
+        assert_eq!(
+            parse_html_img("<img src=\"https://example.test/a.png\" alt=\"Logo\" />"),
+            Some(("https://example.test/a.png".to_owned(), "Logo".to_owned()))
+        );
+        assert_eq!(
+            parse_html_img("<img alt='X' src='pic.svg'>"),
+            Some(("pic.svg".to_owned(), "X".to_owned()))
+        );
+        assert_eq!(parse_html_img("<span>hi</span>"), None);
+    }
 
     fn repo_context() -> RepoLinkContext {
         RepoLinkContext {

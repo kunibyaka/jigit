@@ -14,7 +14,7 @@ use crate::model::{
     ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
     OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
     RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    SubjectType, UserOverview, UserProfile,
+    SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -554,30 +554,7 @@ impl ForgeAdapter for CodebergAdapter {
             send_with_retry(|| self.request(http, Method::GET, releases_url.to_string(), token))
                 .await?;
         let raw: Vec<CbRelease> = response.json().await?;
-        Ok(raw
-            .into_iter()
-            .take(10)
-            .map(|release| RepoRelease {
-                name: release.name.unwrap_or_else(|| release.tag_name.clone()),
-                tag: release.tag_name,
-                body: release.body,
-                published_at: release.published_at,
-                html_url: release.html_url,
-                prerelease: release.prerelease.unwrap_or(false),
-                assets: release
-                    .assets
-                    .into_iter()
-                    .map(|asset| ReleaseAsset {
-                        name: asset.name,
-                        size: asset.size,
-                        download_count: asset.download_count,
-                        download_url: asset.browser_download_url,
-                    })
-                    .collect(),
-                source_zip: release.zipball_url,
-                source_tar: release.tarball_url,
-            })
-            .collect())
+        Ok(raw.into_iter().take(10).map(merge_release).collect())
     }
 
     async fn download_release_asset(
@@ -586,10 +563,16 @@ impl ForgeAdapter for CodebergAdapter {
         _account: &Account,
         token: &str,
         url: &str,
+        range_start: Option<u64>,
     ) -> Result<reqwest::Response, ForgeError> {
-        let response =
-            send_with_retry(|| with_auth(http.request(Method::GET, url.to_owned()), token, self))
-                .await?;
+        let response = send_with_retry(|| {
+            let mut request = with_auth(http.request(Method::GET, url.to_owned()), token, self);
+            if let Some(start) = range_start.filter(|start| *start > 0) {
+                request = request.header(header::RANGE, format!("bytes={start}-"));
+            }
+            request
+        })
+        .await?;
         if let Some(length) = response.content_length()
             && length > 1024 * 1024 * 1024
         {
@@ -834,6 +817,437 @@ impl ForgeAdapter for CodebergAdapter {
             .collect();
         languages.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         Ok(languages)
+    }
+
+    async fn repo_file_raw(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, ForgeError> {
+        let path = path.trim_matches('/');
+        if path.is_empty() {
+            return Err(ForgeError::Unsupported("a file path is required".into()));
+        }
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let branch_owned = if branch.trim().is_empty() {
+            self.resolve_default_branch(http, token, &repo_url)
+                .await
+                .unwrap_or_else(|| "HEAD".to_owned())
+        } else {
+            branch.trim().to_owned()
+        };
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/raw"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid raw file URL: {err}")))?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| ForgeError::Unsupported("invalid raw file URL".into()))?;
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                segments.push(segment);
+            }
+        }
+        url.query_pairs_mut().append_pair("ref", &branch_owned);
+        let url = url.to_string();
+        let response = send_with_retry(|| {
+            with_auth(http.request(Method::GET, url.clone()), token, self)
+                .header(header::ACCEPT, "*/*")
+        })
+        .await?;
+        let bytes = response.bytes().await?;
+        if bytes.len() > 24 * 1024 * 1024 {
+            return Err(ForgeError::Unsupported("file is larger than 24 MB".into()));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    async fn repo_file_history(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("path", path.trim_matches('/'));
+            if !branch.trim().is_empty() {
+                query.append_pair("sha", branch.trim());
+            }
+            query.append_pair("limit", &limit.max(1).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: Vec<CbCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn pull_request_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/pulls/{number}/commits?limit=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<CbCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn pull_request_files(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CommitDiffFile>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let files_url = format!("{repo_url}/pulls/{number}/files?limit=100");
+        let diff_url = format!("{repo_url}/pulls/{number}.diff");
+        let files = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, files_url.clone(), token))
+                    .await?;
+            let raw: Vec<serde_json::Value> = response.json().await?;
+            Ok::<_, ForgeError>(raw)
+        };
+        let diff = async {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, diff_url.clone(), token))
+                    .await?;
+            Ok::<_, ForgeError>(response.text().await?)
+        };
+        let (files, diff) = futures_util::future::join(files, diff).await;
+        let raw_files = files.unwrap_or_default();
+        let diff_text = diff.unwrap_or_default();
+        let mut parsed = parse_unified_diff(&diff_text);
+        for value in &raw_files {
+            let filename = value
+                .get("filename")
+                .and_then(|name| name.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            if filename.is_empty() {
+                continue;
+            }
+            let status = value
+                .get("status")
+                .and_then(|status| status.as_str())
+                .map(normalize_commit_status)
+                .unwrap_or_else(|| "modified".to_owned());
+            let previous = value
+                .get("previous_filename")
+                .and_then(|name| name.as_str())
+                .filter(|name| !name.is_empty() && *name != filename)
+                .map(str::to_owned);
+            if let Some(existing) = parsed.iter_mut().find(|file| {
+                file.path == filename || file.previous_path.as_deref() == Some(filename.as_str())
+            }) {
+                existing.status = status;
+                if existing.previous_path.is_none() {
+                    existing.previous_path = previous;
+                }
+            } else {
+                parsed.push(CommitDiffFile {
+                    path: filename,
+                    previous_path: previous,
+                    status,
+                    additions: value
+                        .get("additions")
+                        .and_then(|count| count.as_u64())
+                        .unwrap_or_default() as u32,
+                    deletions: value
+                        .get("deletions")
+                        .and_then(|count| count.as_u64())
+                        .unwrap_or_default() as u32,
+                    patch: None,
+                });
+            }
+        }
+        Ok(parsed)
+    }
+
+    async fn issue_timeline(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<TimelineEvent>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/issues/{number}/timeline");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .filter_map(normalize_timeline_event)
+            .collect())
+    }
+
+    async fn create_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        tag: &str,
+        name: &str,
+        body: &str,
+        prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        let url = format!("{}/releases", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "draft": false,
+            "prerelease": prerelease,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbRelease = response.json().await?;
+        self.cache.clear();
+        Ok(merge_release(raw))
+    }
+
+    async fn update_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+        tag: &str,
+        name: &str,
+        body: &str,
+        prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        let url = format!(
+            "{}/releases/{release_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "prerelease": prerelease,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbRelease = response.json().await?;
+        self.cache.clear();
+        Ok(merge_release(raw))
+    }
+
+    async fn delete_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/releases/{release_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn upload_release_asset(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+        asset_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), ForgeError> {
+        let mut url = reqwest::Url::parse(&format!(
+            "{}/releases/{release_id}/assets",
+            self.owned_repo_url(account, repo_full_name)?
+        ))
+        .map_err(|err| ForgeError::Unsupported(format!("invalid upload URL: {err}")))?;
+        url.query_pairs_mut().append_pair("name", asset_name);
+        let url = url.to_string();
+        send_mutation_with_retry(|| {
+            let form = reqwest::multipart::Form::new().part(
+                "attachment",
+                reqwest::multipart::Part::bytes(bytes.clone()).file_name(asset_name.to_owned()),
+            );
+            with_auth(http.request(Method::POST, url.clone()), token, self)
+                .header(header::ACCEPT, "application/json")
+                .multipart(form)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn is_repo_starred(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let url = format!(
+            "{}/user/starred/{owner}/{repo}",
+            self.api_base(&account.host)
+        );
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(_) => Ok(true),
+            Err(ForgeError::Api { status: 404, .. }) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_repo_starred(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        starred: bool,
+    ) -> Result<(), ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let url = format!(
+            "{}/user/starred/{owner}/{repo}",
+            self.api_base(&account.host)
+        );
+        let method = if starred { Method::PUT } else { Method::DELETE };
+        send_mutation_with_retry(|| self.request(http, method.clone(), url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn is_repo_watched(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        let url = format!(
+            "{}/subscription",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(response) => {
+                let raw: serde_json::Value = response.json().await.unwrap_or_default();
+                Ok(raw
+                    .get("subscribed")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true))
+            }
+            Err(ForgeError::Api { status: 404, .. }) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_repo_watched(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        watched: bool,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/subscription",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "subscribed": watched, "ignored": false });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn fork_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Repo, ForgeError> {
+        let url = format!("{}/forks", self.owned_repo_url(account, repo_full_name)?);
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&json!({}))
+        })
+        .await?;
+        let raw: CbRepo = response.json().await?;
+        self.cache.clear();
+        Ok(merge_repo(raw, account))
+    }
+
+    async fn create_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        name: &str,
+        description: &str,
+        private: bool,
+    ) -> Result<Repo, ForgeError> {
+        let url = format!("{}/user/repos", self.api_base(&account.host));
+        let payload = json!({
+            "name": name,
+            "description": description,
+            "private": private,
+            "auto_init": true,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbRepo = response.json().await?;
+        self.cache.clear();
+        Ok(merge_repo(raw, account))
+    }
+
+    async fn delete_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<(), ForgeError> {
+        let url = self.owned_repo_url(account, repo_full_name)?;
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
     }
 
     async fn list_notifications(
@@ -1593,6 +2007,90 @@ fn merge_commit(raw: CbCommitEntry) -> RepoCommit {
     }
 }
 
+fn merge_release(release: CbRelease) -> RepoRelease {
+    RepoRelease {
+        id: release.id.to_string(),
+        name: release.name.unwrap_or_else(|| release.tag_name.clone()),
+        tag: release.tag_name,
+        body: release.body,
+        published_at: release.published_at,
+        html_url: release.html_url,
+        prerelease: release.prerelease.unwrap_or(false),
+        assets: release
+            .assets
+            .into_iter()
+            .map(|asset| ReleaseAsset {
+                name: asset.name,
+                size: asset.size,
+                download_count: asset.download_count,
+                download_url: asset.browser_download_url,
+            })
+            .collect(),
+        source_zip: release.zipball_url,
+        source_tar: release.tarball_url,
+    }
+}
+
+fn normalize_timeline_event(raw: serde_json::Value) -> Option<TimelineEvent> {
+    let kind = raw
+        .get("type")
+        .or_else(|| raw.get("event"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("activity")
+        .to_owned();
+    let actor = raw
+        .get("user")
+        .or_else(|| raw.get("actor"))
+        .and_then(|actor| actor.get("login").or_else(|| actor.get("username")))
+        .and_then(|login| login.as_str())
+        .unwrap_or("ghost")
+        .to_owned();
+    let avatar_url = raw
+        .get("user")
+        .or_else(|| raw.get("actor"))
+        .and_then(|actor| actor.get("avatar_url"))
+        .and_then(|url| url.as_str())
+        .map(str::to_owned);
+    let label_name = raw
+        .get("label")
+        .and_then(|label| label.get("name"))
+        .and_then(|name| name.as_str());
+    let assignee = raw
+        .get("assignee")
+        .and_then(|user| user.get("login").or_else(|| user.get("username")))
+        .and_then(|login| login.as_str());
+    let summary = match kind.as_str() {
+        "comment" => "commented".to_owned(),
+        "close" => "closed this".to_owned(),
+        "reopen" => "reopened this".to_owned(),
+        "label" => label_name
+            .map(|name| format!("added label {name}"))
+            .unwrap_or_else(|| "added a label".to_owned()),
+        "unlabel" => label_name
+            .map(|name| format!("removed label {name}"))
+            .unwrap_or_else(|| "removed a label".to_owned()),
+        "milestone" => "updated the milestone".to_owned(),
+        "assignee" => assignee
+            .map(|login| format!("assigned @{login}"))
+            .unwrap_or_else(|| "changed assignees".to_owned()),
+        "pull_push" => "pushed commits".to_owned(),
+        "pull_ref" => "referenced this".to_owned(),
+        "review" => "reviewed changes".to_owned(),
+        other => other.replace('_', " "),
+    };
+    let created_at = raw
+        .get("created_at")
+        .and_then(|value| value.as_str())
+        .and_then(|value| value.parse::<DateTime<Utc>>().ok());
+    Some(TimelineEvent {
+        kind,
+        actor,
+        avatar_url,
+        summary,
+        created_at,
+    })
+}
+
 fn merge_repo(raw: CbRepo, account: &Account) -> Repo {
     let upstream = raw.parent.map(|parent| RepoUpstream {
         full_name: parent.full_name,
@@ -1666,6 +2164,7 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
         title: raw.title,
         body: raw.body,
         state,
+        draft: raw.draft,
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
@@ -1950,6 +2449,8 @@ struct CbCommitAuthor {
 
 #[derive(Debug, Deserialize)]
 struct CbRelease {
+    #[serde(default)]
+    id: u64,
     tag_name: String,
     #[serde(default)]
     name: Option<String>,

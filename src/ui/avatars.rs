@@ -184,7 +184,7 @@ impl JigitApp {
     }
 }
 
-fn decode_image(bytes: &[u8]) -> Option<image::RgbaImage> {
+pub fn decode_image(bytes: &[u8]) -> Option<image::RgbaImage> {
     if let Ok(image) = image::load_from_memory(bytes) {
         return Some(image.to_rgba8());
     }

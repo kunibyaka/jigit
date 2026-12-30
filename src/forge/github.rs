@@ -10,7 +10,7 @@ use crate::model::{
     ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
     OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
     RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    SubjectType, UserOverview, UserProfile,
+    SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -534,30 +534,7 @@ impl ForgeAdapter for GithubAdapter {
             send_with_retry(|| self.request(http, Method::GET, releases_url.to_string(), token))
                 .await?;
         let raw: Vec<GhRelease> = response.json().await?;
-        Ok(raw
-            .into_iter()
-            .take(10)
-            .map(|release| RepoRelease {
-                name: release.name.unwrap_or_else(|| release.tag_name.clone()),
-                tag: release.tag_name,
-                body: release.body,
-                published_at: release.published_at,
-                html_url: release.html_url,
-                prerelease: release.prerelease,
-                assets: release
-                    .assets
-                    .into_iter()
-                    .map(|asset| ReleaseAsset {
-                        name: asset.name,
-                        size: asset.size,
-                        download_count: asset.download_count,
-                        download_url: asset.url.unwrap_or(asset.browser_download_url),
-                    })
-                    .collect(),
-                source_zip: release.zipball_url,
-                source_tar: release.tarball_url,
-            })
-            .collect())
+        Ok(raw.into_iter().take(10).map(merge_release).collect())
     }
 
     async fn download_release_asset(
@@ -566,10 +543,15 @@ impl ForgeAdapter for GithubAdapter {
         _account: &Account,
         token: &str,
         url: &str,
+        range_start: Option<u64>,
     ) -> Result<reqwest::Response, ForgeError> {
         let response = send_with_retry(|| {
-            with_auth(http.request(Method::GET, url.to_owned()), token, self)
-                .header(header::ACCEPT, "application/octet-stream")
+            let mut request = with_auth(http.request(Method::GET, url.to_owned()), token, self)
+                .header(header::ACCEPT, "application/octet-stream");
+            if let Some(start) = range_start.filter(|start| *start > 0) {
+                request = request.header(header::RANGE, format!("bytes={start}-"));
+            }
+            request
         })
         .await?;
         if response
@@ -777,6 +759,406 @@ impl ForgeAdapter for GithubAdapter {
             .collect();
         languages.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         Ok(languages)
+    }
+
+    async fn repo_file_raw(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, ForgeError> {
+        let path = path.trim_matches('/');
+        if path.is_empty() {
+            return Err(ForgeError::Unsupported("a file path is required".into()));
+        }
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let branch_owned = if branch.trim().is_empty() {
+            self.resolve_default_branch(http, token, &repo_url)
+                .await
+                .unwrap_or_else(|| "HEAD".to_owned())
+        } else {
+            branch.trim().to_owned()
+        };
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/contents"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid file URL: {err}")))?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| ForgeError::Unsupported("invalid repository file URL".into()))?;
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                segments.push(segment);
+            }
+        }
+        url.query_pairs_mut().append_pair("ref", &branch_owned);
+        let url = url.to_string();
+        let response = send_with_retry(|| {
+            with_auth(http.request(Method::GET, url.clone()), token, self)
+                .header(header::ACCEPT, "application/vnd.github.raw+json")
+                .header("X-GitHub-Api-Version", API_VERSION)
+        })
+        .await?;
+        let bytes = response.bytes().await?;
+        if bytes.len() > 24 * 1024 * 1024 {
+            return Err(ForgeError::Unsupported("file is larger than 24 MB".into()));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    async fn repo_file_history(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("path", path.trim_matches('/'));
+            if !branch.trim().is_empty() {
+                query.append_pair("sha", branch.trim());
+            }
+            query.append_pair("per_page", &limit.max(1).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: Vec<GhCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn pull_request_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<RepoCommit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/pulls/{number}/commits?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhCommitEntry> = response.json().await?;
+        Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn pull_request_files(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CommitDiffFile>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/pulls/{number}/files?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhCommitFile> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .map(|file| CommitDiffFile {
+                path: file.filename,
+                previous_path: file.previous_filename,
+                status: file.status.unwrap_or_else(|| "modified".to_owned()),
+                additions: file.additions,
+                deletions: file.deletions,
+                patch: file.patch.filter(|patch| !patch.trim().is_empty()),
+            })
+            .collect())
+    }
+
+    async fn issue_timeline(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<TimelineEvent>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/issues/{number}/timeline?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .filter_map(normalize_timeline_event)
+            .collect())
+    }
+
+    async fn create_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        tag: &str,
+        name: &str,
+        body: &str,
+        prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        let url = format!("{}/releases", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "prerelease": prerelease,
+            "draft": false,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhRelease = response.json().await?;
+        self.cache.clear();
+        Ok(merge_release(raw))
+    }
+
+    async fn update_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+        tag: &str,
+        name: &str,
+        body: &str,
+        prerelease: bool,
+    ) -> Result<RepoRelease, ForgeError> {
+        let url = format!(
+            "{}/releases/{release_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "prerelease": prerelease,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhRelease = response.json().await?;
+        self.cache.clear();
+        Ok(merge_release(raw))
+    }
+
+    async fn delete_release(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/releases/{release_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn upload_release_asset(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        release_id: &str,
+        asset_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let upload_base = if self.api_base(&account.host) == "https://api.github.com" {
+            "https://uploads.github.com".to_owned()
+        } else if account.host.starts_with("http://") || account.host.starts_with("https://") {
+            format!(
+                "{}/api/uploads",
+                account
+                    .host
+                    .trim_end_matches('/')
+                    .trim_end_matches("/api/v3")
+            )
+        } else if account.host.starts_with("127.0.0.1") || account.host.starts_with("localhost") {
+            format!("http://{}/api/uploads", account.host.trim_end_matches('/'))
+        } else {
+            format!("https://{}/api/uploads", account.host.trim_end_matches('/'))
+        };
+        let mut url = reqwest::Url::parse(&format!(
+            "{upload_base}/repos/{owner}/{repo}/releases/{release_id}/assets"
+        ))
+        .map_err(|err| ForgeError::Unsupported(format!("invalid upload URL: {err}")))?;
+        url.query_pairs_mut().append_pair("name", asset_name);
+        let url = url.to_string();
+        send_mutation_with_retry(|| {
+            with_auth(http.request(Method::POST, url.clone()), token, self)
+                .header(header::ACCEPT, "application/vnd.github+json")
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header("X-GitHub-Api-Version", API_VERSION)
+                .body(bytes.clone())
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn is_repo_starred(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let url = format!(
+            "{}/user/starred/{owner}/{repo}",
+            self.api_base(&account.host)
+        );
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(_) => Ok(true),
+            Err(ForgeError::Api { status: 404, .. }) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_repo_starred(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        starred: bool,
+    ) -> Result<(), ForgeError> {
+        let (owner, repo) = split_repo(repo_full_name)?;
+        let url = format!(
+            "{}/user/starred/{owner}/{repo}",
+            self.api_base(&account.host)
+        );
+        let method = if starred { Method::PUT } else { Method::DELETE };
+        send_mutation_with_retry(|| self.request(http, method.clone(), url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn is_repo_watched(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<bool, ForgeError> {
+        let url = format!(
+            "{}/subscription",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(response) => {
+                let raw: serde_json::Value = response.json().await.unwrap_or_default();
+                Ok(raw
+                    .get("subscribed")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true))
+            }
+            Err(ForgeError::Api { status: 404, .. }) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_repo_watched(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        watched: bool,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/subscription",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        if watched {
+            let payload = json!({ "subscribed": true });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::PUT, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        } else {
+            send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn fork_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Repo, ForgeError> {
+        let url = format!("{}/forks", self.owned_repo_url(account, repo_full_name)?);
+        let response =
+            send_mutation_with_retry(|| self.request(http, Method::POST, url.clone(), token))
+                .await?;
+        let raw: GhRepo = response.json().await?;
+        self.cache.clear();
+        Ok(merge_repo(raw, account))
+    }
+
+    async fn create_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        name: &str,
+        description: &str,
+        private: bool,
+    ) -> Result<Repo, ForgeError> {
+        let url = format!("{}/user/repos", self.api_base(&account.host));
+        let payload = json!({
+            "name": name,
+            "description": description,
+            "private": private,
+            "auto_init": true,
+        });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GhRepo = response.json().await?;
+        self.cache.clear();
+        Ok(merge_repo(raw, account))
+    }
+
+    async fn delete_repo(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<(), ForgeError> {
+        let url = self.owned_repo_url(account, repo_full_name)?;
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
     }
 
     async fn list_notifications(
@@ -1406,6 +1788,121 @@ fn merge_user_profile(raw: GhUserProfile) -> UserProfile {
     }
 }
 
+fn merge_release(release: GhRelease) -> RepoRelease {
+    RepoRelease {
+        id: release.id.to_string(),
+        name: release.name.unwrap_or_else(|| release.tag_name.clone()),
+        tag: release.tag_name,
+        body: release.body,
+        published_at: release.published_at,
+        html_url: release.html_url,
+        prerelease: release.prerelease,
+        assets: release
+            .assets
+            .into_iter()
+            .map(|asset| ReleaseAsset {
+                name: asset.name,
+                size: asset.size,
+                download_count: asset.download_count,
+                download_url: asset.url.unwrap_or(asset.browser_download_url),
+            })
+            .collect(),
+        source_zip: release.zipball_url,
+        source_tar: release.tarball_url,
+    }
+}
+
+fn normalize_timeline_event(raw: serde_json::Value) -> Option<TimelineEvent> {
+    let kind = raw
+        .get("event")
+        .and_then(|event| event.as_str())
+        .unwrap_or("activity")
+        .to_owned();
+    let actor = raw
+        .get("actor")
+        .or_else(|| raw.get("user"))
+        .and_then(|actor| actor.get("login"))
+        .and_then(|login| login.as_str())
+        .unwrap_or("ghost")
+        .to_owned();
+    let avatar_url = raw
+        .get("actor")
+        .or_else(|| raw.get("user"))
+        .and_then(|actor| actor.get("avatar_url"))
+        .and_then(|url| url.as_str())
+        .map(str::to_owned);
+    let summary = match kind.as_str() {
+        "commented" => "commented".to_owned(),
+        "closed" => "closed this".to_owned(),
+        "reopened" => "reopened this".to_owned(),
+        "merged" => "merged this".to_owned(),
+        "labeled" => match raw
+            .get("label")
+            .and_then(|label| label.get("name"))
+            .and_then(|name| name.as_str())
+        {
+            Some(name) => format!("added label {name}"),
+            None => "added a label".to_owned(),
+        },
+        "unlabeled" => match raw
+            .get("label")
+            .and_then(|label| label.get("name"))
+            .and_then(|name| name.as_str())
+        {
+            Some(name) => format!("removed label {name}"),
+            None => "removed a label".to_owned(),
+        },
+        "assigned" => match raw
+            .get("assignee")
+            .and_then(|user| user.get("login"))
+            .and_then(|login| login.as_str())
+        {
+            Some(login) => format!("assigned @{login}"),
+            None => "assigned someone".to_owned(),
+        },
+        "unassigned" => match raw
+            .get("assignee")
+            .and_then(|user| user.get("login"))
+            .and_then(|login| login.as_str())
+        {
+            Some(login) => format!("unassigned @{login}"),
+            None => "unassigned someone".to_owned(),
+        },
+        "milestoned" => match raw
+            .get("milestone")
+            .and_then(|milestone| milestone.get("title"))
+            .and_then(|title| title.as_str())
+        {
+            Some(title) => format!("added milestone {title}"),
+            None => "added a milestone".to_owned(),
+        },
+        "demilestoned" => "removed a milestone".to_owned(),
+        "renamed" => "renamed this".to_owned(),
+        "referenced" => match raw
+            .get("commit_id")
+            .and_then(|id| id.as_str())
+            .map(|id| id.chars().take(7).collect::<String>())
+        {
+            Some(short) => format!("referenced commit {short}"),
+            None => "referenced a commit".to_owned(),
+        },
+        "reviewed" => "reviewed changes".to_owned(),
+        other => other.replace('_', " "),
+    };
+    let created_at = raw
+        .get("created_at")
+        .or_else(|| raw.get("submitted_at"))
+        .and_then(|value| value.as_str())
+        .and_then(|value| value.parse::<DateTime<Utc>>().ok());
+    Some(TimelineEvent {
+        kind,
+        actor,
+        avatar_url,
+        summary,
+        created_at,
+    })
+}
+
 fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
     let upstream = raw.parent.or(raw.source).map(|parent| RepoUpstream {
         full_name: parent.full_name,
@@ -1481,6 +1978,7 @@ fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequ
         title: raw.title,
         body: raw.body,
         state,
+        draft: raw.draft,
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
@@ -1765,6 +2263,8 @@ struct GhReadme {
 
 #[derive(Debug, Deserialize)]
 struct GhRelease {
+    #[serde(default)]
+    id: u64,
     tag_name: String,
     #[serde(default)]
     name: Option<String>,

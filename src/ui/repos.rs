@@ -50,6 +50,43 @@ impl RepoSort {
     }
 }
 
+/// State of the "New repository" form on the Repositories page.
+#[derive(Default)]
+pub struct NewRepoState {
+    pub open: bool,
+    pub account_id: String,
+    pub name: String,
+    pub description: String,
+    pub private: bool,
+    pub busy: bool,
+}
+
+impl JigitApp {
+    pub fn apply_repo_created(&mut self, account_id: String, result: Result<Repo, String>) {
+        self.new_repo.busy = false;
+        match result {
+            Ok(repo) => {
+                if let Some(workspace) = self.workspaces.get_mut(&account_id)
+                    && !workspace
+                        .repos
+                        .iter()
+                        .any(|r| r.full_name == repo.full_name)
+                {
+                    workspace.repos.push(repo.clone());
+                }
+                self.invalidate_combined_cache();
+                self.new_repo.open = false;
+                self.new_repo.name.clear();
+                self.new_repo.description.clear();
+                self.new_repo.private = false;
+                self.set_status(format!("Created repository {}.", repo.full_name), false);
+                self.open_repository(&account_id, &repo.full_name);
+            }
+            Err(err) => self.set_status(format!("Could not create repository: {err}"), true),
+        }
+    }
+}
+
 /// Remote (forge-side) repository search state.
 #[derive(Default)]
 pub struct RepoSearchState {
@@ -376,6 +413,133 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .color(p.muted),
     );
     ui.add_space(10.0);
+
+    // Create a repository on a connected forge account.
+    let live_accounts: Vec<crate::model::Account> = app
+        .all_accounts()
+        .into_iter()
+        .filter(|account| !app.is_demo(&account.id))
+        .collect();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !live_accounts.is_empty() && !app.new_repo.busy,
+                primary_button(p, "New repository"),
+            )
+            .on_hover_text("Create a repository on one of your connected accounts")
+            .clicked()
+        {
+            app.new_repo.open = !app.new_repo.open;
+            if app.new_repo.open {
+                let preferred = app
+                    .active_account()
+                    .filter(|account| !app.is_demo(&account.id))
+                    .unwrap_or_else(|| live_accounts[0].clone());
+                app.new_repo.account_id = preferred.id;
+            }
+        }
+        if live_accounts.is_empty() {
+            ui.label(
+                RichText::new("Connect an account to create repositories.")
+                    .small()
+                    .color(p.muted),
+            );
+        }
+        if app.new_repo.busy {
+            ui.spinner();
+            ui.label(RichText::new("Creating...").small().color(p.muted));
+        }
+    });
+    if app.new_repo.open && !live_accounts.is_empty() {
+        ui.add_space(8.0);
+        if !live_accounts
+            .iter()
+            .any(|account| account.id == app.new_repo.account_id)
+        {
+            app.new_repo.account_id = live_accounts[0].id.clone();
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        let selected_label = live_accounts
+            .iter()
+            .find(|account| account.id == app.new_repo.account_id)
+            .map(|account| account.label())
+            .unwrap_or_default();
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(RichText::new("Account").small().strong().color(p.muted));
+                egui::ComboBox::new("new_repo_account", "")
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for account in &live_accounts {
+                            ui.selectable_value(
+                                &mut app.new_repo.account_id,
+                                account.id.clone(),
+                                account.label(),
+                            );
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                let label = ui.label(RichText::new("Name").small().strong().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.new_repo.name)
+                        .hint_text("my-project")
+                        .desired_width(200.0),
+                )
+                .labelled_by(label.id);
+                ui.checkbox(
+                    &mut app.new_repo.private,
+                    RichText::new("Private").color(p.text),
+                );
+            });
+            ui.add_space(4.0);
+            let label = ui.label(RichText::new("Description").small().strong().color(p.muted));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.new_repo.description)
+                    .hint_text("Optional short description")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !app.new_repo.busy && !app.new_repo.name.trim().is_empty(),
+                        primary_button(p, "Create repository"),
+                    )
+                    .clicked()
+                {
+                    submit = true;
+                }
+                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            app.new_repo.open = false;
+        }
+        if submit {
+            let name = app.new_repo.name.trim().to_owned();
+            let Some(account) = live_accounts
+                .into_iter()
+                .find(|account| account.id == app.new_repo.account_id)
+            else {
+                return;
+            };
+            app.new_repo.busy = true;
+            app.worker.send(Command::CreateRepo {
+                account,
+                name: name.clone(),
+                description: app.new_repo.description.trim().to_owned(),
+                private: app.new_repo.private,
+            });
+            app.set_status(format!("Creating repository {name}..."), false);
+        }
+        ui.add_space(10.0);
+    }
 
     // Search field: instant local filtering plus an explicit forge-wide search.
     ui.horizontal(|ui| {

@@ -197,6 +197,24 @@ pub struct Comment {
     pub html_url: Option<String>,
 }
 
+/// Which personal repository flags are active for the signed-in account.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct RepoFlags {
+    pub starred: bool,
+    pub watched: bool,
+}
+
+/// A normalized activity entry from an issue or pull request timeline.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TimelineEvent {
+    pub kind: String,
+    pub actor: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub summary: String,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
 /// Strategy used when merging a pull request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MergeMethod {
@@ -452,6 +470,8 @@ pub struct ReleaseAsset {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoRelease {
+    #[serde(default)]
+    pub id: String,
     pub tag: String,
     pub name: String,
     pub body: Option<String>,
@@ -511,6 +531,8 @@ pub struct PullRequest {
     pub title: String,
     pub body: Option<String>,
     pub state: ItemState,
+    #[serde(default)]
+    pub draft: bool,
     pub head: String,
     pub base: String,
     pub author: String,

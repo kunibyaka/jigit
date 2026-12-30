@@ -5,6 +5,7 @@ pub mod avatars;
 pub mod compose;
 pub mod dashboard;
 pub mod downloads;
+pub mod highlight;
 pub mod items;
 pub mod markdown;
 pub mod notifications;
@@ -145,6 +146,7 @@ pub struct JigitApp {
     pub repo_filter: Option<ForgeKind>,
     pub repo_sort: repos::RepoSort,
     pub repo_search: repos::RepoSearchState,
+    pub new_repo: repos::NewRepoState,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
@@ -204,6 +206,7 @@ impl JigitApp {
             repo_filter,
             repo_sort,
             repo_search: repos::RepoSearchState::default(),
+            new_repo: repos::NewRepoState::default(),
             notification_filter,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
@@ -1406,6 +1409,75 @@ impl JigitApp {
                         }
                     }
                 },
+                Event::RepoFileRawLoaded {
+                    key,
+                    branch,
+                    path,
+                    result,
+                } => {
+                    self.apply_repo_file_raw(ctx, key, branch, path, result);
+                }
+                Event::FileHistoryLoaded { key, path, result } => {
+                    self.apply_file_history(key, path, result);
+                }
+                Event::PullCommitsLoaded {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_pull_commits(key, number, result);
+                }
+                Event::PullFilesLoaded {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_pull_files(key, number, result);
+                }
+                Event::TimelineLoaded {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_timeline(key, number, result);
+                }
+                Event::RepoFlagsLoaded { key, result } => {
+                    self.apply_repo_flags(key, result);
+                }
+                Event::RepoStarred {
+                    key,
+                    starred,
+                    result,
+                } => {
+                    self.apply_repo_starred(key, starred, result);
+                }
+                Event::RepoWatched {
+                    key,
+                    watched,
+                    result,
+                } => {
+                    self.apply_repo_watched(key, watched, result);
+                }
+                Event::RepoForked {
+                    account_id,
+                    repo,
+                    result,
+                } => {
+                    self.apply_repo_forked(account_id, repo, result);
+                }
+                Event::RepoCreated { account_id, result } => {
+                    self.apply_repo_created(account_id, result);
+                }
+                Event::RepoDeleted {
+                    account_id,
+                    repo,
+                    result,
+                } => {
+                    self.apply_repo_deleted_event(account_id, repo, result);
+                }
+                Event::ReleaseMutated { key, result } => {
+                    self.apply_release_mutated(key, result);
+                }
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);
                 }
