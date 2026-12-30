@@ -15,6 +15,7 @@ use crate::model::{
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -680,6 +681,18 @@ pub async fn collect_offset_pages<T: DeserializeOwned>(
         }
     }
     Ok(all)
+}
+
+/// Deserialize a sequence field that a forge may send as `null`.
+///
+/// `#[serde(default)]` only covers missing fields; some GitHub and Forgejo
+/// responses explicitly return `null` for `labels` or `assignees`.
+pub(crate) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// Build the JSON body for issue/pull-request edit requests. Both GitHub and

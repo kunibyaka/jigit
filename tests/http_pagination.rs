@@ -1061,3 +1061,61 @@ async fn forgejo_lists_and_submits_reviews_with_inline_comments() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn github_issues_tolerate_null_labels_and_assignees() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/issues") {
+            json_response(
+                r#"[{"number":1,"title":"Null lists","state":"open","user":{"login":"alice"},
+                     "labels":null,"assignees":null,"milestone":null,
+                     "html_url":"https://github.com/alice/demo/issues/1"}]"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-null-lists");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let issues = adapter
+        .list_issues(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert!(issues[0].labels.is_empty());
+    assert!(issues[0].assignees.is_empty());
+    assert!(issues[0].milestone.is_none());
+}
+
+#[tokio::test]
+async fn forgejo_issues_tolerate_null_labels_and_assignees() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/issues") {
+            json_response(
+                r#"[{"number":1,"title":"Null lists","state":"open","user":{"login":"alice"},
+                     "labels":null,"assignees":null,"milestone":null,
+                     "html_url":"https://codeberg.org/alice/demo/issues/1"}]"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-null-lists");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let issues = adapter
+        .list_issues(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert!(issues[0].labels.is_empty());
+    assert!(issues[0].assignees.is_empty());
+    assert!(issues[0].milestone.is_none());
+}

@@ -869,9 +869,9 @@ struct CbIssue {
     body: Option<String>,
     state: Option<String>,
     user: CbUserShort,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     labels: Vec<CbLabel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     assignees: Vec<CbUserShort>,
     #[serde(default)]
     milestone: Option<CbMilestone>,
@@ -927,9 +927,9 @@ struct CbPull {
     head: CbBranch,
     base: CbBranch,
     user: CbUserShort,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     labels: Vec<CbLabel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     assignees: Vec<CbUserShort>,
     #[serde(default)]
     milestone: Option<CbMilestone>,

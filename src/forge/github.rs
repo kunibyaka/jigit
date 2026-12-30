@@ -861,9 +861,9 @@ struct GhIssue {
     body: Option<String>,
     state: Option<String>,
     user: GhUserShort,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     labels: Vec<GhLabel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     assignees: Vec<GhUserShort>,
     #[serde(default)]
     milestone: Option<GhMilestone>,
@@ -913,9 +913,9 @@ struct GhPull {
     head: GhBranch,
     base: GhBranch,
     user: GhUserShort,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     labels: Vec<GhLabel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
     assignees: Vec<GhUserShort>,
     #[serde(default)]
     milestone: Option<GhMilestone>,
