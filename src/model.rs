@@ -1,0 +1,304 @@
+//! Forge-neutral domain types shared by every adapter and view.
+//!
+//! Nothing in this module knows about GitHub or Codeberg JSON representations.
+//! Backend-specific decoding lives in `crate::forge`.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Extensible forge identifier.
+///
+/// This is a string-backed newtype rather than a closed enum so that new
+/// backends (generic Forgejo/Gitea, GitLab, Bitbucket, ...) can be registered
+/// without changing the domain model, storage format, or UI.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ForgeKind(String);
+
+impl ForgeKind {
+    pub const GITHUB: &'static str = "github";
+    pub const CODEBERG: &'static str = "codeberg";
+
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into().trim().to_ascii_lowercase())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for ForgeKind {
+    fn from(value: &str) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<String> for ForgeKind {
+    fn from(value: String) -> Self {
+        Self::new(value)
+    }
+}
+
+impl fmt::Display for ForgeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<&str> for ForgeKind {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<str> for ForgeKind {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+/// Capabilities advertised by an adapter, used by the UI to hide or show
+/// actions that a given forge does not support.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ForgeCapabilities {
+    pub notifications: bool,
+    pub create_issue: bool,
+    pub create_pull_request: bool,
+    pub oauth_device_flow: bool,
+    pub oauth_pkce: bool,
+}
+
+/// Identity resolved from a forge after verifying a token.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemoteUser {
+    pub username: String,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+/// A single configured login. Multiple accounts may share a forge and host if
+/// they belong to different users.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub forge: ForgeKind,
+    pub host: String,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl Account {
+    pub fn from_remote(forge: ForgeKind, host: String, user: RemoteUser) -> Self {
+        let id = Self::make_id(&forge, &host, &user.username);
+        Self {
+            id,
+            forge,
+            host,
+            username: user.username,
+            display_name: user.display_name,
+            avatar_url: user.avatar_url,
+            created_at: Utc::now(),
+        }
+    }
+
+    pub fn make_id(forge: &ForgeKind, host: &str, username: &str) -> String {
+        format!(
+            "{}:{}:{}",
+            forge.as_str(),
+            host.trim().to_ascii_lowercase(),
+            username.trim().to_ascii_lowercase()
+        )
+    }
+
+    pub fn web_base(&self) -> String {
+        let host = self.host.trim_end_matches('/');
+        if host.starts_with("http://") || host.starts_with("https://") {
+            host.to_owned()
+        } else {
+            format!("https://{host}")
+        }
+    }
+
+    pub fn label(&self) -> String {
+        self.display_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| self.username.clone())
+    }
+
+    pub fn initials(&self) -> String {
+        let source = self.display_name.as_deref().unwrap_or(&self.username);
+        source
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase()
+    }
+}
+
+/// Unified state for both issues and pull requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemState {
+    Open,
+    Closed,
+    Merged,
+    Draft,
+}
+
+impl ItemState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+            Self::Draft => "draft",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Repo {
+    pub id: String,
+    pub account_id: String,
+    pub forge: ForgeKind,
+    pub full_name: String,
+    pub description: Option<String>,
+    pub private: bool,
+    pub fork: bool,
+    pub default_branch: String,
+    pub language: Option<String>,
+    pub stars: u64,
+    pub forks: u64,
+    pub open_issues: u64,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub html_url: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Issue {
+    pub id: String,
+    pub account_id: String,
+    pub repo_full_name: String,
+    pub number: u64,
+    pub title: String,
+    pub body: Option<String>,
+    pub state: ItemState,
+    pub author: String,
+    pub labels: Vec<String>,
+    pub comments: u64,
+    pub html_url: String,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub id: String,
+    pub account_id: String,
+    pub repo_full_name: String,
+    pub number: u64,
+    pub title: String,
+    pub body: Option<String>,
+    pub state: ItemState,
+    pub head: String,
+    pub base: String,
+    pub author: String,
+    pub html_url: String,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SubjectType {
+    Issue,
+    PullRequest,
+    Release,
+    Repository,
+    Commit,
+    Other,
+}
+
+impl SubjectType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Issue => "issue",
+            Self::PullRequest => "pull",
+            Self::Release => "release",
+            Self::Repository => "repository",
+            Self::Commit => "commit",
+            Self::Other => "other",
+        }
+    }
+
+    /// Parse the subject type strings used by both GitHub and Forgejo.
+    pub fn parse(raw: &str) -> Self {
+        match raw.to_ascii_lowercase().as_str() {
+            "issue" | "issues" => Self::Issue,
+            "pull" | "pullrequest" | "pull_request" | "pulls" => Self::PullRequest,
+            "release" | "releases" => Self::Release,
+            "repository" | "repo" => Self::Repository,
+            "commit" | "commits" => Self::Commit,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: String,
+    pub account_id: String,
+    pub repo_full_name: String,
+    pub subject_title: String,
+    pub subject_type: SubjectType,
+    pub reason: String,
+    pub unread: bool,
+    pub html_url: String,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// A normalized snapshot of everything Jigit displays for one account.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Workspace {
+    pub repos: Vec<Repo>,
+    pub notifications: Vec<Notification>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forge_kind_is_extensible_and_case_insensitive() {
+        assert_eq!(ForgeKind::new("GitHub"), ForgeKind::GITHUB);
+        assert_eq!(ForgeKind::new("Codeberg"), ForgeKind::CODEBERG);
+        let custom = ForgeKind::new("GitLab");
+        assert_eq!(custom.as_str(), "gitlab");
+        assert_ne!(custom, ForgeKind::GITHUB);
+    }
+
+    #[test]
+    fn account_id_is_stable_and_unique_per_login() {
+        let user = RemoteUser {
+            username: "alice".into(),
+            display_name: None,
+            avatar_url: None,
+        };
+        let gh = Account::from_remote(ForgeKind::GITHUB.into(), "github.com".into(), user.clone());
+        let cb = Account::from_remote(ForgeKind::CODEBERG.into(), "codeberg.org".into(), user);
+        assert_ne!(gh.id, cb.id);
+        assert_eq!(gh.id, "github:github.com:alice");
+        assert_eq!(gh.web_base(), "https://github.com");
+        assert_eq!(gh.initials(), "AL");
+    }
+
+    #[test]
+    fn subject_type_parses_both_forge_vocabularies() {
+        assert_eq!(SubjectType::parse("Issue"), SubjectType::Issue);
+        assert_eq!(SubjectType::parse("Pull"), SubjectType::PullRequest);
+        assert_eq!(SubjectType::parse("pull_request"), SubjectType::PullRequest);
+        assert_eq!(SubjectType::parse("Release"), SubjectType::Release);
+    }
+}

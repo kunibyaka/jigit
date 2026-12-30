@@ -21,3 +21,5 @@ eframe = { version = "0.38", default-features = false, features = [
     "links",
 ] }
 egui = "0.38"
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
