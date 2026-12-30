@@ -151,6 +151,16 @@ pub trait ForgeAdapter: Send + Sync {
         per_page: usize,
     ) -> Result<Vec<RepoCommit>, ForgeError>;
 
+    /// Total number of commits on `branch` for the repository page counter.
+    async fn repo_commit_count(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+    ) -> Result<u64, ForgeError>;
+
     /// Load byte counts per programming language for a repository.
     async fn repo_languages(
         &self,
@@ -744,6 +754,37 @@ pub fn next_link(header_value: Option<&str>) -> Option<String> {
         });
         if is_next {
             return Some(url.to_owned());
+        }
+    }
+    None
+}
+
+/// Extract the page number advertised by `Link: rel="last"`.
+pub fn last_link_page(header_value: Option<&str>) -> Option<u64> {
+    let value = header_value?;
+    for part in value.split(',') {
+        let (Some(left), Some(right)) = (part.find('<'), part.find('>')) else {
+            continue;
+        };
+        if left >= right {
+            continue;
+        }
+        let params = &part[right + 1..];
+        let is_last = params.split(';').any(|param| {
+            let param = param.trim();
+            param == "rel=last"
+                || param == "rel=\"last\""
+                || param.starts_with("rel=\"last ")
+                || param.starts_with("rel=\"last\t")
+        });
+        if !is_last {
+            continue;
+        }
+        let url = reqwest::Url::parse(part[left + 1..right].trim()).ok()?;
+        for (key, value) in url.query_pairs() {
+            if key == "page" {
+                return value.parse::<u64>().ok();
+            }
         }
     }
     None

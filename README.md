@@ -68,8 +68,9 @@ palettes (see [DESIGN.md](DESIGN.md)).
   account card, all repositories from all accounts, and combined activity.
 - **Codeberg-style repository page.** Every repository opens with large
   underline tabs for **Code**, **Issues**, **Pull requests**, **Releases**,
-  and **Commits**, plus a language bar showing each language's percentage of
-  the project with a colored breakdown and legend. Code has a branch
+  and **Commits** (with the total commit count shown in the repository header
+  and on the Commits tab), plus a language bar showing each language's
+  percentage of the project with a colored breakdown and legend. Code has a branch
   selector, path breadcrumbs, a latest commit bar with the author's avatar,
   and a directory listing that shows for every file and folder its last
   commit (author avatar, message, relative date, with commit sha and full
@@ -93,8 +94,10 @@ palettes (see [DESIGN.md](DESIGN.md)).
   opens the parent repository in Jigit, plus an external link. Track any repository to follow its issues
   and pull requests in the top-level Issues and Pull requests tabs and in
   **Last updates** (sortable by update time, name, stars, or forks; metadata
-  for tracked repositories outside your own account list is fetched from the
-  forge API and cached, with loading/error states instead of waiting forever). Inside
+  and the latest commit for tracked repositories outside your own account list
+  are fetched from the forge API and cached, with loading/error states instead
+  of waiting forever; Last updates uses GitHub's `pushed_at` so recent pushes
+  are not hidden by stale metadata timestamps). Inside
   items you can read and post comments, edit title/body, toggle labels, assign
   users and a milestone, close or reopen, submit reviews (approve, request
   changes, or comment with inline file/line comments), and merge pull requests.

@@ -6,8 +6,8 @@
 
 use crate::forge::{
     ForgeAdapter, ForgeError, ResponseCache, collect_offset_pages_cached, commit_summary,
-    decode_file_content, decode_readme_content, item_update_payload, normalize_host,
-    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
+    decode_file_content, decode_readme_content, item_update_payload, last_link_page,
+    normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
@@ -672,6 +672,47 @@ impl ForgeAdapter for CodebergAdapter {
             send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
         let raw: Vec<CbCommitEntry> = response.json().await?;
         Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn repo_commit_count(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+    ) -> Result<u64, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            if !branch.trim().is_empty() {
+                query.append_pair("sha", branch.trim());
+            }
+            query.append_pair("limit", "1").append_pair("page", "1");
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        if let Some(total) = response
+            .headers()
+            .get("x-total-count")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+        {
+            return Ok(total);
+        }
+        let link = response
+            .headers()
+            .get(header::LINK)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        if let Some(last) = last_link_page(link.as_deref()) {
+            return Ok(last);
+        }
+        Err(ForgeError::Unsupported(
+            "the forge did not report a commit count".into(),
+        ))
     }
 
     async fn repo_languages(

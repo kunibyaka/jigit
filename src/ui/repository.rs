@@ -105,6 +105,9 @@ pub struct RepositoryState {
     pub languages: HashMap<String, Vec<LanguageStat>>,
     pub language_loading: Vec<String>,
     pub language_errors: HashMap<String, String>,
+    pub commit_counts: HashMap<String, u64>,
+    pub commit_count_loading: Vec<String>,
+    pub commit_count_errors: HashMap<String, String>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
     pub pulls: HashMap<String, Vec<PullRequest>>,
@@ -180,6 +183,9 @@ impl RepositoryState {
         self.languages.clear();
         self.language_loading.clear();
         self.language_errors.clear();
+        self.commit_counts.clear();
+        self.commit_count_loading.clear();
+        self.commit_count_errors.clear();
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -223,6 +229,13 @@ impl RepositoryState {
         self.languages.remove(key);
         self.language_loading.retain(|entry| entry != key);
         self.language_errors.remove(key);
+        let count_prefix = format!("{key}::count::");
+        self.commit_counts
+            .retain(|entry, _| !entry.starts_with(&count_prefix));
+        self.commit_count_loading
+            .retain(|entry| !entry.starts_with(&count_prefix));
+        self.commit_count_errors
+            .retain(|entry, _| !entry.starts_with(&count_prefix));
         if self
             .commit_list
             .as_ref()
@@ -914,6 +927,78 @@ impl JigitApp {
             }
             Err(err) => {
                 self.repository_view.language_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn ensure_repo_commit_count(&mut self, branch: &str) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let branch = branch.trim();
+        if branch.is_empty() {
+            return;
+        }
+        let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+        let cache_key = commit_count_cache_key(&repo_key, branch);
+        if self.repository_view.commit_counts.contains_key(&cache_key)
+            || self
+                .repository_view
+                .commit_count_loading
+                .contains(&cache_key)
+            || self
+                .repository_view
+                .commit_count_errors
+                .contains_key(&cache_key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let count =
+                demo::repo_commits(&account, &selection.full_name, branch, 1, 10_000).len() as u64;
+            self.repository_view.commit_counts.insert(cache_key, count);
+            return;
+        }
+        self.repository_view.commit_count_loading.push(cache_key);
+        self.worker.send(Command::LoadRepoCommitCount {
+            account,
+            repo: selection.full_name,
+            branch: branch.to_owned(),
+        });
+    }
+
+    pub fn apply_repo_commit_count(
+        &mut self,
+        key: String,
+        branch: String,
+        result: Result<u64, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let cache_key = commit_count_cache_key(&key, &branch);
+        self.repository_view
+            .commit_count_loading
+            .retain(|entry| entry != &cache_key);
+        match result {
+            Ok(count) => {
+                self.repository_view.commit_count_errors.remove(&cache_key);
+                self.repository_view.commit_counts.insert(cache_key, count);
+            }
+            Err(err) => {
+                self.repository_view
+                    .commit_count_errors
+                    .insert(cache_key, err);
             }
         }
     }
@@ -1870,6 +1955,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .and_then(|overview| overview.upstream.clone())
         });
 
+    let count_branch = if app.repository_view.browser.branch.is_empty() {
+        repo.as_ref()
+            .map(|repo| repo.default_branch.clone())
+            .unwrap_or_default()
+    } else {
+        app.repository_view.browser.branch.clone()
+    };
+    app.ensure_repo_commit_count(&count_branch);
+    let commit_count = app
+        .repository_view
+        .commit_counts
+        .get(&commit_count_cache_key(&key, &count_branch))
+        .copied();
+
     // Repository header.
     let repository_link = repo
         .as_ref()
@@ -1954,6 +2053,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .small()
                     .color(p.muted),
             );
+            if let Some(count) = commit_count {
+                ui.label(RichText::new("·").small().color(p.muted));
+                ui.label(
+                    RichText::new(format!(
+                        "{count} {}",
+                        if count == 1 { "commit" } else { "commits" }
+                    ))
+                    .small()
+                    .color(p.muted),
+                );
+            }
             ui.label(RichText::new("·").small().color(p.muted));
             ui.label(
                 RichText::new(format!("{} stars", repo.stars))
@@ -2024,7 +2134,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 None => "Releases".to_owned(),
             },
         ),
-        (RepoPageTab::Activity, "Commits".to_owned()),
+        (
+            RepoPageTab::Activity,
+            match commit_count {
+                Some(count) => format!("Commits ({count})"),
+                None => "Commits".to_owned(),
+            },
+        ),
     ];
     repo_tabs(app, ui, p, &tabs);
     ui.add_space(8.0);
@@ -2186,6 +2302,10 @@ fn browser_overview(
             None
         }
     }
+}
+
+fn commit_count_cache_key(repo_key: &str, branch: &str) -> String {
+    format!("{repo_key}::count::{branch}")
 }
 
 fn looks_like_file_path(path: &str) -> bool {
@@ -2805,15 +2925,22 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         });
         return;
     }
-    ui.label(
-        RichText::new(format!(
-            "{} commits loaded on {}",
+    let total_count = app
+        .repository_view
+        .commit_counts
+        .get(&commit_count_cache_key(key, &list.branch))
+        .copied();
+    let summary = match total_count {
+        Some(total) if total as usize > list.commits.len() => format!(
+            "{} of {} commits loaded on {}",
             list.commits.len(),
+            total,
             list.branch
-        ))
-        .small()
-        .color(p.muted),
-    );
+        ),
+        Some(total) => format!("{} commits on {}", total, list.branch),
+        None => format!("{} commits loaded on {}", list.commits.len(), list.branch),
+    };
+    ui.label(RichText::new(summary).small().color(p.muted));
     ui.add_space(6.0);
     card(ui, p, |ui| {
         for (index, commit) in list.commits.iter().enumerate() {

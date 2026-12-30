@@ -1694,7 +1694,7 @@ async fn github_and_forgejo_repo_details_load_standalone_repository() {
     let base = serve(|request| {
         if request.starts_with("GET /api/v3/repos/other/project") {
             json_response(
-                r#"{"full_name":"other/project","description":"External repo","private":true,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":9,"forks_count":2,"open_issues_count":1,"updated_at":"2026-01-01T00:00:00Z","html_url":"https://github.com/other/project"}"#,
+                r#"{"full_name":"other/project","description":"External repo","private":true,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":9,"forks_count":2,"open_issues_count":1,"updated_at":"2026-01-01T00:00:00Z","pushed_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/other/project"}"#,
                 "",
             )
         } else if request.starts_with("GET /api/v1/repos/other/project") {
@@ -1718,6 +1718,14 @@ async fn github_and_forgejo_repo_details_load_standalone_repository() {
     assert!(repo.private);
     assert_eq!(repo.stars, 9);
     assert_eq!(repo.account_id, "gh-details");
+    assert_eq!(
+        repo.updated_at,
+        Some(
+            "2026-01-02T00:00:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+        )
+    );
 
     let cb_account = local_account(ForgeKind::CODEBERG, &base, "cb-details");
     let cb = jigit::forge::codeberg::CodebergAdapter::new();
@@ -1729,4 +1737,46 @@ async fn github_and_forgejo_repo_details_load_standalone_repository() {
     assert!(repo.private);
     assert_eq!(repo.stars, 9);
     assert_eq!(repo.account_id, "cb-details");
+}
+
+#[tokio::test]
+async fn github_and_forgejo_repo_commit_count() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/commits?") {
+            assert!(request.contains("sha=main"));
+            assert!(request.contains("per_page=1"));
+            assert!(request.contains("page=1"));
+            json_response(
+                "[]",
+                "Link: <https://api.github.com/repos/alice/demo/commits?per_page=1&page=2>; rel=\"next\", <https://api.github.com/repos/alice/demo/commits?per_page=1&page=681>; rel=\"last\"\r\n",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/commits?") {
+            assert!(request.contains("sha=main"));
+            assert!(request.contains("limit=1"));
+            assert!(request.contains("page=1"));
+            json_response("[]", "X-Total-Count: 77\r\n")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let gh_account = local_account(ForgeKind::GITHUB, &base, "gh-count");
+    let gh = jigit::forge::github::GithubAdapter::new();
+    assert_eq!(
+        gh.repo_commit_count(&http, &gh_account, "token", "alice/demo", "main")
+            .await
+            .unwrap(),
+        681
+    );
+
+    let cb_account = local_account(ForgeKind::CODEBERG, &base, "cb-count");
+    let cb = jigit::forge::codeberg::CodebergAdapter::new();
+    assert_eq!(
+        cb.repo_commit_count(&http, &cb_account, "token", "alice/demo", "main")
+            .await
+            .unwrap(),
+        77
+    );
 }

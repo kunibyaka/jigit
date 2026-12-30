@@ -152,6 +152,11 @@ pub enum Command {
         account: Account,
         repo: String,
     },
+    LoadLatestCommit {
+        account: Account,
+        repo: String,
+        branch: String,
+    },
     LoadRepoFile {
         account: Account,
         repo: String,
@@ -168,6 +173,11 @@ pub enum Command {
         repo: String,
         branch: String,
         page: u32,
+    },
+    LoadRepoCommitCount {
+        account: Account,
+        repo: String,
+        branch: String,
     },
     LoadRepoLanguages {
         account: Account,
@@ -306,6 +316,11 @@ pub enum Event {
         repo: String,
         result: Result<Repo, String>,
     },
+    LatestCommitLoaded {
+        account_id: String,
+        repo: String,
+        result: Result<Option<RepoCommit>, String>,
+    },
     CommitDetailLoaded {
         key: String,
         sha: String,
@@ -320,6 +335,11 @@ pub enum Event {
     RepoLanguagesLoaded {
         key: String,
         result: Result<Vec<LanguageStat>, String>,
+    },
+    RepoCommitCountLoaded {
+        key: String,
+        branch: String,
+        result: Result<u64, String>,
     },
     AvatarLoaded {
         url: String,
@@ -975,6 +995,26 @@ async fn handle_command(
                 result: result.map_err(|e| e.to_string()),
             }
         }
+        Command::LoadLatestCommit {
+            account,
+            repo,
+            branch,
+        } => {
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_commits(http, &account, &token, &repo, &branch, 1, 1)
+                    .await
+                    .map(|commits| commits.into_iter().next())
+            }
+            .await;
+            Event::LatestCommitLoaded {
+                account_id: account.id,
+                repo,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
         Command::LoadRepoDetails { account, repo } => {
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
@@ -1053,6 +1093,26 @@ async fn handle_command(
                 key,
                 branch,
                 page,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoCommitCount {
+            account,
+            repo,
+            branch,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_commit_count(http, &account, &token, &repo, &branch)
+                    .await
+            }
+            .await;
+            Event::RepoCommitCountLoaded {
+                key,
+                branch,
                 result: result.map_err(|e| e.to_string()),
             }
         }

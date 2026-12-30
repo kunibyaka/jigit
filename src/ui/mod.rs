@@ -119,6 +119,9 @@ pub struct JigitApp {
     pub tracked_repo_cache: HashMap<String, Repo>,
     pub tracked_repo_loading: Vec<String>,
     pub tracked_repo_errors: HashMap<String, String>,
+    pub latest_commits: HashMap<String, Option<crate::model::RepoCommit>>,
+    pub latest_commit_loading: Vec<String>,
+    pub latest_commit_errors: HashMap<String, String>,
     pub dashboard_profile: users::ProfileSlot,
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
     pub settings: settings::SettingsState,
@@ -171,6 +174,9 @@ impl JigitApp {
             tracked_repo_cache: HashMap::new(),
             tracked_repo_loading: Vec::new(),
             tracked_repo_errors: HashMap::new(),
+            latest_commits: HashMap::new(),
+            latest_commit_loading: Vec::new(),
+            latest_commit_errors: HashMap::new(),
             dashboard_profile: users::ProfileSlot::default(),
             dashboard_overviews: HashMap::new(),
             settings: settings::SettingsState::default(),
@@ -278,6 +284,9 @@ impl JigitApp {
             self.tracked_repo_cache.remove(&key);
             self.tracked_repo_loading.retain(|entry| entry != &key);
             self.tracked_repo_errors.remove(&key);
+            self.latest_commits.remove(&key);
+            self.latest_commit_loading.retain(|entry| entry != &key);
+            self.latest_commit_errors.remove(&key);
             self.set_status(format!("Stopped tracking {full_name}."), false);
         } else {
             self.config.ui.tracked_repos.push(TrackedRepo {
@@ -412,6 +421,8 @@ impl JigitApp {
             let key = tracked_repo_key(&tracked_repo.account_id, &tracked_repo.full_name);
             self.tracked_repo_errors.remove(&key);
             self.tracked_repo_loading.retain(|entry| entry != &key);
+            self.latest_commit_errors.remove(&key);
+            self.latest_commit_loading.retain(|entry| entry != &key);
         }
     }
 
@@ -430,6 +441,65 @@ impl JigitApp {
             }
             Err(err) => {
                 self.tracked_repo_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn ensure_tracked_latest_commits(&mut self) {
+        let tracked = self.tracked_repos_visible();
+        for tracked_repo in tracked {
+            let key = tracked_repo_key(&tracked_repo.account_id, &tracked_repo.full_name);
+            if self.latest_commits.contains_key(&key)
+                || self.latest_commit_loading.contains(&key)
+                || self.latest_commit_errors.contains_key(&key)
+            {
+                continue;
+            }
+            let Some(account) = self
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == tracked_repo.account_id)
+            else {
+                continue;
+            };
+            let Some(repo) = self
+                .find_repo(&tracked_repo.account_id, &tracked_repo.full_name)
+                .or_else(|| self.tracked_repo_cache.get(&key).cloned())
+            else {
+                continue;
+            };
+            let branch = repo.default_branch;
+            if self.is_demo(&account.id) {
+                let commit = demo::repo_commits(&account, &tracked_repo.full_name, &branch, 1, 1)
+                    .into_iter()
+                    .next();
+                self.latest_commits.insert(key, commit);
+                continue;
+            }
+            self.latest_commit_loading.push(key);
+            self.worker.send(Command::LoadLatestCommit {
+                account,
+                repo: tracked_repo.full_name,
+                branch,
+            });
+        }
+    }
+
+    pub fn apply_latest_commit(
+        &mut self,
+        account_id: String,
+        repo: String,
+        result: Result<Option<crate::model::RepoCommit>, String>,
+    ) {
+        let key = tracked_repo_key(&account_id, &repo);
+        self.latest_commit_loading.retain(|entry| entry != &key);
+        match result {
+            Ok(commit) => {
+                self.latest_commit_errors.remove(&key);
+                self.latest_commits.insert(key, commit);
+            }
+            Err(err) => {
+                self.latest_commit_errors.insert(key, err);
             }
         }
     }
@@ -665,6 +735,12 @@ impl JigitApp {
         self.tracked_repo_loading
             .retain(|key| !key.starts_with(&key_prefix));
         self.tracked_repo_errors
+            .retain(|key, _| !key.starts_with(&key_prefix));
+        self.latest_commits
+            .retain(|key, _| !key.starts_with(&key_prefix));
+        self.latest_commit_loading
+            .retain(|key| !key.starts_with(&key_prefix));
+        self.latest_commit_errors
             .retain(|key, _| !key.starts_with(&key_prefix));
         self.invalidate_combined_cache();
         self.save_config();
@@ -991,12 +1067,26 @@ impl JigitApp {
                 Event::RepoLanguagesLoaded { key, result } => {
                     self.apply_repo_languages(key, result);
                 }
+                Event::RepoCommitCountLoaded {
+                    key,
+                    branch,
+                    result,
+                } => {
+                    self.apply_repo_commit_count(key, branch, result);
+                }
                 Event::RepoDetailsLoaded {
                     account_id,
                     repo,
                     result,
                 } => {
                     self.apply_repo_details(account_id, repo, result);
+                }
+                Event::LatestCommitLoaded {
+                    account_id,
+                    repo,
+                    result,
+                } => {
+                    self.apply_latest_commit(account_id, repo, result);
                 }
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);
