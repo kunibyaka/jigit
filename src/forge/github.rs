@@ -56,7 +56,10 @@ impl GithubAdapter {
 
     fn owned_repo_url(&self, account: &Account, full_name: &str) -> Result<String, ForgeError> {
         let (owner, repo) = split_repo(full_name)?;
-        Ok(format!("{}/{owner}/{repo}", self.api_base(&account.host)))
+        Ok(format!(
+            "{}/repos/{owner}/{repo}",
+            self.api_base(&account.host)
+        ))
     }
 }
 
@@ -213,6 +216,50 @@ impl ForgeAdapter for GithubAdapter {
             .collect())
     }
 
+    async fn list_issues(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Issue>, ForgeError> {
+        // GitHub's /issues endpoint also returns pull requests; drop those.
+        let url = format!(
+            "{}/issues?state=all&per_page=100&sort=updated",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhIssue> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .filter(|issue| issue.pull_request.is_none())
+            .map(|issue| merge_issue(issue, account.id.clone(), repo_full_name))
+            .collect())
+    }
+
+    async fn list_pull_requests(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let url = format!(
+            "{}/pulls?state=all&per_page=100&sort=updated",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhPull> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|pull| merge_pull(pull, account.id.clone(), repo_full_name))
+            .collect())
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -261,28 +308,7 @@ impl ForgeAdapter for GithubAdapter {
         .await?;
         let raw: GhPull = response.json().await?;
         self.cache.clear();
-        Ok(PullRequest {
-            id: raw.html_url.clone(),
-            account_id: account.id.clone(),
-            repo_full_name: repo_full_name.to_owned(),
-            number: raw.number,
-            title: raw.title,
-            body: raw.body,
-            state: if raw.draft {
-                ItemState::Draft
-            } else if raw.merged {
-                ItemState::Merged
-            } else if raw.state.as_deref() == Some("closed") {
-                ItemState::Closed
-            } else {
-                ItemState::Open
-            },
-            head: raw.head.ref_name,
-            base: raw.base.ref_name,
-            author: raw.user.login,
-            html_url: raw.html_url,
-            created_at: raw.created_at,
-        })
+        Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
     async fn mark_notification_read(
@@ -348,6 +374,32 @@ fn merge_issue(raw: GhIssue, account_id: String, repo_full_name: &str) -> Issue 
         author: raw.user.login,
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
         comments: raw.comments.unwrap_or_default(),
+        html_url: raw.html_url,
+        created_at: raw.created_at,
+    }
+}
+
+fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequest {
+    let state = if raw.draft {
+        ItemState::Draft
+    } else if raw.merged || raw.merged_at.is_some() {
+        ItemState::Merged
+    } else if raw.state.as_deref() == Some("closed") {
+        ItemState::Closed
+    } else {
+        ItemState::Open
+    };
+    PullRequest {
+        id: raw.html_url.clone(),
+        account_id,
+        repo_full_name: repo_full_name.to_owned(),
+        number: raw.number,
+        title: raw.title,
+        body: raw.body,
+        state,
+        head: raw.head.ref_name,
+        base: raw.base.ref_name,
+        author: raw.user.login,
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
@@ -423,6 +475,9 @@ struct GhIssue {
     comments: Option<u64>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
+    /// Present when the item is actually a pull request.
+    #[serde(default)]
+    pull_request: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -441,6 +496,7 @@ struct GhPull {
     draft: bool,
     #[serde(default)]
     merged: bool,
+    merged_at: Option<DateTime<Utc>>,
     head: GhBranch,
     base: GhBranch,
     user: GhUserShort,
@@ -485,5 +541,18 @@ mod tests {
             "https://ghe.example.com/api/v3"
         );
         assert_eq!(adapter.auth_header("secret"), "Bearer secret");
+        let account = Account {
+            id: "test".into(),
+            forge: crate::model::ForgeKind::GITHUB.into(),
+            host: "github.com".into(),
+            username: "alice".into(),
+            display_name: None,
+            avatar_url: None,
+            created_at: Utc::now(),
+        };
+        assert_eq!(
+            adapter.owned_repo_url(&account, "alice/demo").unwrap(),
+            "https://api.github.com/repos/alice/demo"
+        );
     }
 }

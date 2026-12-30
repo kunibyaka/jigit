@@ -2,7 +2,7 @@
 //! tiny loopback HTTP server. No external forge credentials are needed.
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
-use jigit::model::{Account, ForgeKind};
+use jigit::model::{Account, ForgeKind, ItemState};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -292,4 +292,121 @@ async fn conditional_requests_reuse_cache_until_a_write_clears_it() {
     );
     let gets = requests.iter().filter(|r| r.starts_with("GET ")).count();
     assert_eq!(gets, 3);
+}
+
+#[tokio::test]
+async fn github_lists_issues_and_pull_requests() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/issues") {
+            json_response(
+                r#"[
+                  {"number":1,"title":"Bug","body":null,"state":"open","user":{"login":"alice"},
+                   "labels":[{"name":"bug"}],"comments":2,
+                   "html_url":"https://github.com/alice/demo/issues/1",
+                   "created_at":"2026-01-01T00:00:00Z"},
+                  {"number":2,"title":"PR masquerading as issue","state":"open",
+                   "user":{"login":"alice"},"html_url":"https://github.com/alice/demo/pull/2",
+                   "pull_request":{}}
+                ]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/pulls") {
+            json_response(
+                r#"[
+                  {"number":3,"title":"Merged PR","state":"closed","merged_at":"2026-01-02T00:00:00Z",
+                   "head":{"ref":"feat"},"base":{"ref":"main"},"user":{"login":"bob"},
+                   "html_url":"https://github.com/alice/demo/pull/3"},
+                  {"number":4,"title":"Draft PR","state":"open","draft":true,
+                   "head":{"ref":"wip"},"base":{"ref":"main"},"user":{"login":"alice"},
+                   "html_url":"https://github.com/alice/demo/pull/4"}
+                ]"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-items");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let issues = adapter
+        .list_issues(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].number, 1);
+    assert_eq!(issues[0].labels, vec!["bug".to_string()]);
+    assert!(issues[0].body.is_none());
+
+    let pulls = adapter
+        .list_pull_requests(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(pulls.len(), 2);
+    assert_eq!(pulls[0].state, ItemState::Merged);
+    assert_eq!(pulls[0].head, "feat");
+    assert_eq!(pulls[1].state, ItemState::Draft);
+}
+
+#[tokio::test]
+async fn forgejo_lists_issues_and_pull_requests() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/issues") {
+            json_response(
+                r#"[
+                  {"number":5,"title":"Issue","state":"open","user":{"login":"alice"},
+                   "labels":[],"comments":1,"html_url":"https://codeberg.org/alice/demo/issues/5"},
+                  {"number":6,"title":"PR","state":"open","user":{"login":"alice"},
+                   "html_url":"https://codeberg.org/alice/demo/pulls/6","pull_request":{}}
+                ]"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/pulls") {
+            json_response(
+                r#"[
+                  {"number":7,"title":"Merged","state":"closed","merged":true,
+                   "head":{"ref":"topic"},"base":{"ref":"main"},"user":{"login":"bob"},
+                   "html_url":"https://codeberg.org/alice/demo/pulls/7"}
+                ]"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-items");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let issues = adapter
+        .list_issues(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].number, 5);
+
+    let pulls = adapter
+        .list_pull_requests(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(pulls[0].state, ItemState::Merged);
+    assert_eq!(pulls[0].base, "main");
+}
+
+fn local_account(forge: &str, base: &str, id: &str) -> Account {
+    Account {
+        id: id.into(),
+        forge: ForgeKind::from(forge),
+        host: base.trim_start_matches("http://").to_string(),
+        username: "alice".into(),
+        display_name: None,
+        avatar_url: None,
+        created_at: chrono::Utc::now(),
+    }
 }

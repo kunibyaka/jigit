@@ -20,6 +20,14 @@ pub enum Command {
     LoadWorkspace {
         account: Account,
     },
+    LoadIssues {
+        account: Account,
+        repo: String,
+    },
+    LoadPullRequests {
+        account: Account,
+        repo: String,
+    },
     CreateIssue {
         account: Account,
         repo: String,
@@ -50,6 +58,14 @@ pub enum Event {
     WorkspaceLoaded {
         account_id: String,
         result: Result<Workspace, String>,
+    },
+    IssuesLoaded {
+        key: String,
+        result: Result<Vec<Issue>, String>,
+    },
+    PullRequestsLoaded {
+        key: String,
+        result: Result<Vec<PullRequest>, String>,
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
@@ -117,6 +133,11 @@ impl Worker {
     }
 }
 
+/// Stable cache key for per-repository issue/PR lists.
+pub fn repo_items_key(account_id: &str, repo: &str) -> String {
+    format!("{account_id}:{repo}")
+}
+
 fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
     tokens.get(account_id).ok_or_else(|| {
         ForgeError::Unsupported("token not found in keyring for this account".to_owned())
@@ -169,6 +190,34 @@ async fn handle(
             .await;
             Event::WorkspaceLoaded {
                 account_id: account.id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadIssues { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.list_issues(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::IssuesLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullRequests { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .list_pull_requests(http, &account, &token, &repo)
+                    .await
+            }
+            .await;
+            Event::PullRequestsLoaded {
+                key,
                 result: result.map_err(|e| e.to_string()),
             }
         }

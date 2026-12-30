@@ -287,6 +287,226 @@ pub fn demo_pull(
     }
 }
 
+/// Sample issues for a demo repository. Unknown repositories get an empty list.
+pub fn issues_for(account: &Account, repo_full_name: &str) -> Vec<Issue> {
+    let now = Utc::now();
+    let issue =
+        |number, title: &str, state, author: &str, labels: &[&str], comments, body: &str, hours| {
+            let html_url = format!("{}/{repo_full_name}/issues/{number}", account.web_base());
+            Issue {
+                id: html_url.clone(),
+                account_id: account.id.clone(),
+                repo_full_name: repo_full_name.to_owned(),
+                number,
+                title: title.to_owned(),
+                body: (!body.is_empty()).then(|| body.to_owned()),
+                state,
+                author: author.to_owned(),
+                labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+                comments,
+                html_url,
+                created_at: Some(now - Duration::hours(hours)),
+            }
+        };
+    match repo_full_name {
+        "mira/harbor" => vec![
+            issue(
+                12,
+                "Dark mode toggle flickers on startup",
+                ItemState::Open,
+                "mira",
+                &["bug", "ui"],
+                4,
+                "The first painted frame uses the light palette before the stored theme is applied.\n\nSteps: launch with `theme = Dark` in accounts.json. Seen on Wayland and X11.",
+                6,
+            ),
+            issue(
+                9,
+                "Add Prometheus exporter",
+                ItemState::Open,
+                "jules",
+                &["enhancement"],
+                7,
+                "Expose the same health checks as a `/metrics` endpoint so existing dashboards can scrape Harbor.",
+                38,
+            ),
+            issue(
+                4,
+                "Document systemd unit",
+                ItemState::Closed,
+                "mira",
+                &["docs"],
+                2,
+                "Add a ready-to-copy unit file and note the required environment variables.",
+                240,
+            ),
+        ],
+        "mira/dotfiles" => vec![issue(
+            15,
+            "Wayland fractional scaling on 1.5x",
+            ItemState::Open,
+            "mira",
+            &["wayland"],
+            1,
+            "Some GTK apps pick the wrong scale when `scale-monitor-framebuffer` is enabled.",
+            30,
+        )],
+        "mira/fieldnotes" => vec![issue(
+            3,
+            "Collect reading list for consensus",
+            ItemState::Open,
+            "mira",
+            &["notes"],
+            0,
+            "Raft, Paxos Made Live, and the Raft visualisation.",
+            72,
+        )],
+        "acme/relay" => vec![
+            issue(
+                57,
+                "Support webhook transport",
+                ItemState::Open,
+                "devon",
+                &["enhancement", "transport"],
+                11,
+                "Add a transport that signs outgoing payloads with HMAC-SHA256 and retries on 5xx.",
+                12,
+            ),
+            issue(
+                41,
+                "Retry policy for flaky upstreams",
+                ItemState::Closed,
+                "mira",
+                &["reliability"],
+                5,
+                "Exponential backoff with a small jitter window.",
+                96,
+            ),
+        ],
+        "mira/fjord-ui" => vec![
+            issue(
+                19,
+                "Docs for the Fjord color tokens",
+                ItemState::Open,
+                "mira",
+                &["docs", "design"],
+                3,
+                "Document the light and dark palettes and when to use the gold accent.",
+                2,
+            ),
+            issue(
+                17,
+                "Badge padding is inconsistent",
+                ItemState::Open,
+                "jules",
+                &["bug"],
+                0,
+                "Short badges and long badges should share the same horizontal padding.",
+                26,
+            ),
+        ],
+        "mira/zine" => vec![issue(
+            4,
+            "Proofread issue 3",
+            ItemState::Open,
+            "mira",
+            &["editorial"],
+            2,
+            "Check the license sidebar and the credits page.",
+            120,
+        )],
+        "coop/commons" => vec![
+            issue(
+                77,
+                "Weekly triage: triage queue for December",
+                ItemState::Open,
+                "devon",
+                &["triage"],
+                6,
+                "Collect the open items that need a decision at the next coop meeting.",
+                25,
+            ),
+            issue(
+                70,
+                "Migrate shared CI to reusable workflow",
+                ItemState::Closed,
+                "mira",
+                &["ci"],
+                8,
+                "One reusable workflow with inputs for language and test command.",
+                200,
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// Sample pull requests for a demo repository.
+pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
+    let now = Utc::now();
+    let pull =
+        |number, title: &str, state, author: &str, head: &str, base: &str, body: &str, hours| {
+            let html_url = format!("{}/{repo_full_name}/pull/{number}", account.web_base());
+            PullRequest {
+                id: html_url.clone(),
+                account_id: account.id.clone(),
+                repo_full_name: repo_full_name.to_owned(),
+                number,
+                title: title.to_owned(),
+                body: (!body.is_empty()).then(|| body.to_owned()),
+                state,
+                head: head.to_owned(),
+                base: base.to_owned(),
+                author: author.to_owned(),
+                html_url,
+                created_at: Some(now - Duration::hours(hours)),
+            }
+        };
+    match repo_full_name {
+        "acme/relay" => vec![pull(
+            214,
+            "Adapter registry: add generic webhook transport",
+            ItemState::Open,
+            "devon",
+            "feature/webhook-transport",
+            "main",
+            "Introduces a transport trait and a webhook implementation with HMAC signing.\n\n- Adds configuration for target URL and secret\n- Covers retries with the shared backoff helper",
+            18,
+        )],
+        "mira/dotfiles" => vec![pull(
+            8,
+            "Fix splash ordering on Wayland",
+            ItemState::Open,
+            "mira",
+            "fix/splash-order",
+            "main",
+            "Start the compositor layer before drawing the greeting.",
+            48,
+        )],
+        "mira/harbor" => vec![pull(
+            11,
+            "Cache status checks for 30 seconds",
+            ItemState::Merged,
+            "jules",
+            "perf/status-cache",
+            "main",
+            "Reduces duplicate probes when several clients poll the dashboard at once.",
+            80,
+        )],
+        "mira/fjord-ui" => vec![pull(
+            21,
+            "Add dark palette tokens",
+            ItemState::Draft,
+            "mira",
+            "design/dark-tokens",
+            "main",
+            "Draft mapping of the light tokens to the dark Fjord palette.",
+            4,
+        )],
+        _ => Vec::new(),
+    }
+}
+
 pub fn demo_remote_user() -> RemoteUser {
     RemoteUser {
         username: "mira".into(),
@@ -305,5 +525,9 @@ mod tests {
         assert!(ws.repos.iter().any(|r| r.forge == ForgeKind::GITHUB));
         assert!(ws.repos.iter().any(|r| r.forge == ForgeKind::CODEBERG));
         assert!(ws.notifications.iter().any(|n| n.unread));
+        let gh = &accounts()[0];
+        assert!(!issues_for(gh, "mira/harbor").is_empty());
+        assert!(!pulls_for(gh, "acme/relay").is_empty());
+        assert!(issues_for(gh, "unknown/repo").is_empty());
     }
 }

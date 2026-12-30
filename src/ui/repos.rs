@@ -124,6 +124,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     link_button(ui, p, "Open", &repo.html_url);
+                    if ui
+                        .button(RichText::new("Issues & PRs").small().color(p.brand_strong))
+                        .clicked()
+                    {
+                        app.open_repository(&repo.account_id, &repo.full_name);
+                    }
                 });
             });
         }

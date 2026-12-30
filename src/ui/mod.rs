@@ -5,6 +5,7 @@ pub mod compose;
 pub mod dashboard;
 pub mod notifications;
 pub mod repos;
+pub mod repository;
 pub mod widgets;
 
 use crate::demo;
@@ -25,6 +26,7 @@ pub const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub enum View {
     Dashboard,
     Repositories,
+    Repository,
     Notifications,
     Compose,
     Accounts,
@@ -35,6 +37,7 @@ impl View {
         match self {
             Self::Dashboard => "Dashboard",
             Self::Repositories => "Repositories",
+            Self::Repository => "Repository",
             Self::Notifications => "Notifications",
             Self::Compose => "Create",
             Self::Accounts => "Accounts",
@@ -44,7 +47,7 @@ impl View {
     fn key(self) -> &'static str {
         match self {
             Self::Dashboard => "dashboard",
-            Self::Repositories => "repositories",
+            Self::Repositories | Self::Repository => "repositories",
             Self::Notifications => "notifications",
             Self::Compose => "compose",
             Self::Accounts => "accounts",
@@ -78,6 +81,7 @@ pub struct JigitApp {
     pub repo_filter: Option<ForgeKind>,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
+    pub repository_view: repository::RepositoryState,
     last_refresh: Instant,
 }
 
@@ -109,6 +113,7 @@ impl JigitApp {
             repo_filter,
             notification_filter,
             notification_forge,
+            repository_view: repository::RepositoryState::default(),
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
@@ -380,6 +385,32 @@ impl JigitApp {
                         Err(err) => self.set_status(format!("Sync failed: {err}"), true),
                     }
                 }
+                Event::IssuesLoaded { key, result } => {
+                    let slot = format!("{key}:issues");
+                    self.repository_view.loading.retain(|id| id != &slot);
+                    match result {
+                        Ok(issues) => {
+                            self.repository_view.errors.remove(&slot);
+                            self.repository_view.issues.insert(key, issues);
+                        }
+                        Err(err) => {
+                            self.repository_view.errors.insert(slot, err);
+                        }
+                    }
+                }
+                Event::PullRequestsLoaded { key, result } => {
+                    let slot = format!("{key}:pulls");
+                    self.repository_view.loading.retain(|id| id != &slot);
+                    match result {
+                        Ok(pulls) => {
+                            self.repository_view.errors.remove(&slot);
+                            self.repository_view.pulls.insert(key, pulls);
+                        }
+                        Err(err) => {
+                            self.repository_view.errors.insert(slot, err);
+                        }
+                    }
+                }
                 Event::IssueCreated(result) => match result {
                     Ok(issue) => {
                         self.created_items
@@ -493,7 +524,7 @@ impl JigitApp {
                     ui,
                     p,
                     "Repositories",
-                    self.view == View::Repositories,
+                    matches!(self.view, View::Repositories | View::Repository),
                     None,
                     || {
                         self.set_view(View::Repositories);
@@ -635,7 +666,8 @@ impl JigitApp {
                         egui::Frame::default()
                             .inner_margin(egui::Margin::symmetric(24, 20))
                             .show(ui, |ui| {
-                                ui.set_max_width(1040.0);
+                                let max_width = ui.available_width().min(1040.0);
+                                ui.set_max_width(max_width);
                                 if let Some((message, is_error)) = &self.status {
                                     widgets::status_line(ui, p, message, *is_error);
                                     ui.add_space(10.0);
@@ -643,6 +675,7 @@ impl JigitApp {
                                 match self.view {
                                     View::Dashboard => dashboard::show(self, ui, p),
                                     View::Repositories => repos::show(self, ui, p),
+                                    View::Repository => repository::show(self, ui, p),
                                     View::Notifications => notifications::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
                                     View::Accounts => accounts::show(self, ui, p),

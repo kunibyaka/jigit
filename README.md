@@ -29,6 +29,9 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   errors are retried with capped backoff; authentication failures are not.
   List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
   refetched, and the cache is cleared after any write.
+- **Repository drill-down.** Open any repository from the list to browse its
+  issues and pull requests side by side, with state, author, labels, branch
+  names, body, and a link to the forge.
 - **Keeps itself current.** Connected accounts refresh in the background every
   five minutes; unchanged pages are revalidated with cached `ETag`s instead of
   being downloaded again.
@@ -85,6 +88,7 @@ src/
     widgets.rs     shared styled widgets
     dashboard.rs   overview and recent activity
     repos.rs       repository browser
+    repository.rs  repository issues and pull requests with inline preview
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
     accounts.rs    account management
@@ -103,6 +107,7 @@ the UI consumes on its next frame.
 - [ ] GitHub OAuth Device Flow and Forgejo OAuth2 Authorization Code + PKCE
 - [x] Pagination, rate-limit awareness, retry with backoff, and `ETag` page cache
 - [x] Background refresh for connected accounts
+- [x] Per-repository issue and pull request browser with inline preview
 - [ ] Local git integration for pushing a feature branch before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 

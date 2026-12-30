@@ -75,6 +75,24 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
     ) -> Result<Vec<Notification>, ForgeError>;
 
+    /// List issues in one repository, excluding pull requests.
+    async fn list_issues(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Issue>, ForgeError>;
+
+    /// List pull requests in one repository.
+    async fn list_pull_requests(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError>;
+
     async fn create_issue(
         &self,
         http: &Client,
