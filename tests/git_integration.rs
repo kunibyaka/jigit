@@ -1,0 +1,134 @@
+//! Local git helper tests against temporary repositories and a bare remote.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn temp_root(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!("jigit-{name}-{}-{nanos}", std::process::id()))
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .expect("git should be installed")
+}
+
+fn run_ok(dir: &Path, args: &[&str]) -> String {
+    let output = run(dir, args);
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn init_repo(work: &Path, branch: &str) -> std::process::Output {
+    let output = Command::new("git")
+        .args(["init", "-b", branch])
+        .arg(work)
+        .output()
+        .expect("git should be installed");
+    assert!(
+        output.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[tokio::test]
+async fn probes_branch_dirty_state_and_pushes_to_remote() {
+    let root = temp_root("git-push");
+    let work = root.join("work");
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo(&work, "main");
+    run_ok(&root, &["init", "--bare", remote.to_str().unwrap()]);
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("README.md"), "hello\n").unwrap();
+    run_ok(&work, &["add", "README.md"]);
+    run_ok(&work, &["commit", "-m", "initial"]);
+    run_ok(
+        &work,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+
+    let path = work.to_str().unwrap().to_owned();
+    let info = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(info.branch, "main");
+    assert!(!info.dirty);
+    assert_eq!(info.changed_files, 0);
+    assert_eq!(info.remotes, vec!["origin".to_string()]);
+
+    std::fs::write(work.join("draft.txt"), "notes\n").unwrap();
+    let dirty = jigit::git::probe(&path).await.unwrap();
+    assert!(dirty.dirty);
+    assert_eq!(dirty.changed_files, 1);
+
+    let mismatch = jigit::git::push_branch(&path, "origin", Some("feature/other"))
+        .await
+        .unwrap_err();
+    assert!(mismatch.to_string().contains("does not match"));
+
+    let pushed = jigit::git::push_branch(&path, "origin", None)
+        .await
+        .unwrap();
+    assert_eq!(pushed, "main");
+    let cross_repo = jigit::git::push_branch(&path, "origin", Some("alice:main"))
+        .await
+        .unwrap();
+    assert_eq!(cross_repo, "main");
+
+    let verify = Command::new("git")
+        .args([
+            "--git-dir",
+            remote.to_str().unwrap(),
+            "rev-parse",
+            "--verify",
+            "refs/heads/main",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "remote should contain the pushed branch"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn probe_rejects_plain_directories_and_detached_head() {
+    let root = temp_root("git-probe");
+    let plain = root.join("plain");
+    let work = root.join("work");
+    std::fs::create_dir_all(&plain).unwrap();
+    let err = jigit::git::probe(plain.to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("rev-parse") || err.to_string().contains("git"));
+
+    init_repo(&work, "main");
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("README.md"), "hello\n").unwrap();
+    run_ok(&work, &["add", "README.md"]);
+    run_ok(&work, &["commit", "-m", "initial"]);
+    run_ok(&work, &["checkout", "--detach", "HEAD"]);
+    let err = jigit::git::probe(work.to_str().unwrap()).await.unwrap_err();
+    assert!(err.to_string().contains("detached HEAD"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -431,6 +431,13 @@ impl JigitApp {
                     }
                     Err(err) => self.set_status(format!("Failed to create PR: {err}"), true),
                 },
+                Event::LocalRepoProbed(result) => {
+                    self.compose.probing_local = false;
+                    if let Err(err) = &result {
+                        self.set_status(format!("Local git: {err}"), true);
+                    }
+                    self.compose.local_probe = Some(result);
+                }
                 Event::NotificationMarked {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),

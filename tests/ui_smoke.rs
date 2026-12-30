@@ -230,6 +230,23 @@ fn all_views_render_with_demo_data() {
         maybe_save(&frame, name);
     }
 
+    // Pull request composer with the local-git section expanded.
+    h.state_mut().view = View::Compose;
+    h.state_mut().compose.mode = jigit::ui::compose::ComposeMode::PullRequest;
+    h.state_mut().compose.push_local = true;
+    h.state_mut().compose.local_path = "/home/example/project".into();
+    h.state_mut().compose.local_probe = Some(Ok(jigit::git::LocalRepoInfo {
+        branch: "feature/x".into(),
+        dirty: true,
+        changed_files: 2,
+        remotes: vec!["origin".into()],
+    }));
+    h.run();
+    let compose_pr_img = h.render().expect("render PR composer with local git");
+    maybe_save(&compose_pr_img, "compose-pr.png");
+    h.state_mut().compose.mode = jigit::ui::compose::ComposeMode::Issue;
+    h.state_mut().compose.push_local = false;
+
     // Repository detail with demo issues and pull requests.
     let account_id = {
         let accounts = h.state_mut().all_accounts();

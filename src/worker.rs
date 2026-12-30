@@ -4,11 +4,19 @@
 //! blocking network or keyring I/O ever happens inside `eframe::App::ui`.
 
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
+use crate::git::LocalRepoInfo;
 use crate::model::{Account, Comment, ForgeKind, Issue, ItemUpdate, PullRequest, Workspace};
 use crate::storage::TokenStore;
 use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+
+/// Optional local git push performed before a pull request is opened.
+#[derive(Clone, Debug)]
+pub struct LocalPushRequest {
+    pub path: String,
+    pub remote: String,
+}
 
 #[derive(Debug)]
 pub enum Command {
@@ -65,6 +73,10 @@ pub enum Command {
         head: String,
         base: String,
         draft: bool,
+        local: Option<LocalPushRequest>,
+    },
+    ProbeLocalRepo {
+        path: String,
     },
     MarkNotificationRead {
         account: Account,
@@ -110,6 +122,7 @@ pub enum Event {
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
+    LocalRepoProbed(Result<LocalRepoInfo, String>),
     NotificationMarked {
         account_id: String,
         notification_id: String,
@@ -372,10 +385,20 @@ async fn handle(
             head,
             base,
             draft,
+            local,
         } => {
             let result = async {
                 let token = token_for(tokens, &account.id)?;
                 let adapter = registry.adapter_for(&account.forge)?;
+                let head = if let Some(local) = local {
+                    let expected = (!head.trim().is_empty()).then_some(head.as_str());
+                    let pushed = crate::git::push_branch(&local.path, &local.remote, expected)
+                        .await
+                        .map_err(|e| ForgeError::Unsupported(e.to_string()))?;
+                    if head.trim().is_empty() { pushed } else { head }
+                } else {
+                    head
+                };
                 adapter
                     .create_pull_request(
                         http, &account, &token, &repo, &title, &body, &head, &base, draft,
@@ -384,6 +407,9 @@ async fn handle(
             }
             .await;
             Event::PullRequestCreated(result.map_err(|e| e.to_string()))
+        }
+        Command::ProbeLocalRepo { path } => {
+            Event::LocalRepoProbed(crate::git::probe(&path).await.map_err(|e| e.to_string()))
         }
         Command::MarkNotificationRead {
             account,

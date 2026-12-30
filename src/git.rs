@@ -1,0 +1,128 @@
+//! Local `git` CLI helpers used when preparing a pull request.
+//!
+//! All functions are async and run on the worker thread; the UI thread never
+//! spawns a process. Only the `git` binary on `PATH` is required.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+
+/// Upper bound for a single git invocation (a push over a slow link included).
+pub const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalRepoInfo {
+    pub branch: String,
+    pub dirty: bool,
+    pub changed_files: usize,
+    pub remotes: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct GitError(String);
+
+impl GitError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+async fn run_git(path: &str, args: &[&str]) -> Result<String, GitError> {
+    let output = tokio::time::timeout(
+        GIT_TIMEOUT,
+        Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .map_err(|_| GitError::new(format!("git {} timed out", args.join(" "))))?
+    .map_err(|err| GitError::new(format!("could not run git: {err}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(GitError::new(if detail.is_empty() {
+            format!("git {} failed with {}", args.join(" "), output.status)
+        } else {
+            format!("git {}: {detail}", args.join(" "))
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Inspect a local working tree: current branch, dirty state, and remotes.
+pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(GitError::new("local repository path is empty"));
+    }
+    if !Path::new(path).is_dir() {
+        return Err(GitError::new(format!("not a directory: {path}")));
+    }
+    let inside = run_git(path, &["rev-parse", "--is-inside-work-tree"]).await?;
+    if inside != "true" {
+        return Err(GitError::new(format!("{path} is not a git work tree")));
+    }
+    let branch = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    if branch.is_empty() || branch == "HEAD" {
+        return Err(GitError::new(
+            "detached HEAD: check out a branch before creating a pull request",
+        ));
+    }
+    let status = run_git(path, &["status", "--porcelain"]).await?;
+    let changed_files = status
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    let remotes_output = run_git(path, &["remote"]).await.unwrap_or_default();
+    let remotes = remotes_output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    Ok(LocalRepoInfo {
+        branch,
+        dirty: changed_files > 0,
+        changed_files,
+        remotes,
+    })
+}
+
+/// Push the checked-out branch of a local repository to `remote`.
+///
+/// When `expected_head` is non-empty it must match the checked-out branch, so
+/// the PR head always refers to the branch that was actually pushed. A
+/// cross-repository head spec such as `owner:branch` is accepted when its
+/// branch part matches. Returns the name of the pushed branch.
+pub async fn push_branch(
+    path: &str,
+    remote: &str,
+    expected_head: Option<&str>,
+) -> Result<String, GitError> {
+    let remote = remote.trim();
+    if remote.is_empty() {
+        return Err(GitError::new("remote name is empty"));
+    }
+    let info = probe(path).await?;
+    if let Some(expected) = expected_head.map(str::trim).filter(|head| !head.is_empty()) {
+        let expected_branch = expected
+            .rsplit_once(':')
+            .map_or(expected, |(_, branch)| branch);
+        if expected_branch != info.branch {
+            return Err(GitError::new(format!(
+                "head branch '{expected_branch}' does not match the checked-out local branch '{}'",
+                info.branch
+            )));
+        }
+    }
+    run_git(path, &["push", "--set-upstream", remote, &info.branch]).await?;
+    Ok(info.branch)
+}

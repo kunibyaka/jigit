@@ -33,6 +33,9 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   issues and pull requests side by side, with state, author, labels, branch
   names, body, and a link to the forge. Read and post comments, edit the title
   or description, and close or reopen items without leaving Jigit.
+- **Local git for pull requests.** Point the composer at a local checkout to
+  inspect the checked-out branch, uncommitted changes, and remotes; Jigit can
+  push that branch to a remote before opening the pull request.
 - **Keeps itself current.** Connected accounts refresh in the background every
   five minutes; unchanged pages are revalidated with cached `ETag`s instead of
   being downloaded again.
@@ -80,6 +83,7 @@ src/
     mod.rs         ForgeAdapter trait, ForgeRegistry, shared HTTP helpers
     github.rs      GitHub REST API implementation
     codeberg.rs    Codeberg / Forgejo REST API implementation
+  git.rs           local git inspection and branch push for pull requests
   storage.rs       account metadata + keyring token store
   demo.rs          offline sample workspace
   worker.rs        async command bridge (UI thread -> tokio runtime)
@@ -110,7 +114,7 @@ the UI consumes on its next frame.
 - [x] Background refresh for connected accounts
 - [x] Per-repository issue and pull request browser with inline preview
 - [x] Issue/PR comments, title/body editing, and close/reopen actions
-- [ ] Local git integration for pushing a feature branch before opening a PR
+- [x] Local git inspection and branch push before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 
 ## License
