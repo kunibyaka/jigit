@@ -694,19 +694,19 @@ impl JigitApp {
             if ctrl && !alt {
                 match key {
                     egui::Key::D => {
-                        delta.y += 420.0;
-                        handled = true;
-                    }
-                    egui::Key::U => {
                         delta.y -= 420.0;
                         handled = true;
                     }
+                    egui::Key::U => {
+                        delta.y += 420.0;
+                        handled = true;
+                    }
                     egui::Key::F => {
-                        delta.y += 620.0;
+                        delta.y -= 620.0;
                         handled = true;
                     }
                     egui::Key::B => {
-                        delta.y -= 620.0;
+                        delta.y += 620.0;
                         handled = true;
                     }
                     _ => {}
@@ -717,33 +717,33 @@ impl JigitApp {
             } else if !alt {
                 match key {
                     egui::Key::J => {
-                        delta.y += 90.0;
-                        pending_g = false;
-                        handled = true;
-                    }
-                    egui::Key::K => {
                         delta.y -= 90.0;
                         pending_g = false;
                         handled = true;
                     }
-                    egui::Key::H => {
-                        delta.x -= 90.0;
+                    egui::Key::K => {
+                        delta.y += 90.0;
                         pending_g = false;
                         handled = true;
                     }
-                    egui::Key::L => {
+                    egui::Key::H => {
                         delta.x += 90.0;
                         pending_g = false;
                         handled = true;
                     }
+                    egui::Key::L => {
+                        delta.x -= 90.0;
+                        pending_g = false;
+                        handled = true;
+                    }
                     egui::Key::G if shift => {
-                        delta.y += 100_000.0;
+                        delta.y -= 100_000.0;
                         pending_g = false;
                         handled = true;
                     }
                     egui::Key::G => {
                         if pending_g {
-                            delta.y -= 100_000.0;
+                            delta.y += 100_000.0;
                             pending_g = false;
                         } else {
                             pending_g = true;
