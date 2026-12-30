@@ -3413,6 +3413,18 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             if index > 0 {
                 ui.separator();
             }
+            let detail_key = commit_detail_cache_key(key, &commit.sha);
+            let stats = app
+                .repository_view
+                .commit_details
+                .get(&detail_key)
+                .map(|detail| (detail.additions, detail.deletions));
+            let stats_loading = stats.is_none()
+                && app
+                    .repository_view
+                    .commit_detail_loading
+                    .iter()
+                    .any(|entry| entry == &detail_key);
             ui.horizontal(|ui| {
                 commit_avatar(
                     app,
@@ -3457,6 +3469,22 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             )
                             .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
                         }
+                        if let Some((additions, deletions)) = stats {
+                            ui.label(
+                                RichText::new(format!("+{additions}"))
+                                    .small()
+                                    .strong()
+                                    .color(p.success),
+                            );
+                            ui.label(
+                                RichText::new(format!("-{deletions}"))
+                                    .small()
+                                    .strong()
+                                    .color(p.danger),
+                            );
+                        } else if stats_loading {
+                            ui.spinner();
+                        }
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3469,28 +3497,6 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     }
                 });
             });
-            let detail_key = commit_detail_cache_key(key, &commit.sha);
-            if let Some(detail) = app.repository_view.commit_details.get(&detail_key).cloned() {
-                ui.add_space(4.0);
-                inline_commit_diff(ui, p, &detail);
-            } else if app
-                .repository_view
-                .commit_detail_loading
-                .iter()
-                .any(|entry| entry == &detail_key)
-            {
-                ui.horizontal(|ui| {
-                    ui.add_space(4.0);
-                    ui.spinner();
-                    ui.label(RichText::new("Loading diff...").small().color(p.muted));
-                });
-            } else if let Some(error) = app.repository_view.commit_detail_errors.get(&detail_key) {
-                ui.label(
-                    RichText::new(format!("Diff unavailable: {error}"))
-                        .small()
-                        .color(p.muted),
-                );
-            }
         }
     });
     ui.add_space(8.0);
@@ -3757,122 +3763,6 @@ fn diff_status_badge(ui: &mut egui::Ui, p: &Palette, status: &str) {
         other => (other, p.canvas, p.muted),
     };
     badge(ui, p, label, bg, fg);
-}
-
-fn inline_commit_diff(ui: &mut egui::Ui, p: &Palette, detail: &CommitDetail) {
-    if detail.files.is_empty() {
-        ui.label(
-            RichText::new("No changed files listed for this commit.")
-                .small()
-                .color(p.muted),
-        );
-        return;
-    }
-    egui::Frame::default()
-        .fill(p.field_bg)
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let mut remaining = 14_usize;
-            for (file_index, file) in detail.files.iter().enumerate() {
-                if remaining == 0 {
-                    break;
-                }
-                if file_index > 0 {
-                    ui.add_space(4.0);
-                }
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&file.path)
-                            .monospace()
-                            .small()
-                            .strong()
-                            .color(p.text),
-                    );
-                    diff_status_badge(ui, p, &file.status);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if file.additions > 0 {
-                            ui.label(
-                                RichText::new(format!("+{}", file.additions))
-                                    .small()
-                                    .color(p.success),
-                            );
-                        }
-                        if file.deletions > 0 {
-                            ui.label(
-                                RichText::new(format!("-{}", file.deletions))
-                                    .small()
-                                    .color(p.danger),
-                            );
-                        }
-                    });
-                });
-                let Some(patch) = &file.patch else {
-                    ui.label(
-                        RichText::new("No textual diff (binary or omitted).")
-                            .small()
-                            .color(p.muted),
-                    );
-                    remaining = remaining.saturating_sub(1);
-                    continue;
-                };
-                let lines: Vec<&str> = patch.lines().collect();
-                let take = lines.len().min(remaining);
-                for line in lines.iter().take(take) {
-                    let (bg, fg) = if line.starts_with("@@") {
-                        (Some(p.brand_soft), p.brand_strong)
-                    } else if line.starts_with('+') {
-                        (Some(p.success_soft), p.success)
-                    } else if line.starts_with('-') {
-                        (Some(p.danger_soft), p.danger)
-                    } else {
-                        (None, p.text)
-                    };
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 17.0),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter_at(rect);
-                    if let Some(bg) = bg {
-                        painter.rect_filled(rect, 0.0, bg);
-                    }
-                    let display = if line.chars().count() > 150 {
-                        format!("{}…", line.chars().take(149).collect::<String>())
-                    } else {
-                        (*line).to_owned()
-                    };
-                    painter.text(
-                        egui::pos2(rect.left() + 6.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        display,
-                        egui::FontId::monospace(11.0),
-                        fg,
-                    );
-                }
-                remaining = remaining.saturating_sub(take);
-                if lines.len() > take {
-                    ui.label(
-                        RichText::new(format!(
-                            "… {} more lines — click Full diff to see all",
-                            lines.len() - take
-                        ))
-                        .small()
-                        .color(p.muted),
-                    );
-                }
-            }
-            if detail.files.len() > 3 && remaining == 0 {
-                ui.label(
-                    RichText::new(format!(
-                        "… and {} more changed files — click Full diff",
-                        detail.files.len() - 3
-                    ))
-                    .small()
-                    .color(p.muted),
-                );
-            }
-        });
 }
 
 fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {

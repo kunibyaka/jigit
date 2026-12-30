@@ -83,10 +83,9 @@ palettes (see [DESIGN.md](DESIGN.md)).
   **Copy link** (or `Ctrl+Shift+C`) copies the current repository URL to the
   clipboard.
 - **In-app commit history and diff viewer.** The **Commits** tab lists the
-  repository history with author avatars, short SHAs, messages, dates, and an
-  inline diff preview under every commit (changed files, stats, and colored
-  hunk lines), loading further pages with **Load more commits** until the full
-  history is loaded. Clicking a commit anywhere (latest commit bar, file table, or commit
+  repository history with author avatars, short SHAs, messages, dates, and a
+  compact `+additions -deletions` summary on every commit, loading further
+  pages with **Load more commits** until the full history is loaded. Clicking a commit anywhere (latest commit bar, file table, or commit
   list) opens an in-app diff instead of a browser page: commit message, author,
   date, additions/deletions, and per-file diffs with colored `+`/`-`/`@@`
   lines, status badges, renamed-file paths, truncation notice for huge diffs,
