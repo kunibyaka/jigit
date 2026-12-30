@@ -121,6 +121,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         super::widgets::section_title(ui, p, "Add an account", Some("token or browser sign-in"));
         ui.add_space(6.0);
 
+        let previous_forge = app.account_form.forge.clone();
+        let previous_default_host = app.adapter_default_host().to_owned();
         let current_label = app.adapter_label(&app.account_form.forge);
         ui.horizontal(|ui| {
             egui::ComboBox::new(
@@ -139,6 +141,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
             });
         });
+        if app.account_form.forge != previous_forge {
+            let host = app.account_form.host.trim();
+            if host.is_empty() || host == previous_default_host {
+                app.account_form.host = app.adapter_default_host().to_owned();
+            }
+            app.account_form.oauth_pending = false;
+            app.account_form.device_code = None;
+            app.account_form.oauth_url = None;
+        }
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -146,6 +157,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.text_edit_singleline(&mut app.account_form.host)
                 .labelled_by(label.id);
         });
+        let normalized_host =
+            crate::forge::normalize_host(&app.account_form.host, app.adapter_default_host());
+        let mismatch = app.host_belongs_to_other_forge(&app.account_form.forge, &normalized_host);
+        if let Some(other) = &mismatch {
+            let other_label = app.adapter_label(other);
+            let selected_label = app.adapter_label(&app.account_form.forge);
+            ui.label(
+                RichText::new(format!(
+                    "{normalized_host} belongs to the {other_label} adapter, not {selected_label}. \
+                     Select {other_label} as Forge or change Host."
+                ))
+                .small()
+                .color(p.danger),
+            );
+        }
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -169,20 +195,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         );
         ui.add_space(8.0);
 
-        let ready = !app.account_form.token.trim().is_empty();
+        let ready = !app.account_form.token.trim().is_empty() && mismatch.is_none();
         if ui
             .add_enabled(ready, primary_button(p, "Verify & save"))
             .clicked()
         {
-            let host =
-                crate::forge::normalize_host(&app.account_form.host, app.adapter_default_host());
-            app.account_form.host = host.clone();
-            app.worker.send(Command::VerifyAccount {
-                forge: app.account_form.forge.clone(),
-                host,
-                token: app.account_form.token.trim().to_owned(),
-            });
-            app.set_status("Verifying token...", false);
+            app.verify_account_form();
         }
 
         let caps = app.adapter_capabilities(&app.account_form.forge.clone());
@@ -274,17 +292,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .clicked()
                 {
                     let client_id = app.account_form.oauth_client_id.trim().to_owned();
-                    let host = crate::forge::normalize_host(
-                        &app.account_form.host,
-                        app.adapter_default_host(),
-                    );
-                    app.account_form.host = host.clone();
-                    app.account_form.oauth_pending = true;
-                    app.account_form.device_code = None;
-                    app.account_form.oauth_url = None;
-                    app.worker
-                        .send(Command::GithubDeviceLogin { client_id, host });
-                    app.set_status("Requesting device code...", false);
+                    if let Some(host) = app.form_host_or_status() {
+                        app.account_form.host = host.clone();
+                        app.account_form.oauth_pending = true;
+                        app.account_form.device_code = None;
+                        app.account_form.oauth_url = None;
+                        app.worker
+                            .send(Command::GithubDeviceLogin { client_id, host });
+                        app.set_status("Requesting device code...", false);
+                    }
                 }
                 if let Some(info) = &app.account_form.device_code {
                     let info = info.clone();
@@ -348,20 +364,18 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     && let Some(port) = port
                 {
                     let client_id = app.account_form.oauth_client_id.trim().to_owned();
-                    let host = crate::forge::normalize_host(
-                        &app.account_form.host,
-                        app.adapter_default_host(),
-                    );
-                    app.account_form.host = host.clone();
-                    app.account_form.oauth_pending = true;
-                    app.account_form.device_code = None;
-                    app.account_form.oauth_url = None;
-                    app.worker.send(Command::ForgejoPkceLogin {
-                        client_id,
-                        host,
-                        port,
-                    });
-                    app.set_status("Waiting for browser authorization...", false);
+                    if let Some(host) = app.form_host_or_status() {
+                        app.account_form.host = host.clone();
+                        app.account_form.oauth_pending = true;
+                        app.account_form.device_code = None;
+                        app.account_form.oauth_url = None;
+                        app.worker.send(Command::ForgejoPkceLogin {
+                            client_id,
+                            host,
+                            port,
+                        });
+                        app.set_status("Waiting for browser authorization...", false);
+                    }
                 }
                 if let Some(url) = app.account_form.oauth_url.clone() {
                     ui.add_space(6.0);
@@ -435,6 +449,40 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .color(p.muted),
         );
     });
+}
+
+impl JigitApp {
+    /// Normalized host for the current form, or `None` after showing a clear
+    /// status error when the host belongs to a different adapter.
+    fn form_host_or_status(&mut self) -> Option<String> {
+        let host =
+            crate::forge::normalize_host(&self.account_form.host, self.adapter_default_host());
+        if let Some(owner) = self.host_belongs_to_other_forge(&self.account_form.forge, &host) {
+            let owner_label = self.adapter_label(&owner);
+            let selected = self.adapter_label(&self.account_form.forge);
+            self.set_status(
+                format!(
+                    "Host {host} belongs to the {owner_label} adapter, not {selected}. \
+                     Select {owner_label} as Forge or change Host."
+                ),
+                true,
+            );
+            return None;
+        }
+        Some(host)
+    }
+
+    pub fn verify_account_form(&mut self) {
+        let Some(host) = self.form_host_or_status() else {
+            return;
+        };
+        self.account_form.host = host.clone();
+        let forge = self.account_form.forge.clone();
+        let token = self.account_form.token.trim().to_owned();
+        self.worker
+            .send(Command::VerifyAccount { forge, host, token });
+        self.set_status("Verifying token...", false);
+    }
 }
 
 fn yes(value: bool) -> &'static str {

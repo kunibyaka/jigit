@@ -399,10 +399,25 @@ impl JigitApp {
     }
 
     pub fn adapter_default_host(&self) -> &'static str {
+        self.adapter_default_host_for(&self.account_form.forge)
+    }
+
+    pub fn adapter_default_host_for(&self, kind: &ForgeKind) -> &'static str {
         self.registry
-            .get(&self.account_form.forge)
-            .map(|a| a.default_host())
+            .get(kind)
+            .map(|adapter| adapter.default_host())
             .unwrap_or("")
+    }
+
+    /// True when `host` is the default host of a different registered adapter.
+    pub fn host_belongs_to_other_forge(&self, kind: &ForgeKind, host: &str) -> Option<ForgeKind> {
+        self.registry.kinds().into_iter().find_map(|candidate| {
+            let candidate = ForgeKind::new(candidate);
+            if &candidate == kind {
+                return None;
+            }
+            (self.adapter_default_host_for(&candidate) == host).then_some(candidate)
+        })
     }
 
     pub fn adapter_capabilities(&self, kind: &ForgeKind) -> ForgeCapabilities {
