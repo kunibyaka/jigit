@@ -264,6 +264,7 @@ impl JigitApp {
         if app.config.demo_enabled {
             app.load_demo_workspaces();
         }
+        app.worker.send(Command::LoadDownloads);
         let accounts = app.config.accounts.clone();
         for account in &accounts {
             app.worker.send(Command::LoadCachedWorkspace {
@@ -956,11 +957,13 @@ impl JigitApp {
             },
         );
         self.pump_download_queue();
+        self.persist_downloads();
     }
 
     /// Start queued downloads while fewer than `max_parallel_downloads` are active.
     pub fn pump_download_queue(&mut self) {
         let limit = self.config.max_parallel_downloads.clamp(1, 8);
+        let mut changed = false;
         loop {
             let active = self
                 .downloads
@@ -997,6 +1000,7 @@ impl JigitApp {
                     entry.status = DownloadStatus::Failed {
                         error: "Account is no longer connected.".into(),
                     };
+                    changed = true;
                 }
                 continue;
             };
@@ -1018,6 +1022,10 @@ impl JigitApp {
                 speed_limit_bps: self.config.download_speed_limit_kb.saturating_mul(1024) as u64,
             });
             self.set_status(format!("Downloading {filename}..."), false);
+            changed = true;
+        }
+        if changed {
+            self.persist_downloads();
         }
     }
 
@@ -1046,6 +1054,7 @@ impl JigitApp {
             slot.pause_requested = false;
         }
         self.pump_download_queue();
+        self.persist_downloads();
     }
 
     pub fn pause_download(&mut self, id: u64) {
@@ -1078,6 +1087,7 @@ impl JigitApp {
         };
         self.set_status(message, false);
         self.pump_download_queue();
+        self.persist_downloads();
     }
 
     pub fn cancel_download(&mut self, id: u64) {
@@ -1109,6 +1119,7 @@ impl JigitApp {
             });
         }
         self.pump_download_queue();
+        self.persist_downloads();
     }
 
     pub fn clear_finished_downloads(&mut self) {
@@ -1120,6 +1131,95 @@ impl JigitApp {
                     | DownloadStatus::Queued { .. }
             )
         });
+        self.persist_downloads();
+    }
+
+    /// Persist queued and paused downloads so they survive an app restart.
+    pub fn persist_downloads(&self) {
+        let items: Vec<crate::storage::PersistedDownload> = self
+            .downloads
+            .iter()
+            .filter_map(|entry| match entry.status {
+                DownloadStatus::Queued { downloaded, total } => {
+                    Some(crate::storage::PersistedDownload {
+                        account_id: entry.account_id.clone(),
+                        repo_full_name: entry.repo_full_name.clone(),
+                        release_tag: entry.release_tag.clone(),
+                        url: entry.url.clone(),
+                        filename: entry.filename.clone(),
+                        digest: entry.digest.clone(),
+                        partial_path: entry.partial_path.clone(),
+                        downloaded,
+                        total,
+                        paused: false,
+                    })
+                }
+                DownloadStatus::Paused { downloaded, total } => {
+                    Some(crate::storage::PersistedDownload {
+                        account_id: entry.account_id.clone(),
+                        repo_full_name: entry.repo_full_name.clone(),
+                        release_tag: entry.release_tag.clone(),
+                        url: entry.url.clone(),
+                        filename: entry.filename.clone(),
+                        digest: entry.digest.clone(),
+                        partial_path: entry.partial_path.clone(),
+                        downloaded,
+                        total,
+                        paused: true,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if let Ok(json) = serde_json::to_string(&items) {
+            self.worker.send(Command::SaveDownloads { json });
+        }
+    }
+
+    /// Restore queued/paused downloads from a previous session.
+    pub fn apply_downloads_loaded(&mut self, items: Vec<crate::storage::PersistedDownload>) {
+        for item in items.into_iter().rev() {
+            if item.url.is_empty() || item.filename.is_empty() {
+                continue;
+            }
+            let id = self.next_download_id;
+            self.next_download_id += 1;
+            let has_partial = item
+                .partial_path
+                .as_deref()
+                .is_some_and(|path| !path.is_empty() && item.downloaded > 0);
+            let downloaded = if has_partial { item.downloaded } else { 0 };
+            let status = if item.paused && has_partial {
+                DownloadStatus::Paused {
+                    downloaded,
+                    total: item.total,
+                }
+            } else {
+                DownloadStatus::Queued {
+                    downloaded,
+                    total: item.total,
+                }
+            };
+            self.downloads.insert(
+                0,
+                DownloadEntry {
+                    id,
+                    account_id: item.account_id,
+                    repo_full_name: item.repo_full_name,
+                    release_tag: item.release_tag,
+                    url: item.url,
+                    filename: item.filename,
+                    digest: item.digest,
+                    speed_bps: 0.0,
+                    last_bytes: downloaded,
+                    last_progress: Instant::now(),
+                    partial_path: has_partial.then_some(item.partial_path).flatten(),
+                    pause_requested: false,
+                    status,
+                },
+            );
+        }
+        self.pump_download_queue();
     }
 
     pub fn copy_repository_link(&mut self, ctx: &egui::Context) {
@@ -1644,8 +1744,12 @@ impl JigitApp {
                                 .and_then(|entry| entry.partial_path.clone()),
                         });
                     }
+                    self.persist_downloads();
                 }
                 Event::Noop => {}
+                Event::DownloadsLoaded { items } => {
+                    self.apply_downloads_loaded(items);
+                }
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         && matches!(
@@ -1657,42 +1761,51 @@ impl JigitApp {
                         entry.partial_path = None;
                         entry.pause_requested = false;
                     }
+                    self.persist_downloads();
                 }
                 Event::ReleaseAssetDownloaded {
                     id,
                     filename,
                     result,
-                } => match result {
-                    Ok(path) => {
-                        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
-                        {
-                            let bytes = match entry.status {
-                                DownloadStatus::Downloading { downloaded, .. } => downloaded,
-                                DownloadStatus::Paused { downloaded, .. } => downloaded,
-                                _ => 0,
-                            };
-                            entry.status = DownloadStatus::Done {
-                                path: path.clone(),
-                                bytes,
-                            };
-                            entry.partial_path = None;
-                            entry.pause_requested = false;
+                } => {
+                    match result {
+                        Ok(path) => {
+                            if let Some(entry) =
+                                self.downloads.iter_mut().find(|entry| entry.id == id)
+                            {
+                                let bytes = match entry.status {
+                                    DownloadStatus::Downloading { downloaded, .. } => downloaded,
+                                    DownloadStatus::Paused { downloaded, .. } => downloaded,
+                                    _ => 0,
+                                };
+                                entry.status = DownloadStatus::Done {
+                                    path: path.clone(),
+                                    bytes,
+                                };
+                                entry.partial_path = None;
+                                entry.pause_requested = false;
+                            }
+                            self.set_status(format!("Saved {filename} to {path}"), false);
                         }
-                        self.set_status(format!("Saved {filename} to {path}"), false);
+                        Err(err) => {
+                            if let Some(entry) =
+                                self.downloads.iter_mut().find(|entry| entry.id == id)
+                                && !matches!(entry.status, DownloadStatus::Cancelled)
+                            {
+                                entry.status = DownloadStatus::Failed { error: err.clone() };
+                                entry.partial_path = None;
+                                entry.pause_requested = false;
+                            }
+                            if err != "Download cancelled." {
+                                self.set_status(
+                                    format!("Failed to download {filename}: {err}"),
+                                    true,
+                                );
+                            }
+                        }
                     }
-                    Err(err) => {
-                        if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
-                            && !matches!(entry.status, DownloadStatus::Cancelled)
-                        {
-                            entry.status = DownloadStatus::Failed { error: err.clone() };
-                            entry.partial_path = None;
-                            entry.pause_requested = false;
-                        }
-                        if err != "Download cancelled." {
-                            self.set_status(format!("Failed to download {filename}: {err}"), true);
-                        }
-                    }
-                },
+                    self.persist_downloads();
+                }
                 Event::RepoFileRawLoaded {
                     key,
                     branch,

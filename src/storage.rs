@@ -290,6 +290,54 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> 
     Ok(())
 }
 
+/// Serialized metadata for a queued or paused release download.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PersistedDownload {
+    pub account_id: String,
+    #[serde(default)]
+    pub repo_full_name: String,
+    #[serde(default)]
+    pub release_tag: String,
+    pub url: String,
+    pub filename: String,
+    #[serde(default)]
+    pub digest: Option<String>,
+    #[serde(default)]
+    pub partial_path: Option<String>,
+    #[serde(default)]
+    pub downloaded: u64,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+fn downloads_path() -> Result<PathBuf, StorageError> {
+    Ok(config_dir()?.join("downloads.json"))
+}
+
+/// Load the persisted download queue, returning an empty list when missing or corrupt.
+pub fn load_download_queue() -> Vec<PersistedDownload> {
+    let Ok(path) = downloads_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Persist the serialized download queue on the worker thread.
+pub fn save_download_queue_json(json: &str) -> Result<(), StorageError> {
+    let path = downloads_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, json)?;
+    restrict_permissions(&path);
+    Ok(())
+}
+
 #[cfg(unix)]
 fn restrict_permissions(path: &Path) {
     use std::os::unix::fs::PermissionsExt;

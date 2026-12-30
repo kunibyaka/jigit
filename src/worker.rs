@@ -288,6 +288,10 @@ pub enum Command {
         repo: String,
         number: u64,
     },
+    LoadDownloads,
+    SaveDownloads {
+        json: String,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -549,6 +553,9 @@ pub enum Event {
         result: Result<(), String>,
     },
     Noop,
+    DownloadsLoaded {
+        items: Vec<crate::storage::PersistedDownload>,
+    },
     RepoFileRawLoaded {
         key: String,
         branch: String,
@@ -2033,6 +2040,19 @@ async fn handle_command(
                 number,
                 result: result.map_err(|e| e.to_string()),
             }
+        }
+        Command::LoadDownloads => {
+            let items = tokio::task::spawn_blocking(crate::storage::load_download_queue)
+                .await
+                .unwrap_or_default();
+            Event::DownloadsLoaded { items }
+        }
+        Command::SaveDownloads { json } => {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::storage::save_download_queue_json(&json);
+            })
+            .await;
+            Event::Noop
         }
         Command::LoadPullChecks {
             account,
