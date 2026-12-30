@@ -1,5 +1,7 @@
 //! Jigit — a unified, forge-pluggable desktop client.
 
+pub mod demo;
 pub mod forge;
 pub mod model;
+pub mod storage;
 pub mod theme;

@@ -1,0 +1,183 @@
+//! Local configuration and secret storage.
+//!
+//! Account metadata lives in a human-readable JSON file under the platform
+//! config directory. Tokens are kept in the OS keyring when available, with a
+//! `0600` file fallback for headless or misconfigured environments.
+
+use crate::model::Account;
+use crate::theme::ThemeMode;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+const SERVICE: &str = "jigit";
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("failed to resolve config directory")]
+    NoConfigDir,
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("keyring error: {0}")]
+    Keyring(#[from] keyring::Error),
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub accounts: Vec<Account>,
+    #[serde(default)]
+    pub theme: ThemeMode,
+    #[serde(default)]
+    pub demo_enabled: bool,
+}
+
+impl AppConfig {
+    pub fn load() -> Self {
+        let path = config_path();
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), StorageError> {
+        let path = config_path();
+        write_json(&path, self)
+    }
+}
+
+fn config_dir() -> Result<PathBuf, StorageError> {
+    dirs::config_dir()
+        .map(|dir| dir.join("jigit"))
+        .ok_or(StorageError::NoConfigDir)
+}
+
+fn config_path() -> PathBuf {
+    config_dir()
+        .map(|dir| dir.join("accounts.json"))
+        .unwrap_or_else(|_| PathBuf::from("accounts.json"))
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let data = serde_json::to_string_pretty(value)?;
+    fs::write(path, data)?;
+    restrict_permissions(path);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(metadata) = fs::metadata(path) {
+        let mut perms = metadata.permissions();
+        perms.set_mode(0o600);
+        let _ = fs::set_permissions(path, perms);
+    }
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &Path) {}
+
+/// Token storage backed by the OS keyring, falling back to a private file.
+#[derive(Clone, Debug)]
+pub struct TokenStore {
+    fallback_path: PathBuf,
+}
+
+impl Default for TokenStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TokenStore {
+    pub fn new() -> Self {
+        Self {
+            fallback_path: config_dir()
+                .map(|dir| dir.join("tokens.local.json"))
+                .unwrap_or_else(|_| PathBuf::from("tokens.local.json")),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<String> {
+        if let Ok(entry) = keyring::Entry::new(SERVICE, key)
+            && let Ok(token) = entry.get_password()
+            && !token.is_empty()
+        {
+            return Some(token);
+        }
+        self.read_fallback().get(key).cloned()
+    }
+
+    pub fn set(&self, key: &str, token: &str) -> Result<(), StorageError> {
+        match keyring::Entry::new(SERVICE, key) {
+            Ok(entry) => match entry.set_password(token) {
+                Ok(()) => Ok(()),
+                Err(_) => self.write_fallback_entry(key, token),
+            },
+            Err(_) => self.write_fallback_entry(key, token),
+        }
+    }
+
+    pub fn delete(&self, key: &str) -> Result<(), StorageError> {
+        if let Ok(entry) = keyring::Entry::new(SERVICE, key) {
+            let _ = entry.delete_credential();
+        }
+        let mut map = self.read_fallback();
+        if map.remove(key).is_some() {
+            write_json(&self.fallback_path, &map)?;
+        }
+        Ok(())
+    }
+
+    fn read_fallback(&self) -> HashMap<String, String> {
+        fs::read_to_string(&self.fallback_path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_fallback_entry(&self, key: &str, token: &str) -> Result<(), StorageError> {
+        let mut map = self.read_fallback();
+        map.insert(key.to_owned(), token.to_owned());
+        write_json(&self.fallback_path, &map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_roundtrip() {
+        let user = crate::model::RemoteUser {
+            username: "alice".into(),
+            display_name: Some("Alice".into()),
+            avatar_url: None,
+        };
+        let account = Account::from_remote(
+            crate::model::ForgeKind::CODEBERG.into(),
+            "codeberg.org".into(),
+            user,
+        );
+        let config = AppConfig {
+            accounts: vec![account.clone()],
+            theme: ThemeMode::Dark,
+            demo_enabled: true,
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let decoded: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.accounts.len(), 1);
+        assert_eq!(decoded.accounts[0].id, account.id);
+        assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert!(!json.contains("token"));
+    }
+}
