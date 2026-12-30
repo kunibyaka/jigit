@@ -1011,8 +1011,10 @@ fn render_range(
                     .inner_margin(Margin::symmetric(14, 12))
                     .show(ui, |ui| {
                         ui.set_max_width(ui.available_width());
+                        let theme = app.config.theme;
                         let job =
-                            super::highlight::highlight_code(p, code.trim_end(), language, 13.0);
+                            app.highlight_cache
+                                .code(p, theme, language, code.trim_end(), 13.0);
                         ui.add(egui::Label::new(job).selectable(true).wrap());
                     });
                 ui.add_space(6.0);

@@ -18,6 +18,7 @@ impl JigitApp {
             return;
         }
         self.config.theme = theme;
+        self.highlight_cache.clear();
         self.save_config();
         self.set_status(format!("Theme changed to {}.", theme.label()), false);
     }
@@ -118,6 +119,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         let mut changed = false;
+        let mut limits_changed = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Auto-refresh interval").color(p.text));
             let mut secs = app.config.auto_refresh_secs;
@@ -146,6 +148,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             {
                 app.config.cache_max_entries = entries.min(4096);
                 changed = true;
+                limits_changed = true;
             }
             ui.label(RichText::new("·").small().color(p.muted));
             ui.label(RichText::new("Cache size (MiB)").color(p.text));
@@ -157,9 +160,36 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             {
                 app.config.cache_max_mb = megabytes.min(128);
                 changed = true;
+                limits_changed = true;
+            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Image cache entries").color(p.text));
+            let mut image_entries = app.config.image_cache_entries;
+            if ui
+                .add(egui::DragValue::new(&mut image_entries).range(8..=256))
+                .on_hover_text("Decoded avatar and Markdown image textures kept in memory")
+                .changed()
+            {
+                app.config.image_cache_entries = image_entries.clamp(8, 256);
+                changed = true;
+                limits_changed = true;
+            }
+            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(RichText::new("Image cache size (MiB)").color(p.text));
+            let mut image_mb = app.config.image_cache_mb;
+            if ui
+                .add(egui::DragValue::new(&mut image_mb).range(1..=64))
+                .on_hover_text("Maximum texture memory for cached images")
+                .changed()
+            {
+                app.config.image_cache_mb = image_mb.clamp(1, 64);
+                changed = true;
+                limits_changed = true;
             }
             ui.label(
-                RichText::new("applies after restart")
+                RichText::new("visible images are never evicted mid-frame")
                     .small()
                     .color(p.muted),
             );
@@ -201,6 +231,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         {
             app.config.desktop_notifications = desktop;
             changed = true;
+        }
+        if limits_changed {
+            app.apply_cache_limits();
         }
         if changed {
             app.save_config();

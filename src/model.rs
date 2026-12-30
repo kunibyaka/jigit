@@ -401,8 +401,9 @@ pub struct RepoEntry {
 pub struct RepoFile {
     pub path: String,
     pub size: Option<u64>,
-    /// Decoded UTF-8 text; `None` for binary or oversized files.
-    pub content: Option<String>,
+    /// Decoded UTF-8 text; `None` for binary or oversized files. Shared so
+    /// redraws can clone the file record without copying large file contents.
+    pub content: Option<std::sync::Arc<str>>,
     pub html_url: Option<String>,
 }
 

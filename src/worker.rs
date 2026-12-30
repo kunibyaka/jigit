@@ -513,7 +513,7 @@ pub enum Event {
     },
     AvatarLoaded {
         url: String,
-        result: Result<Vec<u8>, String>,
+        result: Result<crate::imaging::DecodedImage, String>,
     },
     DeviceCodeReady(crate::oauth::DeviceCodeInfo),
     OAuthUrlReady {
@@ -537,7 +537,7 @@ pub enum Event {
         key: String,
         branch: String,
         path: String,
-        result: Result<Vec<u8>, String>,
+        result: Result<crate::imaging::DecodedImage, String>,
     },
     FileHistoryLoaded {
         key: String,
@@ -882,11 +882,12 @@ async fn handle_command(
                 })
             }
             .await;
-            if let Ok(workspace) = &result {
+            if let Ok(workspace) = &result
+                && let Ok(json) = serde_json::to_string(workspace)
+            {
                 let account_id = account.id.clone();
-                let workspace = workspace.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    let _ = crate::storage::save_workspace_cache(&account_id, &workspace);
+                    let _ = crate::storage::save_workspace_cache_json(&account_id, &json);
                 })
                 .await;
             }
@@ -1721,7 +1722,15 @@ async fn handle_command(
                         "avatar image is larger than 4 MB".into(),
                     ));
                 }
-                Ok::<_, ForgeError>(bytes.to_vec())
+                let bytes = bytes.to_vec();
+                let decoded =
+                    tokio::task::spawn_blocking(move || crate::imaging::decode_image(&bytes))
+                        .await
+                        .map_err(|err| {
+                            ForgeError::Unsupported(format!("image decode failed: {err}"))
+                        })?;
+                decoded
+                    .ok_or_else(|| ForgeError::Unsupported("unsupported or oversized image".into()))
             }
             .await;
             Event::AvatarLoaded {
@@ -1771,9 +1780,17 @@ async fn handle_command(
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
-                adapter
+                let bytes = adapter
                     .repo_file_raw(http, &account, &token, &repo, &branch, &path)
-                    .await
+                    .await?;
+                let decoded =
+                    tokio::task::spawn_blocking(move || crate::imaging::decode_image(&bytes))
+                        .await
+                        .map_err(|err| {
+                            ForgeError::Unsupported(format!("image decode failed: {err}"))
+                        })?;
+                decoded
+                    .ok_or_else(|| ForgeError::Unsupported("unsupported or oversized image".into()))
             }
             .await;
             Event::RepoFileRawLoaded {
@@ -2120,10 +2137,14 @@ async fn handle_command(
         Command::DeleteAccount { account_id } => {
             let tokens = tokens.clone();
             let id = account_id.clone();
-            let result = tokio::task::spawn_blocking(move || tokens.delete(&id))
-                .await
-                .map_err(|err| format!("token deletion failed: {err}"))
-                .and_then(|result| result.map_err(|err| err.to_string()));
+            let cache_id = account_id.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _ = crate::storage::remove_workspace_cache(&cache_id);
+                tokens.delete(&id)
+            })
+            .await
+            .map_err(|err| format!("token deletion failed: {err}"))
+            .and_then(|result| result.map_err(|err| err.to_string()));
             Event::AccountDeleted { account_id, result }
         }
     }

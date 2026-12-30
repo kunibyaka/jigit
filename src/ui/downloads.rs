@@ -74,8 +74,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     section_title(ui, p, "History", None);
     ui.add_space(6.0);
-    let entries = app.downloads.clone();
-    for entry in entries {
+    let entry_count = app.downloads.len();
+    for index in 0..entry_count {
+        let Some(entry) = app.downloads.get(index).cloned() else {
+            continue;
+        };
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {

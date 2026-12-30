@@ -50,6 +50,12 @@ pub struct AppConfig {
     /// Maximum size of cached HTTP response bodies in MiB (0 disables the cache).
     #[serde(default = "default_cache_mb")]
     pub cache_max_mb: usize,
+    /// Maximum number of decoded avatar/Markdown images kept in memory.
+    #[serde(default = "default_image_cache_entries")]
+    pub image_cache_entries: usize,
+    /// Maximum texture memory for cached images in MiB.
+    #[serde(default = "default_image_cache_mb")]
+    pub image_cache_mb: usize,
     /// Send a desktop notification when new unread notifications arrive.
     #[serde(default)]
     pub desktop_notifications: bool,
@@ -70,6 +76,8 @@ impl Default for AppConfig {
             auto_refresh_secs: default_auto_refresh_secs(),
             cache_max_entries: default_cache_entries(),
             cache_max_mb: default_cache_mb(),
+            image_cache_entries: default_image_cache_entries(),
+            image_cache_mb: default_image_cache_mb(),
             desktop_notifications: false,
             proxy: String::new(),
         }
@@ -86,6 +94,14 @@ fn default_cache_entries() -> usize {
 
 fn default_cache_mb() -> usize {
     6
+}
+
+fn default_image_cache_entries() -> usize {
+    32
+}
+
+fn default_image_cache_mb() -> usize {
+    16
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.
@@ -200,8 +216,31 @@ pub fn load_workspace_cache(account_id: &str) -> Option<Workspace> {
 /// Persist the latest workspace snapshot so the next launch can render
 /// repositories and notifications immediately while the network refresh runs.
 pub fn save_workspace_cache(account_id: &str, workspace: &Workspace) -> Result<(), StorageError> {
+    let json = serde_json::to_string(workspace)?;
+    save_workspace_cache_json(account_id, &json)
+}
+
+/// Persist an already-serialized workspace snapshot. The worker serializes on
+/// its own thread and only moves the JSON string to the blocking file write,
+/// avoiding a full `Workspace` clone just to save the cache.
+pub fn save_workspace_cache_json(account_id: &str, json: &str) -> Result<(), StorageError> {
     let path = workspace_cache_path(account_id)?;
-    write_json(&path, workspace)
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, json)?;
+    restrict_permissions(&path);
+    Ok(())
+}
+
+/// Delete the cached workspace snapshot (for example after removing an account).
+pub fn remove_workspace_cache(account_id: &str) -> Result<(), StorageError> {
+    let path = workspace_cache_path(account_id)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(StorageError::Io(err)),
+    }
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
@@ -382,6 +421,8 @@ mod tests {
         assert_eq!(decoded.auto_refresh_secs, 300);
         assert_eq!(decoded.cache_max_entries, 256);
         assert_eq!(decoded.cache_max_mb, 6);
+        assert_eq!(decoded.image_cache_entries, 32);
+        assert_eq!(decoded.image_cache_mb, 16);
         assert!(!decoded.desktop_notifications);
         assert!(decoded.proxy.is_empty());
     }

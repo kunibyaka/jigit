@@ -855,7 +855,7 @@ pub fn repo_file(account: &Account, repo_full_name: &str, branch: &str, path: &s
     RepoFile {
         path: path.to_owned(),
         size: Some(content.len() as u64),
-        content: Some(content),
+        content: Some(content.into()),
         html_url: Some(format!(
             "{}/{repo_full_name}/src/branch/{branch}/{path}",
             account.web_base()

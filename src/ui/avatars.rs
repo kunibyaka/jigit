@@ -1,14 +1,17 @@
 //! Avatar image cache loaded asynchronously through the worker thread.
 
 use super::JigitApp;
+use crate::imaging::DecodedImage;
 use crate::model::ForgeKind;
 use crate::theme::Palette;
 use crate::worker::Command;
 use egui::{ColorImage, CornerRadius, TextureHandle, TextureOptions};
 use std::collections::{HashMap, VecDeque};
 
-const MAX_IMAGE_ENTRIES: usize = 64;
-const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Defaults keep avatar/Markdown image textures bounded while leaving room
+/// for a full screen of large avatars (visible entries are never evicted).
+pub const DEFAULT_MAX_IMAGE_ENTRIES: usize = 32;
+pub const DEFAULT_MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
 enum ImageEntry {
     Loading,
@@ -30,20 +33,36 @@ pub struct AvatarCache {
     order: VecDeque<String>,
     total_bytes: usize,
     frame: u64,
+    max_entries: usize,
+    max_bytes: usize,
 }
 
 impl Default for AvatarCache {
     fn default() -> Self {
+        Self::with_limits(DEFAULT_MAX_IMAGE_ENTRIES, DEFAULT_MAX_IMAGE_BYTES)
+    }
+}
+
+impl AvatarCache {
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
             total_bytes: 0,
             frame: 1,
+            max_entries: max_entries.max(8),
+            max_bytes: max_bytes.max(1024 * 1024),
         }
     }
-}
 
-impl AvatarCache {
+    /// Update cache limits at runtime; stale entries are evicted immediately,
+    /// while entries visible in the current frame survive until the next frame.
+    pub fn set_limits(&mut self, max_entries: usize, max_bytes: usize) {
+        self.max_entries = max_entries.max(8);
+        self.max_bytes = max_bytes.max(1024 * 1024);
+        self.evict();
+    }
+
     /// Advance the frame generation; images used in the current frame are
     /// protected from eviction so large visible lists do not enter a
     /// request/evict/flicker loop.
@@ -70,7 +89,7 @@ impl AvatarCache {
     }
 
     fn evict(&mut self) {
-        while self.entries.len() > MAX_IMAGE_ENTRIES || self.total_bytes > MAX_IMAGE_BYTES {
+        while self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes {
             // Keep images used in the current frame and in-flight requests so
             // visible avatars do not blink when a large list is on screen.
             let frame = self.frame;
@@ -181,23 +200,19 @@ impl JigitApp {
         &mut self,
         ctx: &egui::Context,
         url: String,
-        result: Result<Vec<u8>, String>,
+        result: Result<DecodedImage, String>,
     ) {
         let entry = match result {
-            Ok(bytes) => match decode_image(&bytes) {
-                Some(rgba) => {
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                    let texture = ctx.load_texture(
-                        format!("image:{url}"),
-                        color_image,
-                        TextureOptions::LINEAR,
-                    );
-                    let bytes = texture.byte_size();
-                    ImageEntry::Ready { texture, bytes }
-                }
-                None => ImageEntry::Failed,
-            },
+            Ok(decoded) => {
+                let color_image = ColorImage::from_rgba_unmultiplied(
+                    [decoded.width, decoded.height],
+                    &decoded.rgba,
+                );
+                let texture =
+                    ctx.load_texture(format!("image:{url}"), color_image, TextureOptions::LINEAR);
+                let bytes = texture.byte_size();
+                ImageEntry::Ready { texture, bytes }
+            }
             Err(_) => ImageEntry::Failed,
         };
         self.avatars.remove(&url);
@@ -214,51 +229,6 @@ impl JigitApp {
         );
         self.avatars.touch(&url);
     }
-}
-
-pub fn decode_image(bytes: &[u8]) -> Option<image::RgbaImage> {
-    if let Ok(image) = image::load_from_memory(bytes) {
-        return Some(image.to_rgba8());
-    }
-    decode_svg(bytes)
-}
-
-fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
-    static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
-    let font_resolver = FONTS.get_or_init(|| {
-        resvg::usvg::FontdbResolver::new(|| {
-            let mut db = resvg::usvg::fontdb::Database::new();
-            db.load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
-            db.load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
-            db.set_sans_serif_family("Ubuntu");
-            db.set_serif_family("Ubuntu");
-            db.set_monospace_family("Hack");
-            db.set_cursive_family("Ubuntu");
-            db.set_fantasy_family("Ubuntu");
-            db
-        })
-    });
-    let options = resvg::usvg::Options {
-        font_family: "Ubuntu".to_owned(),
-        ..Default::default()
-    };
-    let resolvers = resvg::usvg::Resolvers {
-        font: font_resolver,
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_data(bytes, &options, &resolvers).ok()?;
-    let size = tree.size();
-    let natural_width = size.width().max(1.0);
-    let natural_height = size.height().max(1.0);
-    let scale = (1024.0 / natural_width)
-        .min(1024.0 / natural_height)
-        .min(2.0);
-    let width = (natural_width * scale).ceil().max(1.0) as u32;
-    let height = (natural_height * scale).ceil().max(1.0) as u32;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    image::RgbaImage::from_raw(width, height, pixmap.take())
 }
 
 /// Paint an avatar image clipped to a rounded rectangle, or initials fallback.
@@ -338,12 +308,13 @@ pub fn paint_avatar_with_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::imaging::decode_image;
 
     #[test]
     fn evicts_completed_images_before_inflight_requests() {
         let mut cache = AvatarCache::default();
         let initial_frame = cache.frame;
-        for index in 0..MAX_IMAGE_ENTRIES {
+        for index in 0..cache.max_entries {
             let url = format!("https://example.test/{index}.png");
             cache.entries.insert(
                 url.clone(),
@@ -370,14 +341,42 @@ mod tests {
         cache.evict();
         assert!(!cache.entries.contains_key(&first));
         assert!(cache.entries.contains_key(&newest));
-        assert_eq!(cache.entries.len(), MAX_IMAGE_ENTRIES);
+        assert_eq!(cache.entries.len(), cache.max_entries);
+    }
+
+    #[test]
+    fn runtime_limits_evict_stale_entries_but_keep_current_frame() {
+        let mut cache = AvatarCache::with_limits(12, 1024 * 1024);
+        for index in 0..12 {
+            let url = format!("https://example.test/{index}.png");
+            let frame = cache.frame;
+            cache.entries.insert(
+                url.clone(),
+                CachedImage {
+                    entry: ImageEntry::Failed,
+                    last_used_frame: frame,
+                },
+            );
+            cache.order.push_back(url);
+        }
+        cache.begin_frame();
+        for index in 0..12 {
+            cache.touch(&format!("https://example.test/{index}.png"));
+        }
+        cache.set_limits(8, 1024 * 1024);
+        // Entries used in the current frame survive lowering the cap until
+        // the next frame, so visible avatars never flash.
+        assert_eq!(cache.entries.len(), 12);
+        cache.begin_frame();
+        cache.set_limits(8, 1024 * 1024);
+        assert_eq!(cache.entries.len(), 8);
     }
 
     #[test]
     fn decodes_svg_badges_without_panicking() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#2a869c"/><text x="4" y="14" font-size="10">ok</text></svg>"##;
         let image = decode_image(svg).expect("SVG should rasterize");
-        assert!(image.width() >= 40 && image.height() >= 20);
-        assert!(image.pixels().any(|pixel| pixel.0[3] > 0));
+        assert!(image.width >= 40 && image.height >= 20);
+        assert!(image.rgba.chunks(4).any(|pixel| pixel[3] > 0));
     }
 }

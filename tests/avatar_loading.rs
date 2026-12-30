@@ -50,5 +50,11 @@ async fn worker_fetches_avatar_bytes() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert_eq!(result.expect("worker should return avatar").unwrap(), png);
+    let decoded = result
+        .expect("worker should return avatar")
+        .expect("image should decode in the worker");
+    assert_eq!((decoded.width, decoded.height), (1, 1));
+    assert_eq!(decoded.rgba.len(), 4);
+    let expected = jigit::imaging::decode_image(&png).expect("fixture decodes");
+    assert_eq!(decoded.rgba, expected.rgba);
 }

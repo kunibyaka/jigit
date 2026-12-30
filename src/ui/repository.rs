@@ -151,7 +151,7 @@ pub struct RepoBrowserState {
     pub branch: String,
     pub path: String,
     pub loading: bool,
-    pub overview: Option<RepoOverview>,
+    pub overview: Option<std::sync::Arc<RepoOverview>>,
     pub error: Option<String>,
     pub file_path: Option<String>,
     pub file: Option<RepoFile>,
@@ -835,7 +835,7 @@ impl JigitApp {
         key: String,
         branch: String,
         path: String,
-        result: Result<Vec<u8>, String>,
+        result: Result<crate::imaging::DecodedImage, String>,
     ) {
         let Some(selection) = self.repository_view.selection.clone() else {
             return;
@@ -850,23 +850,19 @@ impl JigitApp {
         }
         browser.file_raw_loading = false;
         match result {
-            Ok(bytes) => match super::avatars::decode_image(&bytes) {
-                Some(rgba) => {
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                    let texture = ctx.load_texture(
-                        format!("repo-file:{key}:{path}"),
-                        color_image,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.repository_view.file_image = Some(texture);
-                    self.repository_view.browser.file_raw_error = None;
-                }
-                None => {
-                    self.repository_view.browser.file_raw_error =
-                        Some("Could not decode this image.".into());
-                }
-            },
+            Ok(decoded) => {
+                let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                    [decoded.width, decoded.height],
+                    &decoded.rgba,
+                );
+                let texture = ctx.load_texture(
+                    format!("repo-file:{key}:{path}"),
+                    color_image,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.repository_view.file_image = Some(texture);
+                self.repository_view.browser.file_raw_error = None;
+            }
             Err(err) => {
                 self.repository_view.browser.file_raw_error = Some(err);
             }
@@ -1663,12 +1659,12 @@ impl JigitApp {
         self.repository_view.browser.error = None;
         if self.is_demo(&account.id) {
             self.repository_view.browser.loading = false;
-            self.repository_view.browser.overview = Some(demo::repo_overview(
+            self.repository_view.browser.overview = Some(std::sync::Arc::new(demo::repo_overview(
                 &account,
                 &selection.full_name,
                 &branch,
                 &path,
-            ));
+            )));
         } else {
             self.repository_view.browser.loading = true;
             self.worker.send(Command::LoadRepoOverview {
@@ -1704,7 +1700,7 @@ impl JigitApp {
                 browser.branch = overview.branch.clone();
                 browser.error = None;
                 let upstream = overview.upstream.clone();
-                browser.overview = Some(overview);
+                browser.overview = Some(std::sync::Arc::new(overview));
                 let mut changed = false;
                 if let Some(workspace) = self.workspaces.get_mut(&selection.account_id)
                     && let Some(repo) = workspace
@@ -1881,10 +1877,24 @@ impl JigitApp {
         }
     }
 
-    pub fn ensure_commit_list_details(&mut self, commits: &[RepoCommit]) {
+    pub fn ensure_commit_list_details(&mut self) {
         let Some(selection) = self.repository_view.selection.clone() else {
             return;
         };
+        let commit_shas: Vec<String> = self
+            .repository_view
+            .commit_list
+            .as_ref()
+            .map(|list| {
+                list.commits
+                    .iter()
+                    .map(|commit| commit.sha.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if commit_shas.is_empty() {
+            return;
+        }
         let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
         let Some(account) = self
             .all_accounts()
@@ -1894,19 +1904,19 @@ impl JigitApp {
             return;
         };
         if self.is_demo(&account.id) {
-            for commit in commits {
-                let cache_key = commit_detail_cache_key(&repo_key, &commit.sha);
+            for sha in &commit_shas {
+                let cache_key = commit_detail_cache_key(&repo_key, sha);
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     self.repository_view.commit_details.entry(cache_key)
                 {
-                    let detail = demo::commit_detail(&account, &selection.full_name, &commit.sha);
+                    let detail = demo::commit_detail(&account, &selection.full_name, sha);
                     slot.insert(detail);
                 }
             }
             return;
         }
-        for commit in commits {
-            let cache_key = commit_detail_cache_key(&repo_key, &commit.sha);
+        for sha in &commit_shas {
+            let cache_key = commit_detail_cache_key(&repo_key, sha);
             if self.repository_view.commit_details.contains_key(&cache_key)
                 || self
                     .repository_view
@@ -1923,7 +1933,7 @@ impl JigitApp {
             self.worker.send(Command::LoadCommitDetail {
                 account: account.clone(),
                 repo: selection.full_name.clone(),
-                sha: commit.sha.clone(),
+                sha: sha.clone(),
             });
         }
     }
@@ -3663,8 +3673,8 @@ fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         }
         return;
     }
-    match app.repository_view.issues.get(key).cloned() {
-        Some(issues) => show_issues(app, ui, p, key, &issues),
+    match app.repository_view.issues.get(key).map(Vec::len) {
+        Some(issues_len) => show_issues(app, ui, p, key, issues_len),
         None => loading_state(ui, p, &app.repository_view.loading, &slot, "issues"),
     }
 }
@@ -3684,8 +3694,8 @@ fn pulls_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         }
         return;
     }
-    match app.repository_view.pulls.get(key).cloned() {
-        Some(pulls) => show_pulls(app, ui, p, key, &pulls),
+    match app.repository_view.pulls.get(key).map(Vec::len) {
+        Some(pulls_len) => show_pulls(app, ui, p, key, pulls_len),
         None => loading_state(ui, p, &app.repository_view.loading, &slot, "pull requests"),
     }
 }
@@ -3695,7 +3705,7 @@ fn browser_overview(
     ui: &mut egui::Ui,
     p: &Palette,
     key: &str,
-) -> Option<RepoOverview> {
+) -> Option<std::sync::Arc<RepoOverview>> {
     if let Some(error) = app.repository_view.browser.error.clone() {
         status_line(ui, p, &format!("Could not load repository: {error}"), true);
         ui.add_space(8.0);
@@ -3884,7 +3894,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
                 .on_hover_text("Copy file contents")
                 .clicked()
         {
-            ui.ctx().copy_text(content.clone());
+            ui.ctx().copy_text(content.to_string());
             app.set_status("File contents copied.", false);
         }
         let history_label = if app.repository_view.browser.show_file_history {
@@ -4004,19 +4014,22 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             return;
         }
         const MAX_PREVIEW_LINES: usize = 1500;
+        const ROW_HEIGHT: f32 = 18.0;
         let language = super::highlight::language_from_path(&file.path);
+        let theme = app.config.theme;
         let lines: Vec<&str> = content.lines().collect();
         let shown = lines.len().min(MAX_PREVIEW_LINES);
         egui::ScrollArea::both()
             .id_salt("repo_file_viewer")
             .max_height(620.0)
             .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for (index, line) in lines.iter().take(shown).enumerate() {
+            .show_rows(ui, ROW_HEIGHT, shown, |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for index in range {
+                    let line = lines[index];
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            egui::vec2(44.0, 17.0),
+                            egui::vec2(44.0, ROW_HEIGHT),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.label(
@@ -4027,8 +4040,8 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
                                 );
                             },
                         );
-                        let text = if line.is_empty() { " " } else { *line };
-                        let job = super::highlight::highlight_line(p, text, language, 12.0);
+                        let text = if line.is_empty() { " " } else { line };
+                        let job = app.highlight_cache.line(p, theme, language, text, 12.0);
                         ui.add(
                             egui::Label::new(job)
                                 .selectable(true)
@@ -4456,7 +4469,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         }
         return;
     }
-    let Some(releases) = app.repository_view.releases.get(key).cloned() else {
+    let Some(releases_len) = app.repository_view.releases.get(key).map(Vec::len) else {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -4483,7 +4496,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         .as_ref()
         .map(|selection| selection.full_name.clone())
         .unwrap_or_default();
-    if releases.is_empty() {
+    if releases_len == 0 {
         card(ui, p, |ui| {
             ui.label(
                 RichText::new("No releases published yet. Use \"New release\" to publish one.")
@@ -4492,7 +4505,16 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         });
         return;
     }
-    for (index, release) in releases.iter().enumerate() {
+    for index in 0..releases_len {
+        let Some(release) = app
+            .repository_view
+            .releases
+            .get(key)
+            .and_then(|releases| releases.get(index))
+            .cloned()
+        else {
+            continue;
+        };
         if index > 0 {
             ui.add_space(12.0);
         }
@@ -4552,7 +4574,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                 .on_hover_text("Edit this release")
                                 .clicked()
                             {
-                                app.open_release_form(Some(release));
+                                app.open_release_form(Some(&release));
                             }
                         }
                     });
@@ -4761,11 +4783,22 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         .as_ref()
         .map(|selection| app.forge_for(&selection.account_id))
         .unwrap_or_else(|| ForgeKind::GITHUB.into());
-    let Some(list) = app.repository_view.commit_list.clone() else {
+    let Some((list_branch, commit_count, loading, loading_more, has_more, error)) =
+        app.repository_view.commit_list.as_ref().map(|list| {
+            (
+                list.branch.clone(),
+                list.commits.len(),
+                list.loading,
+                list.loading_more,
+                list.has_more,
+                list.error.clone(),
+            )
+        })
+    else {
         return;
     };
-    app.ensure_commit_list_details(&list.commits);
-    if list.loading && list.commits.is_empty() {
+    app.ensure_commit_list_details();
+    if loading && commit_count == 0 {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -4774,8 +4807,8 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         });
         return;
     }
-    if let Some(error) = &list.error
-        && list.commits.is_empty()
+    if let Some(error) = &error
+        && commit_count == 0
     {
         status_line(ui, p, &format!("Could not load commits: {error}"), true);
         ui.add_space(8.0);
@@ -4784,7 +4817,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         }
         return;
     }
-    if list.commits.is_empty() {
+    if commit_count == 0 {
         card(ui, p, |ui| {
             ui.label(RichText::new("No commits found on this branch.").color(p.muted));
         });
@@ -4793,114 +4826,128 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let total_count = app
         .repository_view
         .commit_counts
-        .get(&commit_count_cache_key(key, &list.branch))
+        .get(&commit_count_cache_key(key, &list_branch))
         .copied();
     let summary = match total_count {
-        Some(total) if total as usize > list.commits.len() => format!(
-            "{} of {} commits loaded on {}",
-            list.commits.len(),
-            total,
-            list.branch
-        ),
-        Some(total) => format!("{} commits on {}", total, list.branch),
-        None => format!("{} commits loaded on {}", list.commits.len(), list.branch),
+        Some(total) if total as usize > commit_count => {
+            format!("{commit_count} of {total} commits loaded on {list_branch}")
+        }
+        Some(total) => format!("{total} commits on {list_branch}"),
+        None => format!("{commit_count} commits loaded on {list_branch}"),
     };
     ui.label(RichText::new(summary).small().color(p.muted));
     ui.add_space(6.0);
+    const COMMIT_ROW_HEIGHT: f32 = 54.0;
     card(ui, p, |ui| {
-        for (index, commit) in list.commits.iter().enumerate() {
-            if index > 0 {
-                ui.separator();
-            }
-            let detail_key = commit_detail_cache_key(key, &commit.sha);
-            let stats = app
-                .repository_view
-                .commit_details
-                .get(&detail_key)
-                .map(|detail| (detail.additions, detail.deletions));
-            let stats_loading = stats.is_none()
-                && app
-                    .repository_view
-                    .commit_detail_loading
-                    .iter()
-                    .any(|entry| entry == &detail_key);
-            ui.horizontal(|ui| {
-                commit_avatar(
-                    app,
-                    ui,
-                    p,
-                    &forge,
-                    &commit.author,
-                    commit.avatar_url.as_deref(),
-                    28.0,
-                );
-                ui.add_space(2.0);
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        let short: String = commit.sha.chars().take(7).collect();
-                        badge(ui, p, &short, p.canvas, p.muted);
-                        if clickable_name_colored(ui, p, &commit.message, p.text, true)
-                            .on_hover_text("View commit changes")
-                            .clicked()
-                        {
-                            app.open_commit_detail(commit.sha.clone());
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if clickable_name_colored(ui, p, &commit.author, p.muted, false)
-                            .on_hover_text(format!("View {}'s profile", commit.author))
-                            .clicked()
-                        {
-                            let account_id = app
-                                .repository_view
-                                .selection
-                                .as_ref()
-                                .map(|selection| selection.account_id.clone())
-                                .unwrap_or_default();
-                            app.open_owner_profile(&account_id, &commit.author);
-                        }
-                        if let Some(date) = commit.date {
-                            ui.label(RichText::new("·").small().color(p.muted));
-                            ui.label(
-                                RichText::new(super::relative_time(date))
-                                    .small()
-                                    .color(p.muted),
-                            )
-                            .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
-                        }
-                        if let Some((additions, deletions)) = stats {
-                            ui.label(
-                                RichText::new(format!("+{additions}"))
-                                    .small()
-                                    .strong()
-                                    .color(p.success),
-                            );
-                            ui.label(
-                                RichText::new(format!("-{deletions}"))
-                                    .small()
-                                    .strong()
-                                    .color(p.danger),
-                            );
-                        } else if stats_loading {
-                            ui.spinner();
-                        }
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(subtle_button(p, "Full diff"))
-                        .on_hover_text("Open the full commit diff page")
-                        .clicked()
-                    {
-                        app.open_commit_detail(commit.sha.clone());
+        ui.set_min_width(ui.available_width());
+        egui::ScrollArea::vertical()
+            .id_salt(("repo_commits", key))
+            .max_height(620.0)
+            .auto_shrink([false, true])
+            .show_rows(ui, COMMIT_ROW_HEIGHT, commit_count, |ui, range| {
+                for index in range {
+                    if index > 0 {
+                        ui.separator();
                     }
-                });
+                    let Some(commit) = app
+                        .repository_view
+                        .commit_list
+                        .as_ref()
+                        .and_then(|list| list.commits.get(index))
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    let detail_key = commit_detail_cache_key(key, &commit.sha);
+                    let stats = app
+                        .repository_view
+                        .commit_details
+                        .get(&detail_key)
+                        .map(|detail| (detail.additions, detail.deletions));
+                    let stats_loading = stats.is_none()
+                        && app
+                            .repository_view
+                            .commit_detail_loading
+                            .iter()
+                            .any(|entry| entry == &detail_key);
+                    ui.horizontal(|ui| {
+                        commit_avatar(
+                            app,
+                            ui,
+                            p,
+                            &forge,
+                            &commit.author,
+                            commit.avatar_url.as_deref(),
+                            28.0,
+                        );
+                        ui.add_space(2.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let short: String = commit.sha.chars().take(7).collect();
+                                badge(ui, p, &short, p.canvas, p.muted);
+                                if clickable_name_colored(ui, p, &commit.message, p.text, true)
+                                    .on_hover_text("View commit changes")
+                                    .clicked()
+                                {
+                                    app.open_commit_detail(commit.sha.clone());
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                if clickable_name_colored(ui, p, &commit.author, p.muted, false)
+                                    .on_hover_text(format!("View {}'s profile", commit.author))
+                                    .clicked()
+                                {
+                                    let account_id = app
+                                        .repository_view
+                                        .selection
+                                        .as_ref()
+                                        .map(|selection| selection.account_id.clone())
+                                        .unwrap_or_default();
+                                    app.open_owner_profile(&account_id, &commit.author);
+                                }
+                                if let Some(date) = commit.date {
+                                    ui.label(RichText::new("·").small().color(p.muted));
+                                    ui.label(
+                                        RichText::new(super::relative_time(date))
+                                            .small()
+                                            .color(p.muted),
+                                    )
+                                    .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+                                }
+                                if let Some((additions, deletions)) = stats {
+                                    ui.label(
+                                        RichText::new(format!("+{additions}"))
+                                            .small()
+                                            .strong()
+                                            .color(p.success),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("-{deletions}"))
+                                            .small()
+                                            .strong()
+                                            .color(p.danger),
+                                    );
+                                } else if stats_loading {
+                                    ui.spinner();
+                                }
+                            });
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(subtle_button(p, "Full diff"))
+                                .on_hover_text("Open the full commit diff page")
+                                .clicked()
+                            {
+                                app.open_commit_detail(commit.sha.clone());
+                            }
+                        });
+                    });
+                }
             });
-        }
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if let Some(error) = &list.error {
+        if let Some(error) = &error {
             ui.label(
                 RichText::new(format!("Could not load more commits: {error}"))
                     .small()
@@ -4909,25 +4956,25 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             if ui.add(subtle_button(p, "Retry")).clicked() {
                 app.retry_commit_list();
             }
-        } else if list.loading_more {
+        } else if loading_more {
             ui.spinner();
             ui.label(
                 RichText::new("Loading more commits...")
                     .small()
                     .color(p.muted),
             );
-        } else if list.has_more {
+        } else if has_more {
             if ui.add(subtle_button(p, "Load more commits")).clicked() {
                 app.load_more_commits();
             }
             ui.label(
-                RichText::new(format!("Showing the latest {} commits", list.commits.len()))
+                RichText::new(format!("Showing the latest {commit_count} commits"))
                     .small()
                     .color(p.muted),
             );
         } else {
             ui.label(
-                RichText::new(format!("All {} commits loaded.", list.commits.len()))
+                RichText::new(format!("All {commit_count} commits loaded."))
                     .small()
                     .color(p.muted),
             );
@@ -6167,23 +6214,6 @@ fn matches_pull(pull: &PullRequest, filters: &ItemFilters) -> bool {
     haystack.contains(&query)
 }
 
-fn sort_created<T>(
-    items: &mut [T],
-    created: impl Fn(&T) -> Option<chrono::DateTime<chrono::Utc>>,
-    title: impl Fn(&T) -> &str,
-    sort: ItemSort,
-) {
-    match sort {
-        ItemSort::Newest => items.sort_by_key(|item| std::cmp::Reverse(created(item))),
-        ItemSort::Oldest => items.sort_by_key(created),
-        ItemSort::Title => items.sort_by(|a, b| {
-            title(a)
-                .to_ascii_lowercase()
-                .cmp(&title(b).to_ascii_lowercase())
-        }),
-    }
-}
-
 fn filter_bar(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -6280,8 +6310,8 @@ fn item_author_row(
     }
 }
 
-fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, issues: &[Issue]) {
-    if issues.is_empty() {
+fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, issues_len: usize) {
+    if issues_len == 0 {
         if let Some(error) = app.repository_view.issue_more_errors.get(key).cloned() {
             status_line(ui, p, &format!("Could not load more issues: {error}"), true);
         } else if app
@@ -6303,40 +6333,60 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
         }
         return;
     }
-    let selected = app
-        .repository_view
-        .selected_item
-        .as_deref()
-        .and_then(|id| issues.iter().find(|issue| issue.id == id))
-        .cloned();
+    let selected = app.repository_view.selected_item.as_deref().and_then(|id| {
+        app.repository_view
+            .issues
+            .get(key)
+            .and_then(|items| items.iter().find(|issue| issue.id == id))
+            .cloned()
+    });
     if let Some(issue) = selected {
         app.ensure_comments(&issue.account_id, &issue.repo_full_name, issue.number);
         show_issue_detail(app, ui, p, &issue);
         return;
     }
 
-    let mut labels: Vec<String> = issues
-        .iter()
-        .flat_map(|issue| issue.labels.iter().cloned())
-        .collect();
-    labels.sort();
-    labels.dedup();
+    let labels: Vec<String> = {
+        let Some(issues) = app.repository_view.issues.get(key) else {
+            return;
+        };
+        let mut labels: Vec<String> = issues
+            .iter()
+            .flat_map(|issue| issue.labels.iter().cloned())
+            .collect();
+        labels.sort();
+        labels.dedup();
+        labels
+    };
     let mut filters = app.repository_view.issue_filters.clone();
     filter_bar(ui, p, &mut filters, &labels, false);
     app.repository_view.issue_filters = filters.clone();
     ui.add_space(6.0);
 
-    let mut filtered: Vec<Issue> = issues
-        .iter()
-        .filter(|issue| matches_issue(issue, &filters))
-        .cloned()
-        .collect();
-    sort_created(
-        &mut filtered,
-        |issue| issue.created_at,
-        |issue| &issue.title,
-        filters.sort,
-    );
+    let filtered: Vec<usize> = {
+        let Some(issues) = app.repository_view.issues.get(key) else {
+            return;
+        };
+        let mut indices: Vec<usize> = issues
+            .iter()
+            .enumerate()
+            .filter(|(_, issue)| matches_issue(issue, &filters))
+            .map(|(index, _)| index)
+            .collect();
+        match filters.sort {
+            ItemSort::Newest => {
+                indices.sort_by_key(|&index| std::cmp::Reverse(issues[index].created_at))
+            }
+            ItemSort::Oldest => indices.sort_by_key(|&index| issues[index].created_at),
+            ItemSort::Title => indices.sort_by(|&a, &b| {
+                issues[a]
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&issues[b].title.to_ascii_lowercase())
+            }),
+        }
+        indices
+    };
     let has_more = app
         .repository_view
         .issue_has_more
@@ -6353,7 +6403,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
             RichText::new(format!(
                 "Showing {} of {} loaded issues",
                 filtered.len(),
-                issues.len()
+                issues_len
             ))
             .small()
             .color(p.muted),
@@ -6379,10 +6429,19 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
-            for (index, issue) in filtered.iter().enumerate() {
-                if index > 0 {
+            for (position, index) in filtered.iter().enumerate() {
+                if position > 0 {
                     ui.separator();
                 }
+                let Some(issue) = app
+                    .repository_view
+                    .issues
+                    .get(key)
+                    .and_then(|items| items.get(*index))
+                    .cloned()
+                else {
+                    continue;
+                };
                 ui.horizontal(|ui| {
                     state_badge(ui, p, issue.state);
                     if clickable_name_colored(
@@ -6586,14 +6645,8 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
     });
 }
 
-fn show_pulls(
-    app: &mut JigitApp,
-    ui: &mut egui::Ui,
-    p: &Palette,
-    key: &str,
-    pulls: &[PullRequest],
-) {
-    if pulls.is_empty() {
+fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pulls_len: usize) {
+    if pulls_len == 0 {
         if let Some(error) = app.repository_view.pull_more_errors.get(key).cloned() {
             status_line(
                 ui,
@@ -6620,12 +6673,13 @@ fn show_pulls(
         }
         return;
     }
-    let selected = app
-        .repository_view
-        .selected_item
-        .as_deref()
-        .and_then(|id| pulls.iter().find(|pull| pull.id == id))
-        .cloned();
+    let selected = app.repository_view.selected_item.as_deref().and_then(|id| {
+        app.repository_view
+            .pulls
+            .get(key)
+            .and_then(|items| items.iter().find(|pull| pull.id == id))
+            .cloned()
+    });
     if let Some(pull) = selected {
         app.ensure_comments(&pull.account_id, &pull.repo_full_name, pull.number);
         app.ensure_reviews(&pull.account_id, &pull.repo_full_name, pull.number);
@@ -6633,28 +6687,47 @@ fn show_pulls(
         return;
     }
 
-    let mut labels: Vec<String> = pulls
-        .iter()
-        .flat_map(|pull| pull.labels.iter().cloned())
-        .collect();
-    labels.sort();
-    labels.dedup();
+    let labels: Vec<String> = {
+        let Some(pulls) = app.repository_view.pulls.get(key) else {
+            return;
+        };
+        let mut labels: Vec<String> = pulls
+            .iter()
+            .flat_map(|pull| pull.labels.iter().cloned())
+            .collect();
+        labels.sort();
+        labels.dedup();
+        labels
+    };
     let mut filters = app.repository_view.pull_filters.clone();
     filter_bar(ui, p, &mut filters, &labels, true);
     app.repository_view.pull_filters = filters.clone();
     ui.add_space(6.0);
 
-    let mut filtered: Vec<PullRequest> = pulls
-        .iter()
-        .filter(|pull| matches_pull(pull, &filters))
-        .cloned()
-        .collect();
-    sort_created(
-        &mut filtered,
-        |pull| pull.created_at,
-        |pull| &pull.title,
-        filters.sort,
-    );
+    let filtered: Vec<usize> = {
+        let Some(pulls) = app.repository_view.pulls.get(key) else {
+            return;
+        };
+        let mut indices: Vec<usize> = pulls
+            .iter()
+            .enumerate()
+            .filter(|(_, pull)| matches_pull(pull, &filters))
+            .map(|(index, _)| index)
+            .collect();
+        match filters.sort {
+            ItemSort::Newest => {
+                indices.sort_by_key(|&index| std::cmp::Reverse(pulls[index].created_at))
+            }
+            ItemSort::Oldest => indices.sort_by_key(|&index| pulls[index].created_at),
+            ItemSort::Title => indices.sort_by(|&a, &b| {
+                pulls[a]
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&pulls[b].title.to_ascii_lowercase())
+            }),
+        }
+        indices
+    };
     let has_more = app
         .repository_view
         .pull_has_more
@@ -6671,7 +6744,7 @@ fn show_pulls(
             RichText::new(format!(
                 "Showing {} of {} loaded pull requests",
                 filtered.len(),
-                pulls.len()
+                pulls_len
             ))
             .small()
             .color(p.muted),
@@ -6698,10 +6771,19 @@ fn show_pulls(
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
-            for (index, pull) in filtered.iter().enumerate() {
-                if index > 0 {
+            for (position, index) in filtered.iter().enumerate() {
+                if position > 0 {
                     ui.separator();
                 }
+                let Some(pull) = app
+                    .repository_view
+                    .pulls
+                    .get(key)
+                    .and_then(|items| items.get(*index))
+                    .cloned()
+                else {
+                    continue;
+                };
                 ui.horizontal(|ui| {
                     state_badge(ui, p, pull.state);
                     if clickable_name_colored(

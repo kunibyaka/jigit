@@ -654,7 +654,8 @@ impl ForgeAdapter for CodebergAdapter {
             send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
         let raw: CbContentEntry = response.json().await?;
         let content =
-            decode_file_content(raw.content.as_deref(), raw.encoding.as_deref(), raw.size);
+            decode_file_content(raw.content.as_deref(), raw.encoding.as_deref(), raw.size)
+                .map(Into::into);
         Ok(RepoFile {
             path: raw.path,
             size: raw.size,

@@ -3,6 +3,7 @@
 pub mod demo;
 pub mod forge;
 pub mod git;
+pub mod imaging;
 pub mod model;
 pub mod oauth;
 pub mod shortcuts;

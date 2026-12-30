@@ -3,9 +3,11 @@
 //! language families rather than a full parser: enough to make source files
 //! readable without adding a heavy dependency.
 
-use crate::theme::Palette;
+use crate::theme::{Palette, ThemeMode};
 use egui::FontId;
 use egui::text::{LayoutJob, TextFormat};
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
@@ -430,6 +432,105 @@ pub fn highlight_code(p: &Palette, code: &str, lang: &str, size: f32) -> LayoutJ
     job
 }
 
+/// Bounded FIFO cache of highlighted lines and code blocks. Highlighting is
+/// pure, so results are keyed by theme, language, text and font size.
+pub struct HighlightCache {
+    entries: HashMap<u64, LayoutJob>,
+    order: VecDeque<u64>,
+    max_entries: usize,
+}
+
+impl Default for HighlightCache {
+    fn default() -> Self {
+        Self::new(512)
+    }
+}
+
+impl HighlightCache {
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn key(prefix: u8, theme: ThemeMode, lang: &str, text: &str, size: f32) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        prefix.hash(&mut hasher);
+        (theme as u8).hash(&mut hasher);
+        lang.hash(&mut hasher);
+        size.to_bits().hash(&mut hasher);
+        text.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn insert(&mut self, key: u64, job: LayoutJob) -> LayoutJob {
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = job.clone();
+            return job;
+        }
+        while self.entries.len() >= self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, job.clone());
+        self.order.push_back(key);
+        job
+    }
+
+    /// Highlight and cache a single source line.
+    pub fn line(
+        &mut self,
+        p: &Palette,
+        theme: ThemeMode,
+        lang: &str,
+        line: &str,
+        size: f32,
+    ) -> LayoutJob {
+        let key = Self::key(0, theme, lang, line, size);
+        if let Some(job) = self.entries.get(&key) {
+            return job.clone();
+        }
+        let job = highlight_line(p, line, lang, size);
+        self.insert(key, job)
+    }
+
+    /// Highlight and cache a multi-line code block.
+    pub fn code(
+        &mut self,
+        p: &Palette,
+        theme: ThemeMode,
+        lang: &str,
+        code: &str,
+        size: f32,
+    ) -> LayoutJob {
+        let key = Self::key(1, theme, lang, code, size);
+        if let Some(job) = self.entries.get(&key) {
+            return job.clone();
+        }
+        let job = highlight_code(p, code, lang, size);
+        self.insert(key, job)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,6 +554,21 @@ mod tests {
         assert!(colors.contains(&p.brand_strong));
         assert!(colors.contains(&p.success));
         assert!(colors.contains(&p.muted));
+    }
+
+    #[test]
+    fn cache_is_bounded_and_returns_equivalent_jobs() {
+        let p = Palette::for_mode(ThemeMode::Dark);
+        let mut cache = HighlightCache::new(2);
+        let first = cache.line(&p, ThemeMode::Dark, "rust", "let a = 1;", 12.0);
+        let _ = cache.line(&p, ThemeMode::Dark, "rust", "let b = 2;", 12.0);
+        let _ = cache.line(&p, ThemeMode::Dark, "rust", "let c = 3;", 12.0);
+        assert_eq!(cache.len(), 2);
+        let again = cache.line(&p, ThemeMode::Dark, "rust", "let c = 3;", 12.0);
+        assert_eq!(again.text, "let c = 3;");
+        let _ = first;
+        let block = cache.code(&p, ThemeMode::Dark, "rust", "fn a() {}\nfn b() {}", 13.0);
+        assert!(block.text.contains("fn a"));
     }
 
     #[test]

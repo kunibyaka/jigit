@@ -174,6 +174,7 @@ pub struct JigitApp {
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
     pub avatars: avatars::AvatarCache,
+    pub highlight_cache: highlight::HighlightCache,
     last_refresh: Instant,
 }
 
@@ -184,6 +185,10 @@ impl JigitApp {
         let registry = ForgeRegistry::with_cache_limits(
             config.cache_max_entries,
             config.cache_max_mb.saturating_mul(1024 * 1024),
+        );
+        let avatar_cache = avatars::AvatarCache::with_limits(
+            config.image_cache_entries,
+            config.image_cache_mb.saturating_mul(1024 * 1024),
         );
         let worker = {
             let ctx = cc.egui_ctx.clone();
@@ -240,7 +245,8 @@ impl JigitApp {
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
-            avatars: avatars::AvatarCache::default(),
+            avatars: avatar_cache,
+            highlight_cache: highlight::HighlightCache::default(),
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
@@ -255,6 +261,18 @@ impl JigitApp {
             app.refresh_account(account);
         }
         app
+    }
+
+    /// Apply updated HTTP/image cache limits immediately without a restart.
+    pub fn apply_cache_limits(&mut self) {
+        self.registry.set_cache_limits(
+            self.config.cache_max_entries,
+            self.config.cache_max_mb.saturating_mul(1024 * 1024),
+        );
+        self.avatars.set_limits(
+            self.config.image_cache_entries,
+            self.config.image_cache_mb.saturating_mul(1024 * 1024),
+        );
     }
 
     pub fn set_status(&mut self, text: impl Into<String>, is_error: bool) {

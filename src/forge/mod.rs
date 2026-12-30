@@ -653,9 +653,19 @@ pub trait ForgeAdapter: Send + Sync {
 }
 
 /// Registry of available adapters. Open for extension, closed for modification.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ForgeRegistry {
     adapters: Arc<HashMap<String, Arc<dyn ForgeAdapter>>>,
+    cache: ResponseCache,
+}
+
+impl Default for ForgeRegistry {
+    fn default() -> Self {
+        Self {
+            adapters: Arc::new(HashMap::new()),
+            cache: ResponseCache::new(),
+        }
+    }
 }
 
 impl ForgeRegistry {
@@ -665,12 +675,20 @@ impl ForgeRegistry {
 
     /// Registry whose adapters share a response cache with custom limits.
     pub fn with_cache_limits(max_entries: usize, max_bytes: usize) -> Self {
-        let mut registry = Self::default();
         let cache = ResponseCache::with_limits(max_entries, max_bytes);
+        let mut registry = Self {
+            adapters: Arc::new(HashMap::new()),
+            cache: cache.clone(),
+        };
         registry.register(github::GithubAdapter::with_cache(cache.clone()));
         registry.register(codeberg::CodebergAdapter::with_cache(cache.clone()));
         registry.register(codeberg::CodebergAdapter::gitea_with_cache(cache));
         registry
+    }
+
+    /// Resize the shared HTTP response cache at runtime.
+    pub fn set_cache_limits(&self, max_entries: usize, max_bytes: usize) {
+        self.cache.set_limits(max_entries, max_bytes);
     }
 
     pub fn register<A: ForgeAdapter + 'static>(&mut self, adapter: A) {
@@ -954,6 +972,29 @@ impl ResponseCache {
                 inner.order.push_back(url.to_owned());
             }
             inner.total_bytes += bytes;
+            if inner.max_entries == 0 || inner.max_bytes == 0 {
+                inner.entries.clear();
+                inner.order.clear();
+                inner.total_bytes = 0;
+                return;
+            }
+            while inner.entries.len() > inner.max_entries || inner.total_bytes > inner.max_bytes {
+                let Some(oldest) = inner.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = inner.entries.remove(&oldest) {
+                    inner.total_bytes = inner.total_bytes.saturating_sub(removed.body.len());
+                }
+            }
+        });
+    }
+
+    /// Resize the cache at runtime. Lowering the limits evicts the oldest
+    /// pages immediately; zero disables caching and clears all entries.
+    pub fn set_limits(&self, max_entries: usize, max_bytes: usize) {
+        self.with_inner(|inner| {
+            inner.max_entries = max_entries;
+            inner.max_bytes = max_bytes;
             if inner.max_entries == 0 || inner.max_bytes == 0 {
                 inner.entries.clear();
                 inner.order.clear();
@@ -1298,6 +1339,26 @@ mod tests {
         assert!(registry.get(&"gitlab".into()).is_none());
         let limited = ForgeRegistry::with_cache_limits(0, 0);
         assert!(limited.get(&ForgeKind::GITHUB.into()).is_some());
+    }
+
+    #[test]
+    fn response_cache_can_be_resized_at_runtime() {
+        let cache = ResponseCache::with_limits(8, 1024);
+        let page = |body: &str| CachedPage {
+            etag: "etag".into(),
+            body: body.as_bytes().to_vec(),
+            link: None,
+            total: None,
+        };
+        for index in 0..5 {
+            cache.store(&format!("k{index}"), page("12345678"));
+        }
+        assert_eq!(cache.len(), 5);
+        cache.set_limits(2, 1024);
+        assert_eq!(cache.len(), 2);
+        assert!(cache.lookup("k4").is_some());
+        cache.set_limits(0, 1024);
+        assert!(cache.is_empty());
     }
 
     #[test]
