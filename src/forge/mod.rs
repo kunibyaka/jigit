@@ -201,6 +201,15 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
         notification_id: &str,
     ) -> Result<(), ForgeError>;
+
+    /// Mark every unread notification for the account as read. Forges with a
+    /// bulk endpoint use one request; others fall back to per-thread updates.
+    async fn mark_all_notifications_read(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<(), ForgeError>;
 }
 
 /// Registry of available adapters. Open for extension, closed for modification.

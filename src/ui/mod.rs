@@ -361,6 +361,36 @@ impl JigitApp {
         });
     }
 
+    pub fn mark_all_notifications_read(&mut self) {
+        let accounts = self.all_accounts();
+        let mut live_sent = 0usize;
+        for account in accounts {
+            let has_unread = self
+                .workspaces
+                .get(&account.id)
+                .is_some_and(|workspace| workspace.notifications.iter().any(|note| note.unread));
+            if !has_unread {
+                continue;
+            }
+            if self.is_demo(&account.id) {
+                if let Some(workspace) = self.workspaces.get_mut(&account.id) {
+                    for note in &mut workspace.notifications {
+                        note.unread = false;
+                    }
+                }
+                continue;
+            }
+            self.worker
+                .send(Command::MarkAllNotificationsRead { account });
+            live_sent += 1;
+        }
+        if live_sent > 0 {
+            self.set_status("Marking all notifications read...", false);
+        } else {
+            self.set_status("All notifications are already read.", false);
+        }
+    }
+
     pub fn adapter_label(&self, kind: &ForgeKind) -> String {
         self.registry
             .get(kind)
@@ -533,6 +563,19 @@ impl JigitApp {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),
                 Event::NotificationMarked { .. } => {}
+                Event::AllNotificationsMarked { account_id, result } => match result {
+                    Ok(()) => {
+                        if let Some(workspace) = self.workspaces.get_mut(&account_id) {
+                            for note in &mut workspace.notifications {
+                                note.unread = false;
+                            }
+                        }
+                        self.set_status("All notifications marked read.", false);
+                    }
+                    Err(err) => {
+                        self.set_status(format!("Failed to mark notifications read: {err}"), true)
+                    }
+                },
                 Event::AccountDeleted {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to remove token: {err}"), true),

@@ -495,6 +495,23 @@ impl ForgeAdapter for GithubAdapter {
         self.cache.clear();
         Ok(())
     }
+
+    async fn mark_all_notifications_read(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!("{}/notifications", self.api_base(&account.host));
+        let payload = json!({ "read": true });
+        send_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
 }
 
 /// Map GitHub's API subject URL to a browsable web URL.

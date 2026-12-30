@@ -536,6 +536,20 @@ impl ForgeAdapter for CodebergAdapter {
         self.cache.clear();
         Ok(())
     }
+
+    async fn mark_all_notifications_read(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<(), ForgeError> {
+        let notifications = self.list_notifications(http, account, token).await?;
+        for notification in notifications.into_iter().filter(|note| note.unread) {
+            self.mark_notification_read(http, account, token, &notification.id)
+                .await?;
+        }
+        Ok(())
+    }
 }
 
 fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue {

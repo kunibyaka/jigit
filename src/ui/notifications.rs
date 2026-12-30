@@ -164,13 +164,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .button(RichText::new(label).small().color(p.brand_strong))
                 .clicked()
             {
-                let ids: Vec<(String, String)> = notes
-                    .iter()
-                    .filter(|n| n.unread)
-                    .map(|n| (n.account_id.clone(), n.id.clone()))
-                    .collect();
-                for (account_id, id) in ids {
-                    app.mark_notification_read(&account_id, &id);
+                if has_custom_filter {
+                    let ids: Vec<(String, String)> = notes
+                        .iter()
+                        .filter(|n| n.unread)
+                        .map(|n| (n.account_id.clone(), n.id.clone()))
+                        .collect();
+                    for (account_id, id) in ids {
+                        app.mark_notification_read(&account_id, &id);
+                    }
+                } else {
+                    app.mark_all_notifications_read();
                 }
             }
         });

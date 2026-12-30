@@ -148,6 +148,7 @@ requests.
 - [x] Pull request merge with merge-commit, squash, and rebase methods
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
+- [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 
 ## License

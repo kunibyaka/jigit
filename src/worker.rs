@@ -110,6 +110,9 @@ pub enum Command {
         account: Account,
         notification_id: String,
     },
+    MarkAllNotificationsRead {
+        account: Account,
+    },
     DeleteAccount {
         account_id: String,
     },
@@ -174,6 +177,10 @@ pub enum Event {
     NotificationMarked {
         account_id: String,
         notification_id: String,
+        result: Result<(), String>,
+    },
+    AllNotificationsMarked {
+        account_id: String,
         result: Result<(), String>,
     },
     AccountDeleted {
@@ -616,6 +623,20 @@ async fn handle_command(
             Event::NotificationMarked {
                 account_id: account.id,
                 notification_id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::MarkAllNotificationsRead { account } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .mark_all_notifications_read(http, &account, &token)
+                    .await
+            }
+            .await;
+            Event::AllNotificationsMarked {
+                account_id: account.id,
                 result: result.map_err(|e| e.to_string()),
             }
         }

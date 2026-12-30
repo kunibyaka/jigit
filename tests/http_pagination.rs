@@ -3,6 +3,7 @@
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
 use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate, MergeMethod};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -742,4 +743,55 @@ async fn forgejo_merges_pull_request_and_refreshes_state() {
         .await
         .unwrap();
     assert_eq!(pull.state, ItemState::Merged);
+}
+
+#[tokio::test]
+async fn github_marks_all_notifications_read_in_one_request() {
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let calls_for_handler = Arc::clone(&calls);
+    let base = serve(move |request| {
+        calls_for_handler.lock().unwrap().push(request);
+        "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_string()
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-bulk");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    adapter
+        .mark_all_notifications_read(&http, &account, "token")
+        .await
+        .unwrap();
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].starts_with("PUT /api/v3/notifications"));
+}
+
+#[tokio::test]
+async fn forgejo_marks_only_unread_notifications() {
+    let patches = Arc::new(AtomicU32::new(0));
+    let patches_for_handler = Arc::clone(&patches);
+    let base = serve(move |request| {
+        if request.starts_with("GET /api/v1/notifications") {
+            json_response(
+                r#"[{"id":1,"unread":true,"updated_at":null,"subject":null,"repository":null},{"id":2,"unread":false,"updated_at":null,"subject":null,"repository":null}]"#,
+                "",
+            )
+        } else if request.starts_with("PATCH /api/v1/notifications/threads/1") {
+            patches_for_handler.fetch_add(1, Ordering::SeqCst);
+            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_string()
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-bulk");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    adapter
+        .mark_all_notifications_read(&http, &account, "token")
+        .await
+        .unwrap();
+    assert_eq!(patches.load(Ordering::SeqCst), 1);
 }
