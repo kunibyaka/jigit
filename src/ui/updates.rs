@@ -5,6 +5,7 @@ use super::widgets::{badge, card, clickable_name, clickable_name_sized, forge_do
 use crate::i18n::tr;
 use crate::model::{ForgeKind, RepoCommit, RepoUpstream};
 use crate::theme::{Palette, subtle_button};
+use crate::tr_fmt;
 use chrono::{DateTime, Utc};
 use egui::RichText;
 
@@ -20,10 +21,10 @@ pub enum UpdateSort {
 impl UpdateSort {
     fn label(self) -> &'static str {
         match self {
-            Self::Updated => "Recently updated",
-            Self::Name => "Name (A-Z)",
-            Self::Stars => "Most stars",
-            Self::Forks => "Most forks",
+            Self::Updated => tr("Recently updated"),
+            Self::Name => tr("Name (A-Z)"),
+            Self::Stars => tr("Most stars"),
+            Self::Forks => tr("Most forks"),
         }
     }
 }
@@ -143,7 +144,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .any(|row| row.error.is_some() || row.latest_commit_error.is_some());
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(format!("{} tracked repositories", rows.len()))
+            RichText::new(tr_fmt!("{} tracked repositories", rows.len()))
                 .small()
                 .color(p.muted),
         );
@@ -231,7 +232,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                 badge(
                                     ui,
                                     p,
-                                    &format!("fork of {}", upstream.full_name),
+                                    &tr_fmt!("fork of {}", upstream.full_name),
                                     p.canvas,
                                     p.muted,
                                 );
@@ -242,13 +243,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             if let Some(commit) = &row.latest_commit {
                                 let short: String = commit.sha.chars().take(7).collect();
                                 badge(ui, p, &short, p.canvas, p.muted);
-                                let tooltip = format!(
+                                let tooltip = tr_fmt!(
                                     "{}\n{} · {}{}",
                                     commit.message,
                                     commit.author,
                                     commit
                                         .date
-                                        .map(|date| format!(
+                                        .map(|date| tr_fmt!(
                                             " · {}",
                                             date.format("%Y-%m-%d %H:%M UTC")
                                         ))
@@ -354,23 +355,23 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     });
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("{} stars", row.stars))
+                            RichText::new(tr_fmt!("{} stars", row.stars))
                                 .small()
                                 .color(p.muted),
                         );
                         ui.label(
-                            RichText::new(format!("· {} forks", row.forks))
+                            RichText::new(tr_fmt!("· {} forks", row.forks))
                                 .small()
                                 .color(p.muted),
                         );
                         ui.label(
-                            RichText::new(format!("· {} issues", row.open_issues))
+                            RichText::new(tr_fmt!("· {} issues", row.open_issues))
                                 .small()
                                 .color(p.muted),
                         );
                         if let Some(language) = &row.language {
                             ui.label(
-                                RichText::new(format!("· {language}"))
+                                RichText::new(tr_fmt!("· {}", language))
                                     .small()
                                     .color(p.muted),
                             );

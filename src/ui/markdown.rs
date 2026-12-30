@@ -9,6 +9,7 @@ use super::JigitApp;
 use crate::i18n::tr;
 use crate::model::ForgeKind;
 use crate::theme::Palette;
+use crate::tr_fmt;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Ui};
 use pulldown_cmark::{
@@ -57,9 +58,9 @@ impl LinkTarget {
                 if path.is_empty() {
                     Some("Open repository files in Jigit".to_owned())
                 } else if matches!(kind, RepoLinkKind::Directory) {
-                    Some(format!("Open directory {path} in Jigit"))
+                    Some(tr_fmt!("Open directory {} in Jigit", path))
                 } else {
-                    Some(format!("Open {path} in Jigit"))
+                    Some(tr_fmt!("Open {} in Jigit", path))
                 }
             }
             Self::None => None,
@@ -139,7 +140,7 @@ fn resolve_url(dest: &str, base_url: Option<&str>) -> String {
     {
         dest.to_owned()
     } else if let Some(base) = base_url {
-        format!(
+        tr_fmt!(
             "{}/{}",
             base.trim_end_matches('/'),
             dest.trim_start_matches("./").trim_start_matches('/')
@@ -173,7 +174,7 @@ fn split_branch_and_path(tail: &str, current_branch: &str) -> Option<(String, St
     if tail == current_branch {
         return Some((current_branch.to_owned(), String::new()));
     }
-    let prefix = format!("{current_branch}/");
+    let prefix = tr_fmt!("{}/", current_branch);
     if let Some(path) = tail.strip_prefix(&prefix) {
         return Some((current_branch.to_owned(), path.to_owned()));
     }
@@ -184,7 +185,7 @@ fn split_branch_and_path(tail: &str, current_branch: &str) -> Option<(String, St
 fn parse_absolute_repo_link(dest: &str, repo: &RepoLinkContext) -> Option<LinkTarget> {
     let clean = strip_query_and_fragment(dest);
     let base = repo.web_base.trim_end_matches('/');
-    let repo_prefix = format!("{base}/{}/", repo.full_name);
+    let repo_prefix = tr_fmt!("{base}/{}/", repo.full_name);
     if let Some(after) = clean.strip_prefix(&repo_prefix) {
         let after = after.trim_start_matches('/');
         let (branch, path, kind) = if repo.forge == ForgeKind::GITHUB {
@@ -204,7 +205,7 @@ fn parse_absolute_repo_link(dest: &str, repo: &RepoLinkContext) -> Option<LinkTa
             }
             let tail = parts.next()?;
             if let Some(path) = parts.next() {
-                let candidate = format!("{tail}/{path}");
+                let candidate = tr_fmt!("{}/{}", tail, path);
                 let (branch, path) = split_branch_and_path(&candidate, &repo.branch)?;
                 let kind = if mode == "raw" {
                     RepoLinkKind::File
@@ -226,7 +227,7 @@ fn parse_absolute_repo_link(dest: &str, repo: &RepoLinkContext) -> Option<LinkTa
         return Some(LinkTarget::Repo { branch, path, kind });
     }
     if let Some(rest) = clean.strip_prefix("https://raw.githubusercontent.com/") {
-        let prefix = format!("{}/", repo.full_name);
+        let prefix = tr_fmt!("{}/", repo.full_name);
         if let Some(after) = rest.strip_prefix(&prefix) {
             let (branch, path) = split_branch_and_path(after, &repo.branch)?;
             let path = normalize_repo_path(&path).unwrap_or_default();
@@ -262,7 +263,7 @@ fn resolve_link_target(
             } else if repo.base_dir.is_empty() {
                 clean.to_owned()
             } else {
-                format!("{}/{}", repo.base_dir.trim_matches('/'), clean)
+                tr_fmt!("{}/{}", repo.base_dir.trim_matches('/'), clean)
             };
             if let Some(path) = normalize_repo_path(&relative) {
                 return LinkTarget::Repo {
@@ -673,7 +674,7 @@ fn collect_inline(
                     job,
                     links,
                     char_count,
-                    &format!("[{label}]"),
+                    &tr_fmt!("[{}]", label),
                     inline_format(p, style, false),
                     None,
                 );
@@ -818,7 +819,7 @@ fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImag
         let response = if alt.is_empty() {
             response.on_hover_text(target_hint)
         } else {
-            response.on_hover_text(format!("{alt}\n{target_hint}"))
+            response.on_hover_text(tr_fmt!("{}\n{}", alt, target_hint))
         };
         if response.clicked() {
             open_link_target(app, target);
@@ -828,7 +829,7 @@ fn render_image(app: &mut JigitApp, ui: &mut Ui, p: &Palette, image: &InlineImag
         let label = match (alt.is_empty(), loading) {
             (true, true) => "loading image…".to_owned(),
             (true, false) => "image".to_owned(),
-            (false, true) => format!("loading {alt}…"),
+            (false, true) => tr_fmt!("loading {}…", alt),
             (false, false) => alt.clone(),
         };
         if ui
@@ -1297,7 +1298,7 @@ fn render_list(
         if let Event::Start(Tag::Item) = &events[index] {
             let end = matching_end(events, index);
             let marker = if start.is_some() {
-                format!("{number}.")
+                tr_fmt!("{}.", number)
             } else {
                 "-".to_owned()
             };

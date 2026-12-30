@@ -4,6 +4,7 @@ use super::JigitApp;
 use crate::imaging::DecodedImage;
 use crate::model::ForgeKind;
 use crate::theme::Palette;
+use crate::tr_fmt;
 use crate::worker::Command;
 use egui::{ColorImage, CornerRadius, TextureHandle, TextureOptions};
 use std::collections::{HashMap, VecDeque};
@@ -208,8 +209,11 @@ impl JigitApp {
                     [decoded.width, decoded.height],
                     &decoded.rgba,
                 );
-                let texture =
-                    ctx.load_texture(format!("image:{url}"), color_image, TextureOptions::LINEAR);
+                let texture = ctx.load_texture(
+                    tr_fmt!("image:{}", url),
+                    color_image,
+                    TextureOptions::LINEAR,
+                );
                 let bytes = texture.byte_size();
                 ImageEntry::Ready { texture, bytes }
             }
@@ -315,7 +319,7 @@ mod tests {
         let mut cache = AvatarCache::default();
         let initial_frame = cache.frame;
         for index in 0..cache.max_entries {
-            let url = format!("https://example.test/{index}.png");
+            let url = tr_fmt!("https://example.test/{}.png", index);
             cache.entries.insert(
                 url.clone(),
                 CachedImage {
@@ -348,7 +352,7 @@ mod tests {
     fn runtime_limits_evict_stale_entries_but_keep_current_frame() {
         let mut cache = AvatarCache::with_limits(12, 1024 * 1024);
         for index in 0..12 {
-            let url = format!("https://example.test/{index}.png");
+            let url = tr_fmt!("https://example.test/{}.png", index);
             let frame = cache.frame;
             cache.entries.insert(
                 url.clone(),
@@ -361,7 +365,7 @@ mod tests {
         }
         cache.begin_frame();
         for index in 0..12 {
-            cache.touch(&format!("https://example.test/{index}.png"));
+            cache.touch(&tr_fmt!("https://example.test/{}.png", index));
         }
         cache.set_limits(8, 1024 * 1024);
         // Entries used in the current frame survive lowering the cap until

@@ -6,6 +6,7 @@ use crate::demo;
 use crate::i18n::tr;
 use crate::model::{Account, ActivityDay, UserOverview};
 use crate::theme::{Palette, subtle_button};
+use crate::tr_fmt;
 use crate::worker::user_key;
 use chrono::NaiveDate;
 use egui::{RichText, Vec2};
@@ -89,15 +90,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| account.label());
             ui.label(
-                RichText::new(format!("Oh, hi {display_name}"))
+                RichText::new(tr_fmt!("Oh, hi {}", display_name))
                     .size(28.0)
                     .strong()
                     .color(p.text),
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!(
-                    "Welcome to your {} workspace on {}. Use the tabs on the left to browse repositories, follow issues and pull requests, and triage notifications.",
+                RichText::new(tr_fmt!("Welcome to your {} workspace on {}. Use the tabs on the left to browse repositories, follow issues and pull requests, and triage notifications.",
                     account.forge, account.host
                 ))
                 .color(p.muted),
@@ -114,7 +114,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.add_space(12.0);
             }
             if let Some(error) = &error {
-                status_line(ui, p, &format!("Could not load profile: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load profile: {}", error), true);
                 ui.add_space(8.0);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_dashboard_profile();
@@ -165,7 +165,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     ui,
                     p,
                     "Repositories",
-                    Some(&format!("{} loaded", repos.len())),
+                    Some(&tr_fmt!("{} loaded", repos.len())),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(subtle_button(p, tr("Browse all"))).clicked() {
@@ -211,7 +211,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             link_button(ui, p, tr("Open on forge"), &repo.html_url);
                             ui.label(
-                                RichText::new(format!("{} stars", repo.stars))
+                                RichText::new(tr_fmt!("{} stars", repo.stars))
                                     .small()
                                     .color(p.muted),
                             );
@@ -263,7 +263,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .color(p.text),
     );
     ui.label(
-        RichText::new(format!(
+        RichText::new(tr_fmt!(
             "All accounts · {} connected · {} loaded repositories",
             accounts.len(),
             repos.len()
@@ -344,7 +344,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui,
         p,
         "Repositories",
-        Some(&format!("{} across all accounts", repos.len())),
+        Some(&tr_fmt!("{} across all accounts", repos.len())),
     );
     ui.add_space(6.0);
     card(ui, p, |ui| {
@@ -384,7 +384,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                     link_button(ui, p, tr("Open on forge"), &repo.html_url);
                     ui.label(
-                        RichText::new(format!("{} stars", repo.stars))
+                        RichText::new(tr_fmt!("{} stars", repo.stars))
                             .small()
                             .color(p.muted),
                     );
@@ -471,12 +471,12 @@ fn account_summary_card(
                         .unwrap_or_else(|| account.label());
                     ui.label(RichText::new(name).size(16.0).strong().color(p.text));
                     ui.label(
-                        RichText::new(format!("@{} · {}", account.username, account.forge))
+                        RichText::new(tr_fmt!("@{} · {}", account.username, account.forge))
                             .small()
                             .color(p.muted),
                     );
                     let details = if let Some(overview) = overview {
-                        format!(
+                        tr_fmt!(
                             "{} repos · {} followers · {} following",
                             overview.profile.public_repos,
                             overview.profile.followers,
@@ -576,7 +576,7 @@ fn profile_card(
                             let line_width = 150.0;
                             ui.add_space(((ui.available_width() - line_width) / 2.0).max(0.0));
                             ui.label(
-                                RichText::new(format!("@{}", account.username)).color(p.muted),
+                                RichText::new(tr_fmt!("@{}", account.username)).color(p.muted),
                             );
                             ui.label(RichText::new(tr("·")).color(p.muted));
                             ui.label(RichText::new(account.forge.as_str()).color(p.muted));
@@ -595,19 +595,19 @@ fn profile_card(
                     if let Some(profile) = profile {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                RichText::new(format!("{} followers", profile.followers))
+                                RichText::new(tr_fmt!("{} followers", profile.followers))
                                     .small()
                                     .color(p.muted),
                             );
                             ui.label(RichText::new(tr("·")).small().color(p.muted));
                             ui.label(
-                                RichText::new(format!("{} following", profile.following))
+                                RichText::new(tr_fmt!("{} following", profile.following))
                                     .small()
                                     .color(p.muted),
                             );
                             ui.label(RichText::new(tr("·")).small().color(p.muted));
                             ui.label(
-                                RichText::new(format!("{} repositories", profile.public_repos))
+                                RichText::new(tr_fmt!("{} repositories", profile.public_repos))
                                     .small()
                                     .color(p.muted),
                             );
@@ -616,14 +616,14 @@ fn profile_card(
                         link_button(ui, p, tr("Open profile on forge"), &profile.html_url);
                         if let Some(created) = profile.created_at {
                             ui.label(
-                                RichText::new(format!("Joined {}", created.format("%b %d, %Y")))
+                                RichText::new(tr_fmt!("Joined {}", created.format("%b %d, %Y")))
                                     .small()
                                     .color(p.muted),
                             );
                         }
                     } else {
                         ui.label(
-                            RichText::new(format!("Host: {}", account.host))
+                            RichText::new(tr_fmt!("Host: {}", account.host))
                                 .small()
                                 .color(p.muted),
                         );

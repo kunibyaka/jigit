@@ -2,6 +2,7 @@
 
 use crate::model::{ForgeKind, ItemState, SubjectType};
 use crate::theme::{Palette, card_frame};
+use crate::tr_fmt;
 use egui::{Color32, RichText, Sense, Stroke, Vec2};
 
 /// Jigit's own geometric mountain mark (not the Codeberg logo).
@@ -186,7 +187,7 @@ pub fn state_badge(ui: &mut egui::Ui, p: &Palette, state: ItemState) {
         ItemState::Merged => (p.brand_soft, p.brand_strong),
         ItemState::Draft => (p.gold_soft, p.warning),
     };
-    badge(ui, p, state.as_str(), bg, fg);
+    badge(ui, p, crate::i18n::tr(state.as_str()), bg, fg);
 }
 
 pub fn subject_badge(ui: &mut egui::Ui, p: &Palette, kind: SubjectType) {
@@ -198,7 +199,7 @@ pub fn subject_badge(ui: &mut egui::Ui, p: &Palette, kind: SubjectType) {
         SubjectType::Commit => "commit",
         SubjectType::Other => "note",
     };
-    badge(ui, p, label, p.canvas, p.muted);
+    badge(ui, p, crate::i18n::tr(label), p.canvas, p.muted);
 }
 
 pub fn card<R>(ui: &mut egui::Ui, p: &Palette, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -276,7 +277,7 @@ pub fn full_row_button(
     let right = if meta.is_empty() {
         action.to_owned()
     } else {
-        format!("{meta}   {action}")
+        tr_fmt!("{}   {}", meta, action)
     };
     painter.text(
         egui::pos2(rect.right() - 12.0, rect.center().y),

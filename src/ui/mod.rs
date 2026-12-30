@@ -25,6 +25,7 @@ use crate::model::{Account, ForgeCapabilities, ForgeKind, Notification, Repo, Wo
 use crate::shortcuts::{self, ShortcutAction};
 use crate::storage::{AppConfig, TrackedRepo};
 use crate::theme::{self, Palette, ThemeMode};
+use crate::tr_fmt;
 use crate::worker::{Command, Event, Worker};
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
-    format!("{account_id}::{full_name}")
+    tr_fmt!("{}::{}", account_id, full_name)
 }
 
 /// Best-effort desktop notification using the system `notify-send` helper.
@@ -62,18 +63,18 @@ pub enum View {
 impl View {
     fn label(self) -> &'static str {
         match self {
-            Self::Dashboard => "Dashboard",
-            Self::Repositories => "Repositories",
-            Self::Repository => "Repository",
-            Self::Issues => "Issues",
-            Self::PullRequests => "Pull requests",
-            Self::Notifications => "Notifications",
-            Self::LastUpdates => "Last updates",
-            Self::Downloads => "Downloads",
-            Self::Compose => "Create",
-            Self::Accounts => "Accounts",
-            Self::Settings => "Settings",
-            Self::Owner => "Profile",
+            Self::Dashboard => tr("Dashboard"),
+            Self::Repositories => tr("Repositories"),
+            Self::Repository => tr("Repository"),
+            Self::Issues => tr("Issues"),
+            Self::PullRequests => tr("Pull requests"),
+            Self::Notifications => tr("Notifications"),
+            Self::LastUpdates => tr("Last updates"),
+            Self::Downloads => tr("Downloads"),
+            Self::Compose => tr("Create"),
+            Self::Accounts => tr("Accounts"),
+            Self::Settings => tr("Settings"),
+            Self::Owner => tr("Profile"),
         }
     }
 
@@ -161,6 +162,7 @@ pub struct JigitApp {
     pub repo_search: repos::RepoSearchState,
     pub new_repo: repos::NewRepoState,
     pub notification_filter: notifications::NotificationFilter,
+    pub notification_grouped: bool,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
     pub tracked_repo_cache: HashMap<String, Repo>,
@@ -211,6 +213,7 @@ impl JigitApp {
         let repo_sort = repos::RepoSort::from_key(&config.ui.repo_sort);
         let notification_filter =
             notifications::NotificationFilter::from_key(&config.ui.notification_filter);
+        let notification_grouped = config.ui.notification_grouped;
         let notification_forge = config.ui.notification_forge.as_deref().map(ForgeKind::from);
         let search = config.ui.search.clone();
         let mut app = Self {
@@ -237,6 +240,7 @@ impl JigitApp {
             repo_search: repos::RepoSearchState::default(),
             new_repo: repos::NewRepoState::default(),
             notification_filter,
+            notification_grouped,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
             tracked_repo_cache: HashMap::new(),
@@ -377,13 +381,13 @@ impl JigitApp {
             self.latest_commits.remove(&key);
             self.latest_commit_loading.retain(|entry| entry != &key);
             self.latest_commit_errors.remove(&key);
-            self.set_status(format!("Stopped tracking {full_name}."), false);
+            self.set_status(tr_fmt!("Stopped tracking {}.", full_name), false);
         } else {
             self.config.ui.tracked_repos.push(TrackedRepo {
                 account_id: account_id.to_owned(),
                 full_name: full_name.to_owned(),
             });
-            self.set_status(format!("Tracking {full_name}."), false);
+            self.set_status(tr_fmt!("Tracking {}.", full_name), false);
         }
         self.save_config();
     }
@@ -634,7 +638,7 @@ impl JigitApp {
         self.repository_view.clear_caches();
         self.invalidate_combined_cache();
         self.save_config();
-        self.set_status("Offline demo workspace loaded.", false);
+        self.set_status(tr("Offline demo workspace loaded."), false);
     }
 
     pub fn disable_demo(&mut self) {
@@ -646,7 +650,7 @@ impl JigitApp {
         self.dashboard_overviews.clear();
         self.invalidate_combined_cache();
         self.save_config();
-        self.set_status("Demo workspace unloaded.", false);
+        self.set_status(tr("Demo workspace unloaded."), false);
     }
 
     fn load_demo_workspaces(&mut self) {
@@ -665,7 +669,7 @@ impl JigitApp {
 
     pub fn save_config(&mut self) {
         if let Err(err) = self.config.save() {
-            self.set_status(format!("Failed to save config: {err}"), true);
+            self.set_status(tr_fmt!("Failed to save config: {}", err), true);
         }
     }
 
@@ -675,6 +679,7 @@ impl JigitApp {
         self.config.ui.repo_filter = self.repo_filter.as_ref().map(ForgeKind::to_string);
         self.config.ui.repo_sort = self.repo_sort.key().to_owned();
         self.config.ui.notification_filter = self.notification_filter.key().to_owned();
+        self.config.ui.notification_grouped = self.notification_grouped;
         self.config.ui.notification_forge =
             self.notification_forge.as_ref().map(ForgeKind::to_string);
         self.config.ui.search = self.search.clone();
@@ -704,7 +709,7 @@ impl JigitApp {
             refreshed += 1;
         }
         if refreshed > 0 {
-            self.set_status("Refreshing connected accounts...", false);
+            self.set_status(tr("Refreshing connected accounts..."), false);
         }
     }
 
@@ -906,7 +911,7 @@ impl JigitApp {
             .all_accounts()
             .into_iter()
             .find(|account| account.id == selection.account_id)?;
-        Some(format!("{}/{}", account.web_base(), selection.full_name))
+        Some(tr_fmt!("{}/{}", account.web_base(), selection.full_name))
     }
 
     pub fn download_release_asset(
@@ -1021,7 +1026,7 @@ impl JigitApp {
                 expected_digest,
                 speed_limit_bps: self.config.download_speed_limit_kb.saturating_mul(1024) as u64,
             });
-            self.set_status(format!("Downloading {filename}..."), false);
+            self.set_status(tr_fmt!("Downloading {}...", filename), false);
             changed = true;
         }
         if changed {
@@ -1083,7 +1088,7 @@ impl JigitApp {
             entry.speed_bps = 0.0;
             entry.last_bytes = downloaded;
             entry.pause_requested = false;
-            format!("Queued resume for {}...", entry.filename)
+            tr_fmt!("Queued resume for {}...", entry.filename)
         };
         self.set_status(message, false);
         self.pump_download_queue();
@@ -1226,9 +1231,9 @@ impl JigitApp {
         match self.current_repository_url() {
             Some(url) => {
                 ctx.copy_text(url.clone());
-                self.set_status(format!("Repository link copied: {url}"), false);
+                self.set_status(tr_fmt!("Repository link copied: {}", url), false);
             }
-            None => self.set_status("Open a repository to copy its link.", false),
+            None => self.set_status(tr("Open a repository to copy its link."), false),
         }
     }
 
@@ -1267,7 +1272,7 @@ impl JigitApp {
         self.loading.retain(|id| id != account_id);
         self.repository_view.clear_caches();
         self.dashboard_overviews.clear();
-        let key_prefix = format!("{account_id}::");
+        let key_prefix = tr_fmt!("{}::", account_id);
         self.tracked_repo_cache
             .retain(|key, _| !key.starts_with(&key_prefix));
         self.tracked_repo_loading
@@ -1285,7 +1290,7 @@ impl JigitApp {
         self.worker.send(Command::DeleteAccount {
             account_id: account_id.to_owned(),
         });
-        self.set_status("Removing account...", false);
+        self.set_status(tr("Removing account..."), false);
     }
 
     pub fn mark_notification_read(&mut self, account_id: &str, notification_id: &str) {
@@ -1335,9 +1340,9 @@ impl JigitApp {
         }
         self.invalidate_combined_cache();
         if live_sent > 0 {
-            self.set_status("Marking all notifications read...", false);
+            self.set_status(tr("Marking all notifications read..."), false);
         } else {
-            self.set_status("All notifications are already read.", false);
+            self.set_status(tr("All notifications are already read."), false);
         }
     }
 
@@ -1395,7 +1400,7 @@ impl JigitApp {
                                 self.save_config();
                             }
                             self.set_status(
-                                format!("Connected to {} as @{}", account.forge, account.username),
+                                tr_fmt!("Connected to {} as @{}", account.forge, account.username),
                                 false,
                             );
                             self.account_errors.remove(&account.id);
@@ -1407,7 +1412,7 @@ impl JigitApp {
                             } else {
                                 "Verification failed"
                             };
-                            self.set_status(format!("{prefix}: {err}"), true);
+                            self.set_status(tr_fmt!("{}: {}", prefix, err), true);
                         }
                     }
                 }
@@ -1444,12 +1449,12 @@ impl JigitApp {
                             account.oauth_expires_at = None;
                         }
                         self.save_config();
-                        self.set_status(format!("OAuth token refresh failed: {err}"), true);
+                        self.set_status(tr_fmt!("OAuth token refresh failed: {}", err), true);
                     }
                 },
                 Event::DeviceCodeReady(info) => {
                     self.set_status(
-                        format!("Enter code {} at {}", info.user_code, info.verification_uri),
+                        tr_fmt!("Enter code {} at {}", info.user_code, info.verification_uri),
                         false,
                     );
                     let _ = open::that(&info.verification_uri);
@@ -1458,7 +1463,7 @@ impl JigitApp {
                 Event::OAuthUrlReady { url } => {
                     if let Err(err) = open::that(&url) {
                         self.set_status(
-                            format!("Open this URL in your browser: {url} ({err})"),
+                            tr_fmt!("Open this URL in your browser: {} ({})", url, err),
                             true,
                         );
                     } else {
@@ -1497,22 +1502,22 @@ impl JigitApp {
                             if self.config.desktop_notifications
                                 && previous_unread.is_some_and(|old| new_unread > old)
                             {
-                                notify_desktop(&format!("{new_unread} unread notifications"));
+                                notify_desktop(&tr_fmt!("{} unread notifications", new_unread));
                             }
                             match warning {
                                 Some(warning) => self.set_status(
-                                    format!("Synced {repo_count} repositories; {warning}"),
+                                    tr_fmt!("Synced {} repositories; {}", repo_count, warning),
                                     true,
                                 ),
                                 None => self.set_status(
-                                    format!("Synced {repo_count} repositories."),
+                                    tr_fmt!("Synced {} repositories.", repo_count),
                                     false,
                                 ),
                             }
                         }
                         Err(err) => {
                             self.account_errors.insert(account_id, err.clone());
-                            self.set_status(format!("Sync failed: {err}"), true);
+                            self.set_status(tr_fmt!("Sync failed: {}", err), true);
                         }
                     }
                 }
@@ -1607,9 +1612,9 @@ impl JigitApp {
                             .push(compose::CreatedItem::Issue(issue.clone()));
                         self.compose.title.clear();
                         self.compose.body.clear();
-                        self.set_status(format!("Issue #{} created.", issue.number), false);
+                        self.set_status(tr_fmt!("Issue #{} created.", issue.number), false);
                     }
-                    Err(err) => self.set_status(format!("Failed to create issue: {err}"), true),
+                    Err(err) => self.set_status(tr_fmt!("Failed to create issue: {}", err), true),
                 },
                 Event::PullRequestCreated(result) => match result {
                     Ok(pr) => {
@@ -1617,14 +1622,14 @@ impl JigitApp {
                             .push(compose::CreatedItem::PullRequest(pr.clone()));
                         self.compose.title.clear();
                         self.compose.body.clear();
-                        self.set_status(format!("Pull request #{} created.", pr.number), false);
+                        self.set_status(tr_fmt!("Pull request #{} created.", pr.number), false);
                     }
-                    Err(err) => self.set_status(format!("Failed to create PR: {err}"), true),
+                    Err(err) => self.set_status(tr_fmt!("Failed to create PR: {}", err), true),
                 },
                 Event::LocalRepoProbed(result) => {
                     self.compose.probing_local = false;
                     if let Err(err) = &result {
-                        self.set_status(format!("Local git: {err}"), true);
+                        self.set_status(tr_fmt!("Local git: {}", err), true);
                     }
                     self.compose.local_probe = Some(result);
                 }
@@ -1785,7 +1790,7 @@ impl JigitApp {
                                 entry.partial_path = None;
                                 entry.pause_requested = false;
                             }
-                            self.set_status(format!("Saved {filename} to {path}"), false);
+                            self.set_status(tr_fmt!("Saved {} to {}", filename, path), false);
                         }
                         Err(err) => {
                             if let Some(entry) =
@@ -1798,7 +1803,7 @@ impl JigitApp {
                             }
                             if err != "Download cancelled." {
                                 self.set_status(
-                                    format!("Failed to download {filename}: {err}"),
+                                    tr_fmt!("Failed to download {}: {}", filename, err),
                                     true,
                                 );
                             }
@@ -1903,7 +1908,7 @@ impl JigitApp {
                 }
                 Event::NotificationMarked {
                     result: Err(err), ..
-                } => self.set_status(format!("Failed to mark notification read: {err}"), true),
+                } => self.set_status(tr_fmt!("Failed to mark notification read: {}", err), true),
                 Event::NotificationMarked { .. } => {}
                 Event::AllNotificationsMarked { account_id, result } => match result {
                     Ok(()) => {
@@ -1913,17 +1918,17 @@ impl JigitApp {
                             }
                         }
                         self.invalidate_combined_cache();
-                        self.set_status("All notifications marked read.", false);
+                        self.set_status(tr("All notifications marked read."), false);
                     }
                     Err(err) => {
-                        self.set_status(format!("Failed to mark notifications read: {err}"), true)
+                        self.set_status(tr_fmt!("Failed to mark notifications read: {}", err), true)
                     }
                 },
                 Event::AccountDeleted {
                     result: Err(err), ..
-                } => self.set_status(format!("Failed to remove token: {err}"), true),
+                } => self.set_status(tr_fmt!("Failed to remove token: {}", err), true),
                 Event::AccountDeleted { .. } => {
-                    self.set_status("Account removed.", false);
+                    self.set_status(tr("Account removed."), false);
                 }
             }
             self.pump_download_queue();
@@ -2407,7 +2412,7 @@ fn account_row(
     painter.text(
         egui::pos2(text_x, rect.center().y + 7.0),
         egui::Align2::LEFT_CENTER,
-        format!("@{} · {}", account.username, account.host),
+        tr_fmt!("@{} · {}", account.username, account.host),
         egui::FontId::proportional(10.0),
         sub_color,
     );
@@ -2426,7 +2431,7 @@ fn account_row(
         status,
     );
     let response = response
-        .on_hover_text(format!(
+        .on_hover_text(tr_fmt!(
             "{} · @{} on {}",
             account.label(),
             account.username,
@@ -2505,7 +2510,7 @@ fn nav_item(
     let response = if hint.is_empty() {
         response
     } else {
-        response.on_hover_text(format!("{label} ({hint})"))
+        response.on_hover_text(tr_fmt!("{} ({})", label, hint))
     };
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
@@ -2520,10 +2525,10 @@ pub fn relative_time(dt: DateTime<Utc>) -> String {
     if minutes < 1 {
         "just now".into()
     } else if minutes < 60 {
-        format!("{minutes}m ago")
+        tr_fmt!("{}m ago", minutes)
     } else if elapsed.num_hours() < 24 {
-        format!("{}h ago", elapsed.num_hours())
+        tr_fmt!("{}h ago", elapsed.num_hours())
     } else {
-        format!("{}d ago", elapsed.num_days())
+        tr_fmt!("{}d ago", elapsed.num_days())
     }
 }

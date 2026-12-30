@@ -54,6 +54,1282 @@ pub fn tr(text: &str) -> &str {
     text
 }
 
+/// Format macro whose template can be localized. Generated arms translate
+/// known templates; everything else falls back to `format!`.
+#[macro_export]
+macro_rules! tr_fmt {
+    ("{} unread" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} непрочитанных" $(, $args)*)
+        } else {
+            format!("{} unread" $(, $args)*)
+        }
+    };
+    ("Showing the first {} of {} lines. Open on forge to see the whole file." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показаны первые {} из {} строк. Откройте на forge, чтобы увидеть файл целиком." $(, $args)*)
+        } else {
+            format!("Showing the first {} of {} lines. Open on forge to see the whole file." $(, $args)*)
+        }
+    };
+    ("Could not load more {}: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить ещё {}: {}" $(, $args)*)
+        } else {
+            format!("Could not load more {}: {}" $(, $args)*)
+        }
+    };
+    ("Diff truncated: showing the first {} of {} lines. Open on forge to see the rest." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Diff обрезан: показаны первые {} из {} строк. Откройте на forge, чтобы увидеть остальное." $(, $args)*)
+        } else {
+            format!("Diff truncated: showing the first {} of {} lines. Open on forge to see the rest." $(, $args)*)
+        }
+    };
+    ("Checks · {}/{} passing" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверки · {}/{} успешно" $(, $args)*)
+        } else {
+            format!("Checks · {}/{} passing" $(, $args)*)
+        }
+    };
+    ("Review threads · {} unresolved of {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ветки ревью · {} не решено из {}" $(, $args)*)
+        } else {
+            format!("Review threads · {} unresolved of {}" $(, $args)*)
+        }
+    };
+    ("{}: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}: {}" $(, $args)*)
+        } else {
+            format!("{}: {}" $(, $args)*)
+        }
+    };
+    ("loading {}…" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("загрузка {}…" $(, $args)*)
+        } else {
+            format!("loading {}…" $(, $args)*)
+        }
+    };
+    ("{} is now {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} теперь {}." $(, $args)*)
+        } else {
+            format!("{} is now {}." $(, $args)*)
+        }
+    };
+    ("{} is already assigned to {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} уже назначено на {}." $(, $args)*)
+        } else {
+            format!("{} is already assigned to {}." $(, $args)*)
+        }
+    };
+    (" · {} paused" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!(" · {} на паузе" $(, $args)*)
+        } else {
+            format!(" · {} paused" $(, $args)*)
+        }
+    };
+    (" · {} queued" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!(" · {} в очереди" $(, $args)*)
+        } else {
+            format!(" · {} queued" $(, $args)*)
+        }
+    };
+    ("#{} {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("#{} {}" $(, $args)*)
+        } else {
+            format!("#{} {}" $(, $args)*)
+        }
+    };
+    ("+{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("+{}" $(, $args)*)
+        } else {
+            format!("+{}" $(, $args)*)
+        }
+    };
+    ("-{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("-{}" $(, $args)*)
+        } else {
+            format!("-{}" $(, $args)*)
+        }
+    };
+    ("@{} · {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("@{} · {}" $(, $args)*)
+        } else {
+            format!("@{} · {}" $(, $args)*)
+        }
+    };
+    ("Activity timeline unavailable: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Хронология недоступна: {}" $(, $args)*)
+        } else {
+            format!("Activity timeline unavailable: {}" $(, $args)*)
+        }
+    };
+    ("All accounts · {} connected · {} loaded repositories" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Все аккаунты · подключено {} · загружено {} репозиториев" $(, $args)*)
+        } else {
+            format!("All accounts · {} connected · {} loaded repositories" $(, $args)*)
+        }
+    };
+    ("All {} commits loaded." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загружены все {} коммитов." $(, $args)*)
+        } else {
+            format!("All {} commits loaded." $(, $args)*)
+        }
+    };
+    ("Checks unavailable: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверки недоступны: {}" $(, $args)*)
+        } else {
+            format!("Checks unavailable: {}" $(, $args)*)
+        }
+    };
+    ("Comments ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Комментарии ({})" $(, $args)*)
+        } else {
+            format!("Comments ({})" $(, $args)*)
+        }
+    };
+    ("Commits ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Коммиты ({})" $(, $args)*)
+        } else {
+            format!("Commits ({})" $(, $args)*)
+        }
+    };
+    ("Connect an account for {} to open {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Подключите аккаунт для {}, чтобы открыть {}." $(, $args)*)
+        } else {
+            format!("Connect an account for {} to open {}." $(, $args)*)
+        }
+    };
+    ("Connected to {} as @{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Подключено к {} как @{}" $(, $args)*)
+        } else {
+            format!("Connected to {} as @{}" $(, $args)*)
+        }
+    };
+    ("Copy repository link ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Копировать ссылку на репозиторий ({})" $(, $args)*)
+        } else {
+            format!("Copy repository link ({})" $(, $args)*)
+        }
+    };
+    ("Could not create repository: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось создать репозиторий: {}" $(, $args)*)
+        } else {
+            format!("Could not create repository: {}" $(, $args)*)
+        }
+    };
+    ("Could not delete repository: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось удалить репозиторий: {}" $(, $args)*)
+        } else {
+            format!("Could not delete repository: {}" $(, $args)*)
+        }
+    };
+    ("Could not fork repository: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось сделать форк: {}" $(, $args)*)
+        } else {
+            format!("Could not fork repository: {}" $(, $args)*)
+        }
+    };
+    ("Could not load assignees: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить исполнителей: {}" $(, $args)*)
+        } else {
+            format!("Could not load assignees: {}" $(, $args)*)
+        }
+    };
+    ("Could not load changed files: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить изменённые файлы: {}" $(, $args)*)
+        } else {
+            format!("Could not load changed files: {}" $(, $args)*)
+        }
+    };
+    ("Could not load comments: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить комментарии: {}" $(, $args)*)
+        } else {
+            format!("Could not load comments: {}" $(, $args)*)
+        }
+    };
+    ("Could not load commit: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить коммит: {}" $(, $args)*)
+        } else {
+            format!("Could not load commit: {}" $(, $args)*)
+        }
+    };
+    ("Could not load commits: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить коммиты: {}" $(, $args)*)
+        } else {
+            format!("Could not load commits: {}" $(, $args)*)
+        }
+    };
+    ("Could not load file: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить файл: {}" $(, $args)*)
+        } else {
+            format!("Could not load file: {}" $(, $args)*)
+        }
+    };
+    ("Could not load history: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить историю: {}" $(, $args)*)
+        } else {
+            format!("Could not load history: {}" $(, $args)*)
+        }
+    };
+    ("Could not load image: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить изображение: {}" $(, $args)*)
+        } else {
+            format!("Could not load image: {}" $(, $args)*)
+        }
+    };
+    ("Could not load issues: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить issues: {}" $(, $args)*)
+        } else {
+            format!("Could not load issues: {}" $(, $args)*)
+        }
+    };
+    ("Could not load items: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить элементы: {}" $(, $args)*)
+        } else {
+            format!("Could not load items: {}" $(, $args)*)
+        }
+    };
+    ("Could not load labels: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить метки: {}" $(, $args)*)
+        } else {
+            format!("Could not load labels: {}" $(, $args)*)
+        }
+    };
+    ("Could not load milestones: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить вехи: {}" $(, $args)*)
+        } else {
+            format!("Could not load milestones: {}" $(, $args)*)
+        }
+    };
+    ("Could not load more issues: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить ещё issues: {}" $(, $args)*)
+        } else {
+            format!("Could not load more issues: {}" $(, $args)*)
+        }
+    };
+    ("Could not load more pull requests: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить ещё pull requests: {}" $(, $args)*)
+        } else {
+            format!("Could not load more pull requests: {}" $(, $args)*)
+        }
+    };
+    ("Could not load profile: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить профиль: {}" $(, $args)*)
+        } else {
+            format!("Could not load profile: {}" $(, $args)*)
+        }
+    };
+    ("Could not load pull request commits: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить коммиты pull request: {}" $(, $args)*)
+        } else {
+            format!("Could not load pull request commits: {}" $(, $args)*)
+        }
+    };
+    ("Could not load pull requests: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить pull requests: {}" $(, $args)*)
+        } else {
+            format!("Could not load pull requests: {}" $(, $args)*)
+        }
+    };
+    ("Could not load releases: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить релизы: {}" $(, $args)*)
+        } else {
+            format!("Could not load releases: {}" $(, $args)*)
+        }
+    };
+    ("Could not load repository: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить репозиторий: {}" $(, $args)*)
+        } else {
+            format!("Could not load repository: {}" $(, $args)*)
+        }
+    };
+    ("Could not load reviews: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить ревью: {}" $(, $args)*)
+        } else {
+            format!("Could not load reviews: {}" $(, $args)*)
+        }
+    };
+    ("Could not update review thread: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить ветку ревью: {}" $(, $args)*)
+        } else {
+            format!("Could not update review thread: {}" $(, $args)*)
+        }
+    };
+    ("Could not update star: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось изменить звезду: {}" $(, $args)*)
+        } else {
+            format!("Could not update star: {}" $(, $args)*)
+        }
+    };
+    ("Could not update watch: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось изменить подписку: {}" $(, $args)*)
+        } else {
+            format!("Could not update watch: {}" $(, $args)*)
+        }
+    };
+    ("Created repository {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Репозиторий {} создан." $(, $args)*)
+        } else {
+            format!("Created repository {}." $(, $args)*)
+        }
+    };
+    ("Creating repository {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Создание репозитория {}..." $(, $args)*)
+        } else {
+            format!("Creating repository {}..." $(, $args)*)
+        }
+    };
+    ("Default branch: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ветка по умолчанию: {}" $(, $args)*)
+        } else {
+            format!("Default branch: {}" $(, $args)*)
+        }
+    };
+    ("Demo profile for @{}. Click a repository below to open it in Jigit." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Демо-профиль @{}. Нажмите на репозиторий ниже, чтобы открыть его в Jigit." $(, $args)*)
+        } else {
+            format!("Demo profile for @{}. Click a repository below to open it in Jigit." $(, $args)*)
+        }
+    };
+    ("Download failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка загрузки: {}" $(, $args)*)
+        } else {
+            format!("Download failed: {}" $(, $args)*)
+        }
+    };
+    ("Downloading {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загрузка {}..." $(, $args)*)
+        } else {
+            format!("Downloading {}..." $(, $args)*)
+        }
+    };
+    ("Enter code {} at {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Введите код {} на {}" $(, $args)*)
+        } else {
+            format!("Enter code {} at {}" $(, $args)*)
+        }
+    };
+    ("Failed to create PR: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось создать PR: {}" $(, $args)*)
+        } else {
+            format!("Failed to create PR: {}" $(, $args)*)
+        }
+    };
+    ("Failed to create issue: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось создать issue: {}" $(, $args)*)
+        } else {
+            format!("Failed to create issue: {}" $(, $args)*)
+        }
+    };
+    ("Failed to download {}: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось скачать {}: {}" $(, $args)*)
+        } else {
+            format!("Failed to download {}: {}" $(, $args)*)
+        }
+    };
+    ("Failed to mark notification read: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось отметить уведомление прочитанным: {}" $(, $args)*)
+        } else {
+            format!("Failed to mark notification read: {}" $(, $args)*)
+        }
+    };
+    ("Failed to mark notifications read: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось отметить уведомления прочитанными: {}" $(, $args)*)
+        } else {
+            format!("Failed to mark notifications read: {}" $(, $args)*)
+        }
+    };
+    ("Failed to merge pull request: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось слить pull request: {}" $(, $args)*)
+        } else {
+            format!("Failed to merge pull request: {}" $(, $args)*)
+        }
+    };
+    ("Failed to post comment: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось отправить комментарий: {}" $(, $args)*)
+        } else {
+            format!("Failed to post comment: {}" $(, $args)*)
+        }
+    };
+    ("Failed to remove token: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось удалить токен: {}" $(, $args)*)
+        } else {
+            format!("Failed to remove token: {}" $(, $args)*)
+        }
+    };
+    ("Failed to save config: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось сохранить конфигурацию: {}" $(, $args)*)
+        } else {
+            format!("Failed to save config: {}" $(, $args)*)
+        }
+    };
+    ("Failed to submit review: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось отправить ревью: {}" $(, $args)*)
+        } else {
+            format!("Failed to submit review: {}" $(, $args)*)
+        }
+    };
+    ("Failed to update assignees: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить исполнителей: {}" $(, $args)*)
+        } else {
+            format!("Failed to update assignees: {}" $(, $args)*)
+        }
+    };
+    ("Failed to update issue: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить issue: {}" $(, $args)*)
+        } else {
+            format!("Failed to update issue: {}" $(, $args)*)
+        }
+    };
+    ("Failed to update labels: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить метки: {}" $(, $args)*)
+        } else {
+            format!("Failed to update labels: {}" $(, $args)*)
+        }
+    };
+    ("Failed to update milestone: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить веху: {}" $(, $args)*)
+        } else {
+            format!("Failed to update milestone: {}" $(, $args)*)
+        }
+    };
+    ("Failed to update pull request: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить pull request: {}" $(, $args)*)
+        } else {
+            format!("Failed to update pull request: {}" $(, $args)*)
+        }
+    };
+    ("Forked {} to {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Форк {} создан: {}." $(, $args)*)
+        } else {
+            format!("Forked {} to {}." $(, $args)*)
+        }
+    };
+    ("Found {} public repositories on connected forges." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Найдено {} публичных репозиториев на подключённых forge." $(, $args)*)
+        } else {
+            format!("Found {} public repositories on connected forges." $(, $args)*)
+        }
+    };
+    ("Host: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Хост: {}" $(, $args)*)
+        } else {
+            format!("Host: {}" $(, $args)*)
+        }
+    };
+    ("Issue #{} created." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Issue #{} создан." $(, $args)*)
+        } else {
+            format!("Issue #{} created." $(, $args)*)
+        }
+    };
+    ("Issues ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Issues ({})" $(, $args)*)
+        } else {
+            format!("Issues ({})" $(, $args)*)
+        }
+    };
+    ("Joined {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Присоединился {}" $(, $args)*)
+        } else {
+            format!("Joined {}" $(, $args)*)
+        }
+    };
+    ("Loading items for {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загрузка элементов для {}..." $(, $args)*)
+        } else {
+            format!("Loading items for {}..." $(, $args)*)
+        }
+    };
+    ("Loading more {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загрузка {}..." $(, $args)*)
+        } else {
+            format!("Loading more {}..." $(, $args)*)
+        }
+    };
+    ("Loading repositories for {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загрузка репозиториев для {}..." $(, $args)*)
+        } else {
+            format!("Loading repositories for {}..." $(, $args)*)
+        }
+    };
+    ("Loading {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загрузка {}..." $(, $args)*)
+        } else {
+            format!("Loading {}..." $(, $args)*)
+        }
+    };
+    ("Local git: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Локальный git: {}" $(, $args)*)
+        } else {
+            format!("Local git: {}" $(, $args)*)
+        }
+    };
+    ("Milestone: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Веха: {}" $(, $args)*)
+        } else {
+            format!("Milestone: {}" $(, $args)*)
+        }
+    };
+    ("No {} loaded yet." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} ещё не загружены." $(, $args)*)
+        } else {
+            format!("No {} loaded yet." $(, $args)*)
+        }
+    };
+    ("OAuth token expires {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("OAuth-токен истекает {}" $(, $args)*)
+        } else {
+            format!("OAuth token expires {}" $(, $args)*)
+        }
+    };
+    ("OAuth token refresh failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить OAuth-токен: {}" $(, $args)*)
+        } else {
+            format!("OAuth token refresh failed: {}" $(, $args)*)
+        }
+    };
+    ("Oh, hi {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Привет, {}!" $(, $args)*)
+        } else {
+            format!("Oh, hi {}" $(, $args)*)
+        }
+    };
+    ("On branch {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("В ветке {}" $(, $args)*)
+        } else {
+            format!("On branch {}" $(, $args)*)
+        }
+    };
+    ("Open directory {} in Jigit" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Открыть папку {} в Jigit" $(, $args)*)
+        } else {
+            format!("Open directory {} in Jigit" $(, $args)*)
+        }
+    };
+    ("Open this URL in your browser: {} ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Откройте этот URL в браузере: {} ({})" $(, $args)*)
+        } else {
+            format!("Open this URL in your browser: {} ({})" $(, $args)*)
+        }
+    };
+    ("Open {} in Jigit" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Открыть {} в Jigit" $(, $args)*)
+        } else {
+            format!("Open {} in Jigit" $(, $args)*)
+        }
+    };
+    ("Opening {} on {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Открытие {} на {}..." $(, $args)*)
+        } else {
+            format!("Opening {} on {}..." $(, $args)*)
+        }
+    };
+    ("Pull request #{} created." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Pull request #{} создан." $(, $args)*)
+        } else {
+            format!("Pull request #{} created." $(, $args)*)
+        }
+    };
+    ("Pull requests ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Pull requests ({})" $(, $args)*)
+        } else {
+            format!("Pull requests ({})" $(, $args)*)
+        }
+    };
+    ("Queued resume for {}..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Продолжение {} поставлено в очередь..." $(, $args)*)
+        } else {
+            format!("Queued resume for {}..." $(, $args)*)
+        }
+    };
+    ("Read {} in Jigit" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Читать {} в Jigit" $(, $args)*)
+        } else {
+            format!("Read {} in Jigit" $(, $args)*)
+        }
+    };
+    ("Register redirect URI: http://127.0.0.1:{}/callback" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Зарегистрируйте redirect URI: http://127.0.0.1:{}/callback" $(, $args)*)
+        } else {
+            format!("Register redirect URI: http://127.0.0.1:{}/callback" $(, $args)*)
+        }
+    };
+    ("Release action failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка действия с релизом: {}" $(, $args)*)
+        } else {
+            format!("Release action failed: {}" $(, $args)*)
+        }
+    };
+    ("Releases ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Релизы ({})" $(, $args)*)
+        } else {
+            format!("Releases ({})" $(, $args)*)
+        }
+    };
+    ("Remote '{}' is not configured (available: {})." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Remote '{}' не настроен (доступны: {})." $(, $args)*)
+        } else {
+            format!("Remote '{}' is not configured (available: {})." $(, $args)*)
+        }
+    };
+    ("Remotes: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Remote: {}" $(, $args)*)
+        } else {
+            format!("Remotes: {}" $(, $args)*)
+        }
+    };
+    ("Repository link copied: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ссылка на репозиторий скопирована: {}" $(, $args)*)
+        } else {
+            format!("Repository link copied: {}" $(, $args)*)
+        }
+    };
+    ("Repository search failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка поиска репозиториев: {}" $(, $args)*)
+        } else {
+            format!("Repository search failed: {}" $(, $args)*)
+        }
+    };
+    ("Repository {} deleted." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Репозиторий {} удалён." $(, $args)*)
+        } else {
+            format!("Repository {} deleted." $(, $args)*)
+        }
+    };
+    ("Review submitted on #{}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ревью отправлено на #{}." $(, $args)*)
+        } else {
+            format!("Review submitted on #{}." $(, $args)*)
+        }
+    };
+    ("Review threads unavailable: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ветки ревью недоступны: {}" $(, $args)*)
+        } else {
+            format!("Review threads unavailable: {}" $(, $args)*)
+        }
+    };
+    ("Reviews ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ревью ({})" $(, $args)*)
+        } else {
+            format!("Reviews ({})" $(, $args)*)
+        }
+    };
+    ("Saved {} to {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Сохранено {} в {}" $(, $args)*)
+        } else {
+            format!("Saved {} to {}" $(, $args)*)
+        }
+    };
+    ("Scopes: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Права: {}" $(, $args)*)
+        } else {
+            format!("Scopes: {}" $(, $args)*)
+        }
+    };
+    ("Scopes: {} · missing: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Права: {} · не хватает: {}" $(, $args)*)
+        } else {
+            format!("Scopes: {} · missing: {}" $(, $args)*)
+        }
+    };
+    ("Search failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка поиска: {}" $(, $args)*)
+        } else {
+            format!("Search failed: {}" $(, $args)*)
+        }
+    };
+    ("Searching connected forges for \"{}\"..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Поиск на подключённых forge: \"{}\"..." $(, $args)*)
+        } else {
+            format!("Searching connected forges for \"{}\"..." $(, $args)*)
+        }
+    };
+    ("Showing the first {} of {} lines. Open on forge to see the whole file." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показаны первые {} из {} строк. Откройте на forge, чтобы увидеть файл целиком." $(, $args)*)
+        } else {
+            format!("Showing the first {} of {} lines. Open on forge to see the whole file." $(, $args)*)
+        }
+    };
+    ("Showing the latest {} commits" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показаны последние {} коммитов" $(, $args)*)
+        } else {
+            format!("Showing the latest {} commits" $(, $args)*)
+        }
+    };
+    ("Showing {} of {} loaded issues" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показано {} из {} загруженных issues" $(, $args)*)
+        } else {
+            format!("Showing {} of {} loaded issues" $(, $args)*)
+        }
+    };
+    ("Showing {} of {} loaded pull requests" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показано {} из {} загруженных pull requests" $(, $args)*)
+        } else {
+            format!("Showing {} of {} loaded pull requests" $(, $args)*)
+        }
+    };
+    ("Showing {} of {} loaded repositories" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показано {} из {} загруженных репозиториев" $(, $args)*)
+        } else {
+            format!("Showing {} of {} loaded repositories" $(, $args)*)
+        }
+    };
+    ("Star · {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Звезда · {}" $(, $args)*)
+        } else {
+            format!("Star · {}" $(, $args)*)
+        }
+    };
+    ("Starred · {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("В избранном · {}" $(, $args)*)
+        } else {
+            format!("Starred · {}" $(, $args)*)
+        }
+    };
+    ("Stopped tracking {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Отслеживание {} остановлено." $(, $args)*)
+        } else {
+            format!("Stopped tracking {}." $(, $args)*)
+        }
+    };
+    ("Sync failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка синхронизации: {}" $(, $args)*)
+        } else {
+            format!("Sync failed: {}" $(, $args)*)
+        }
+    };
+    ("Synced {} repositories." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Синхронизировано {} репозиториев." $(, $args)*)
+        } else {
+            format!("Synced {} repositories." $(, $args)*)
+        }
+    };
+    ("Synced {} repositories; {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Синхронизировано {} репозиториев; {}" $(, $args)*)
+        } else {
+            format!("Synced {} repositories; {}" $(, $args)*)
+        }
+    };
+    ("Syncing {} in the background..." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Фоновая синхронизация {}..." $(, $args)*)
+        } else {
+            format!("Syncing {} in the background..." $(, $args)*)
+        }
+    };
+    ("Theme changed to {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Тема изменена на {}." $(, $args)*)
+        } else {
+            format!("Theme changed to {}." $(, $args)*)
+        }
+    };
+    ("Tracking {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Отслеживание {} включено." $(, $args)*)
+        } else {
+            format!("Tracking {}." $(, $args)*)
+        }
+    };
+    ("Upstream: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Upstream: {}" $(, $args)*)
+        } else {
+            format!("Upstream: {}" $(, $args)*)
+        }
+    };
+    ("View {}'s profile" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Профиль {}" $(, $args)*)
+        } else {
+            format!("View {}'s profile" $(, $args)*)
+        }
+    };
+    ("View {}'s profile and repositories" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Профиль {} и его репозитории" $(, $args)*)
+        } else {
+            format!("View {}'s profile and repositories" $(, $args)*)
+        }
+    };
+    ("Welcome to your {} workspace on {}. Use the tabs on the left to browse repositories, follow issues and pull requests, and triage notifications." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Добро пожаловать в {} workspace на {}. Используйте вкладки слева, чтобы смотреть репозитории, issues, pull requests и уведомления." $(, $args)*)
+        } else {
+            format!("Welcome to your {} workspace on {}. Use the tabs on the left to browse repositories, follow issues and pull requests, and triage notifications." $(, $args)*)
+        }
+    };
+    ("for \"{}\"" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("для \"{}\"" $(, $args)*)
+        } else {
+            format!("for \"{}\"" $(, $args)*)
+        }
+    };
+    ("fork of {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("форк {}" $(, $args)*)
+        } else {
+            format!("fork of {}" $(, $args)*)
+        }
+    };
+    ("from {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("из {}" $(, $args)*)
+        } else {
+            format!("from {}" $(, $args)*)
+        }
+    };
+    ("line {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("строка {}" $(, $args)*)
+        } else {
+            format!("line {}" $(, $args)*)
+        }
+    };
+    ("loading {}…" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("загрузка {}…" $(, $args)*)
+        } else {
+            format!("loading {}…" $(, $args)*)
+        }
+    };
+    ("release {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("релиз {}" $(, $args)*)
+        } else {
+            format!("release {}" $(, $args)*)
+        }
+    };
+    ("{} ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} ({})" $(, $args)*)
+        } else {
+            format!("{} ({})" $(, $args)*)
+        }
+    };
+    ("{} account(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} аккаунт(ов)" $(, $args)*)
+        } else {
+            format!("{} account(s)" $(, $args)*)
+        }
+    };
+    ("{} across all accounts" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} по всем аккаунтам" $(, $args)*)
+        } else {
+            format!("{} across all accounts" $(, $args)*)
+        }
+    };
+    ("{} changed {} · +{} -{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} изменено {} · +{} -{}" $(, $args)*)
+        } else {
+            format!("{} changed {} · +{} -{}" $(, $args)*)
+        }
+    };
+    ("{} comments" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} комментариев" $(, $args)*)
+        } else {
+            format!("{} comments" $(, $args)*)
+        }
+    };
+    ("{} commits loaded on {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загружено {} коммитов в {}" $(, $args)*)
+        } else {
+            format!("{} commits loaded on {}" $(, $args)*)
+        }
+    };
+    ("{} commits on {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} коммитов в {}" $(, $args)*)
+        } else {
+            format!("{} commits on {}" $(, $args)*)
+        }
+    };
+    ("{} contributions in the last year" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} вклад за последний год" $(, $args)*)
+        } else {
+            format!("{} contributions in the last year" $(, $args)*)
+        }
+    };
+    ("{} files changed" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} изменённых файлов" $(, $args)*)
+        } else {
+            format!("{} files changed" $(, $args)*)
+        }
+    };
+    ("{} followers" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} подписчиков" $(, $args)*)
+        } else {
+            format!("{} followers" $(, $args)*)
+        }
+    };
+    ("{} following" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} подписок" $(, $args)*)
+        } else {
+            format!("{} following" $(, $args)*)
+        }
+    };
+    ("{} forks" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} форков" $(, $args)*)
+        } else {
+            format!("{} forks" $(, $args)*)
+        }
+    };
+    ("{} issues" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} issues" $(, $args)*)
+        } else {
+            format!("{} issues" $(, $args)*)
+        }
+    };
+    ("{} loaded" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} загружено" $(, $args)*)
+        } else {
+            format!("{} loaded" $(, $args)*)
+        }
+    };
+    ("{} min" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} мин" $(, $args)*)
+        } else {
+            format!("{} min" $(, $args)*)
+        }
+    };
+    ("{} of {} commits loaded on {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Загружено {} из {} коммитов в {}" $(, $args)*)
+        } else {
+            format!("{} of {} commits loaded on {}" $(, $args)*)
+        }
+    };
+    ("{} public" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} публичных" $(, $args)*)
+        } else {
+            format!("{} public" $(, $args)*)
+        }
+    };
+    ("{} repos · {} followers · {} following" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} репозиториев · {} подписчиков · {} подписок" $(, $args)*)
+        } else {
+            format!("{} repos · {} followers · {} following" $(, $args)*)
+        }
+    };
+    ("{} repositories" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} репозиториев" $(, $args)*)
+        } else {
+            format!("{} repositories" $(, $args)*)
+        }
+    };
+    ("{} stars" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} звёзд" $(, $args)*)
+        } else {
+            format!("{} stars" $(, $args)*)
+        }
+    };
+    ("{} stars · {} forks · {} issues" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} звёзд · {} форков · {} issues" $(, $args)*)
+        } else {
+            format!("{} stars · {} forks · {} issues" $(, $args)*)
+        }
+    };
+    ("{} total · {} active" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} всего · {} активно" $(, $args)*)
+        } else {
+            format!("{} total · {} active" $(, $args)*)
+        }
+    };
+    ("{} tracked repositories" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} отслеживаемых репозиториев" $(, $args)*)
+        } else {
+            format!("{} tracked repositories" $(, $args)*)
+        }
+    };
+    ("{} uncommitted" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} незакоммиченных изменений" $(, $args)*)
+        } else {
+            format!("{} uncommitted" $(, $args)*)
+        }
+    };
+    ("{} unread notifications" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} непрочитанных уведомлений" $(, $args)*)
+        } else {
+            format!("{} unread notifications" $(, $args)*)
+        }
+    };
+    ("{} · @{} on {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · @{} на {}" $(, $args)*)
+        } else {
+            format!("{} · @{} on {}" $(, $args)*)
+        }
+    };
+    ("{} · saved automatically" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · сохраняется автоматически" $(, $args)*)
+        } else {
+            format!("{} · saved automatically" $(, $args)*)
+        }
+    };
+    ("{} · {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · {}" $(, $args)*)
+        } else {
+            format!("{} · {}" $(, $args)*)
+        }
+    };
+    ("{} · {} ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · {} ({})" $(, $args)*)
+        } else {
+            format!("{} · {} ({})" $(, $args)*)
+        }
+    };
+    ("{} · {} -> {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · {} → {}" $(, $args)*)
+        } else {
+            format!("{} · {} -> {}" $(, $args)*)
+        }
+    };
+    ("{} · {} downloads" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · {} загрузок" $(, $args)*)
+        } else {
+            format!("{} · {} downloads" $(, $args)*)
+        }
+    };
+    ("{}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}." $(, $args)*)
+        } else {
+            format!("{}." $(, $args)*)
+        }
+    };
+    ("{}/s" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}/с" $(, $args)*)
+        } else {
+            format!("{}/s" $(, $args)*)
+        }
+    };
+    ("{}: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}: {}" $(, $args)*)
+        } else {
+            format!("{}: {}" $(, $args)*)
+        }
+    };
+    ("{}: {} event(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}: {} событий" $(, $args)*)
+        } else {
+            format!("{}: {} event(s)" $(, $args)*)
+        }
+    };
+    ("{}:{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{}:{}" $(, $args)*)
+        } else {
+            format!("{}:{}" $(, $args)*)
+        }
+    };
+    ("{}d ago" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} дн назад" $(, $args)*)
+        } else {
+            format!("{}d ago" $(, $args)*)
+        }
+    };
+    ("{}h ago" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} ч назад" $(, $args)*)
+        } else {
+            format!("{}h ago" $(, $args)*)
+        }
+    };
+    ("{}m ago" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} мин назад" $(, $args)*)
+        } else {
+            format!("{}m ago" $(, $args)*)
+        }
+    };
+    ("{}s" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} с" $(, $args)*)
+        } else {
+            format!("{}s" $(, $args)*)
+        }
+    };
+    ("· {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("· {}" $(, $args)*)
+        } else {
+            format!("· {}" $(, $args)*)
+        }
+    };
+    ("· {} forks" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("· {} форков" $(, $args)*)
+        } else {
+            format!("· {} forks" $(, $args)*)
+        }
+    };
+    ("· {} issues" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("· {} issues" $(, $args)*)
+        } else {
+            format!("· {} issues" $(, $args)*)
+        }
+    };
+    ($lit:literal $(, $args:expr)* $(,)?) => {
+        format!($lit $(, $args)*)
+    };
+}
+
 fn russian(text: &str) -> Option<&'static str> {
     Some(match text {
         "+ Add account" => "+ Добавить аккаунт",
@@ -453,6 +1729,13 @@ fn russian(text: &str) -> Option<&'static str> {
         "merged" => "смержено",
         "minimum 30 seconds" => "минимум 30 секунд",
         "open" => "открыто",
+        "draft" => "черновик",
+        "issue" => "issue",
+        "pull" => "pull",
+        "release" => "релиз",
+        "repo" => "репозиторий",
+        "commit" => "коммит",
+        "note" => "заметка",
         "opened by" => "создано",
         "paused" => "на паузе",
         "queued" => "в очереди",
@@ -487,6 +1770,117 @@ fn russian(text: &str) -> Option<&'static str> {
             "видимые изображения не вытесняются в кадре"
         }
         "warning" => "предупреждение",
+        "Recently updated" => "Недавно обновлённые",
+        "Name (A-Z)" => "Имя (А–Я)",
+        "Most stars" => "Больше звёзд",
+        "Most forks" => "Больше форков",
+        "Most open issues" => "Больше открытых issues",
+        "Newest first" => "Сначала новые",
+        "Oldest first" => "Сначала старые",
+        "Title (A-Z)" => "Заголовок (А–Я)",
+        "Account not found." => "Аккаунт не найден.",
+        "Demo: updated locally (no network request)." => "Демо: обновлено локально (без сети).",
+        "All" => "Все",
+        "Unread" => "Непрочитанные",
+        "Releases" => "Релизы",
+        "Commits" => "Коммиты",
+        "Issues" => "Issues",
+        "Pull requests" => "Pull requests",
+        "Requesting device code..." => "Запрос кода устройства...",
+        "Waiting for browser authorization..." => "Ожидание подтверждения в браузере...",
+        "Verifying token..." => "Проверка токена...",
+        "Select an account first." => "Сначала выберите аккаунт.",
+        "Submitting..." => "Отправка...",
+        "Offline demo workspace loaded." => "Офлайн-демо workspace загружен.",
+        "Demo workspace unloaded." => "Демо workspace выгружен.",
+        "Refreshing connected accounts..." => "Обновление подключённых аккаунтов...",
+        "Open a repository to copy its link." => {
+            "Откройте репозиторий, чтобы скопировать его ссылку."
+        }
+        "Removing account..." => "Удаление аккаунта...",
+        "Marking all notifications read..." => "Отметка всех уведомлений прочитанными...",
+        "All notifications are already read." => "Все уведомления уже прочитаны.",
+        "All notifications marked read." => "Все уведомления отмечены прочитанными.",
+        "Account removed." => "Аккаунт удалён.",
+        "Esc" => "Esc",
+        "Updating review thread..." => "Обновление ветки ревью...",
+        "Updating star..." => "Обновление звезды...",
+        "Updating watch..." => "Обновление подписки...",
+        "Demo: forking is unavailable offline." => "Демо: форк недоступен офлайн.",
+        "Forking repository..." => "Создание форка...",
+        "Demo: repository removed locally." => "Демо: репозиторий удалён локально.",
+        "Deleting repository..." => "Удаление репозитория...",
+        "Enter a release tag (for example v1.0.0)." => "Введите тег релиза (например v1.0.0).",
+        "Demo: release saved locally." => "Демо: релиз сохранён локально.",
+        "Saving release..." => "Сохранение релиза...",
+        "Publishing release..." => "Публикация релиза...",
+        "Demo: release removed locally." => "Демо: релиз удалён локально.",
+        "Deleting release..." => "Удаление релиза...",
+        "Enter the path of the file to attach." => "Введите путь к прикрепляемому файлу.",
+        "Demo: asset attached locally (no upload)." => {
+            "Демо: ассет прикреплён локально (без загрузки)."
+        }
+        "Uploading release asset..." => "Загрузка ассета релиза...",
+        "Demo: labels updated locally (no network request)." => {
+            "Демо: метки обновлены локально (без сети)."
+        }
+        "Saving labels..." => "Сохранение меток...",
+        "Labels updated." => "Метки обновлены.",
+        "Saving assignees..." => "Сохранение исполнителей...",
+        "Saving milestone..." => "Сохранение вехи...",
+        "Assignees updated." => "Исполнители обновлены.",
+        "Milestone updated." => "Веха обновлена.",
+        "Enter the path of the changed file." => "Введите путь к изменённому файлу.",
+        "Enter a line number greater than zero." => "Введите номер строки больше нуля.",
+        "Write the inline comment first." => "Сначала напишите комментарий к строке.",
+        "Add a summary or at least one inline comment." => {
+            "Добавьте резюме или хотя бы один построчный комментарий."
+        }
+        "Demo: review submitted locally." => "Демо: ревью отправлено локально.",
+        "Submitting review..." => "Отправка ревью...",
+        "Merging pull request..." => "Слияние pull request...",
+        "Pull request merged." => "Pull request смержен.",
+        "Updating item..." => "Обновление элемента...",
+        "Title cannot be empty." => "Заголовок не может быть пустым.",
+        "Saving changes..." => "Сохранение изменений...",
+        "Demo: comment added locally." => "Демо: комментарий добавлен локально.",
+        "Posting comment..." => "Отправка комментария...",
+        "Comment posted." => "Комментарий отправлен.",
+        "Issue updated." => "Issue обновлён.",
+        "Pull request updated." => "Pull request обновлён.",
+        "File contents copied." => "Содержимое файла скопировано.",
+        "Loading review threads..." => "Загрузка веток ревью...",
+        "resolved" => "решено",
+        "unresolved" => "не решено",
+        "Resolve" => "Решить",
+        "Unresolve" => "Переоткрыть",
+        "Enter a line number and comment text." => "Введите номер строки и текст комментария.",
+        "Keyboard shortcuts reset to defaults." => "Горячие клавиши сброшены по умолчанию.",
+        "Mentions" => "Упоминания",
+        "Group by repository" => "Группировать по репозиторию",
+        "Flat list" => "Плоский список",
+        "Group notifications under their repository" => "Группировать уведомления по репозиториям",
+        "Unknown repository" => "Неизвестный репозиторий",
+        "Mark group read" => "Отметить группу прочитанной",
+        "Mark every notification in this repository as read" => {
+            "Отметить все уведомления этого репозитория прочитанными"
+        }
+        "mention" => "упоминание",
+        "No notifications match the current filters." => "Нет уведомлений под текущие фильтры.",
+        "Nothing here. You are all caught up." => "Здесь пусто. Все уведомления обработаны.",
+        "Mark shown read" => "Отметить показанные прочитанными",
+        "Mark all read" => "Отметить все прочитанными",
+        "{} unread" => "{} непрочитанных",
+        "No tracked repositories for the selected account. Switch to All accounts or track repositories from this account." => {
+            "Для выбранного аккаунта нет отслеживаемых репозиториев. Переключитесь на «Все аккаунты» или добавьте репозитории здесь."
+        }
+        "Waiting for tracked repositories to load..." => {
+            "Ожидание загрузки отслеживаемых репозиториев..."
+        }
+        "No tracked issues or pull requests match the search." => {
+            "Нет отслеживаемых issues или pull requests по этому запросу."
+        }
+        "Nothing here yet." => "Здесь пока пусто.",
         _ => return None,
     })
 }
@@ -507,5 +1901,25 @@ mod tests {
 
         set_language(Language::English);
         assert_eq!(tr("Settings"), "Settings");
+    }
+
+    #[test]
+    fn translates_format_templates_with_arguments() {
+        set_language(Language::English);
+        let error = "boom";
+        assert_eq!(
+            crate::tr_fmt!("Could not load profile: {}", error),
+            "Could not load profile: boom"
+        );
+        set_language(Language::Russian);
+        assert_eq!(
+            crate::tr_fmt!("Could not load profile: {}", error),
+            "Не удалось загрузить профиль: boom"
+        );
+        assert_eq!(
+            crate::tr_fmt!("{} is now {}.", "Ctrl+K", "Command"),
+            "Ctrl+K теперь Command."
+        );
+        set_language(Language::English);
     }
 }

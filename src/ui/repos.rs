@@ -6,6 +6,7 @@ use super::widgets::{badge, card, clickable_name, forge_dot, link_button, sectio
 use crate::i18n::tr;
 use crate::model::{ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
+use crate::tr_fmt;
 use crate::worker::Command;
 use egui::RichText;
 
@@ -42,11 +43,11 @@ impl RepoSort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Updated => "Recently updated",
-            Self::Name => "Name (A-Z)",
-            Self::Stars => "Most stars",
-            Self::Forks => "Most forks",
-            Self::Issues => "Most open issues",
+            Self::Updated => tr("Recently updated"),
+            Self::Name => tr("Name (A-Z)"),
+            Self::Stars => tr("Most stars"),
+            Self::Forks => tr("Most forks"),
+            Self::Issues => tr("Most open issues"),
         }
     }
 }
@@ -80,10 +81,10 @@ impl JigitApp {
                 self.new_repo.name.clear();
                 self.new_repo.description.clear();
                 self.new_repo.private = false;
-                self.set_status(format!("Created repository {}.", repo.full_name), false);
+                self.set_status(tr_fmt!("Created repository {}.", repo.full_name), false);
                 self.open_repository(&account_id, &repo.full_name);
             }
-            Err(err) => self.set_status(format!("Could not create repository: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not create repository: {}", err), true),
         }
     }
 }
@@ -135,11 +136,11 @@ pub fn parse_repo_url(input: &str) -> Option<(String, String)> {
         let candidate = if has_scheme {
             input.to_owned()
         } else {
-            format!("https://{input}")
+            tr_fmt!("https://{}", input)
         };
         let url = reqwest::Url::parse(&candidate).ok()?;
         let host = match url.port() {
-            Some(port) => format!("{}:{port}", url.host_str()?),
+            Some(port) => tr_fmt!("{}:{port}", url.host_str()?),
             None => url.host_str()?.to_owned(),
         };
         (host, url.path().trim_start_matches('/').to_owned())
@@ -151,7 +152,7 @@ pub fn parse_repo_url(input: &str) -> Option<(String, String)> {
     if owner.is_empty() || repo.is_empty() || repo.contains('/') {
         return None;
     }
-    Some((host, format!("{owner}/{repo}")))
+    Some((host, tr_fmt!("{}/{}", owner, repo)))
 }
 
 impl JigitApp {
@@ -184,7 +185,7 @@ impl JigitApp {
         }
         let Some(account) = account else {
             self.set_status(
-                format!("Connect an account for {host} to open {full_name}."),
+                tr_fmt!("Connect an account for {} to open {}.", host, full_name),
                 true,
             );
             return true;
@@ -196,7 +197,7 @@ impl JigitApp {
             });
         }
         self.open_repository(&account.id, &full_name);
-        self.set_status(format!("Opening {full_name} on {host}..."), false);
+        self.set_status(tr_fmt!("Opening {} on {}...", full_name, host), false);
         true
     }
 
@@ -234,7 +235,7 @@ impl JigitApp {
             });
         }
         self.set_status(
-            format!("Searching connected forges for \"{query}\"..."),
+            tr_fmt!("Searching connected forges for \"{}\"...", query),
             false,
         );
     }
@@ -267,10 +268,10 @@ impl JigitApp {
         if self.repo_search.loading.is_empty() {
             if !self.repo_search.errors.is_empty() {
                 let errors = self.repo_search.errors.join("; ");
-                self.set_status(format!("Repository search failed: {errors}"), true);
+                self.set_status(tr_fmt!("Repository search failed: {}", errors), true);
             } else {
                 self.set_status(
-                    format!(
+                    tr_fmt!(
                         "Found {} public repositories on connected forges.",
                         self.repo_search.results.len()
                     ),
@@ -334,17 +335,17 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
             ui.label(RichText::new(lang).small().color(p.muted));
         }
         ui.label(
-            RichText::new(format!("{} stars", repo.stars))
+            RichText::new(tr_fmt!("{} stars", repo.stars))
                 .small()
                 .color(p.muted),
         );
         ui.label(
-            RichText::new(format!("{} forks", repo.forks))
+            RichText::new(tr_fmt!("{} forks", repo.forks))
                 .small()
                 .color(p.muted),
         );
         ui.label(
-            RichText::new(format!("{} issues", repo.open_issues))
+            RichText::new(tr_fmt!("{} issues", repo.open_issues))
                 .small()
                 .color(p.muted),
         );
@@ -546,7 +547,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 description: app.new_repo.description.trim().to_owned(),
                 private: app.new_repo.private,
             });
-            app.set_status(format!("Creating repository {name}..."), false);
+            app.set_status(tr_fmt!("Creating repository {}...", name), false);
         }
         ui.add_space(10.0);
     }
@@ -710,7 +711,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }),
     }
     ui.label(
-        RichText::new(format!(
+        RichText::new(tr_fmt!(
             "Showing {} of {} loaded repositories",
             repos.len(),
             total_loaded
@@ -724,7 +725,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                RichText::new(format!(
+                RichText::new(tr_fmt!(
                     "Syncing {} in the background...",
                     syncing_accounts.join(", ")
                 ))
@@ -741,7 +742,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(tr_fmt!(
                             "Loading repositories for {}...",
                             loading_accounts.join(", ")
                         ))
@@ -782,13 +783,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui,
             p,
             "More repositories from connected forges",
-            Some(&format!("for \"{}\"", app.repo_search.query)),
+            Some(&tr_fmt!("for \"{}\"", app.repo_search.query)),
         );
         ui.add_space(6.0);
         let errors = app.repo_search.errors.clone();
         for error in &errors {
             ui.label(
-                RichText::new(format!("Search failed: {error}"))
+                RichText::new(tr_fmt!("Search failed: {}", error))
                     .small()
                     .color(p.danger),
             );

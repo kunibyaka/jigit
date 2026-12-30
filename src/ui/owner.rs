@@ -9,6 +9,7 @@ use crate::demo;
 use crate::i18n::tr;
 use crate::model::{Account, ForgeKind, OwnerProfile, Repo, UserProfile};
 use crate::theme::{Palette, subtle_button};
+use crate::tr_fmt;
 use crate::worker::Command;
 use chrono::{Duration, Utc};
 use egui::RichText;
@@ -42,7 +43,7 @@ impl Default for OwnerState {
 fn demo_owner_profile(account: &Account, username: &str) -> OwnerProfile {
     let now = Utc::now();
     let workspace = demo::workspace();
-    let prefix = format!("{username}/");
+    let prefix = tr_fmt!("{}/", username);
     let repos: Vec<Repo> = workspace
         .repos
         .into_iter()
@@ -58,11 +59,12 @@ fn demo_owner_profile(account: &Account, username: &str) -> OwnerProfile {
     let profile = UserProfile {
         login: username.to_owned(),
         name: Some(display_name),
-        bio: Some(format!(
-            "Demo profile for @{username}. Click a repository below to open it in Jigit."
+        bio: Some(tr_fmt!(
+            "Demo profile for @{}. Click a repository below to open it in Jigit.",
+            username
         )),
         avatar_url: None,
-        html_url: format!("{}/{username}", account.web_base()),
+        html_url: tr_fmt!("{}/{username}", account.web_base()),
         public_repos: repos.len() as u64,
         followers: if is_organization { 128 } else { 34 },
         following: if is_organization { 0 } else { 12 },
@@ -86,7 +88,7 @@ impl JigitApp {
             .into_iter()
             .find(|account| account.id == account_id)
         else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         let return_view = if self.view == View::Owner {
@@ -185,7 +187,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(8.0);
 
     if let Some(error) = app.owner.error.clone() {
-        status_line(ui, p, &format!("Could not load profile: {error}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load profile: {}", error), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_owner_profile();
@@ -265,30 +267,30 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         p.brand_strong,
                     );
                 });
-                ui.label(RichText::new(format!("@{}", profile.login)).color(p.muted));
+                ui.label(RichText::new(tr_fmt!("@{}", profile.login)).color(p.muted));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new(format!("{} repositories", profile.public_repos))
+                        RichText::new(tr_fmt!("{} repositories", profile.public_repos))
                             .small()
                             .color(p.muted),
                     );
                     ui.label(RichText::new(tr("·")).small().color(p.muted));
                     ui.label(
-                        RichText::new(format!("{} followers", profile.followers))
+                        RichText::new(tr_fmt!("{} followers", profile.followers))
                             .small()
                             .color(p.muted),
                     );
                     ui.label(RichText::new(tr("·")).small().color(p.muted));
                     ui.label(
-                        RichText::new(format!("{} following", profile.following))
+                        RichText::new(tr_fmt!("{} following", profile.following))
                             .small()
                             .color(p.muted),
                     );
                     if let Some(created) = profile.created_at {
                         ui.label(RichText::new(tr("·")).small().color(p.muted));
                         ui.label(
-                            RichText::new(format!("Joined {}", created.format("%b %d, %Y")))
+                            RichText::new(tr_fmt!("Joined {}", created.format("%b %d, %Y")))
                                 .small()
                                 .color(p.muted),
                         );
@@ -309,7 +311,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui,
         p,
         tr("Repositories"),
-        Some(&format!("{repo_count} public")),
+        Some(&tr_fmt!("{} public", repo_count)),
     );
     ui.add_space(6.0);
     card(ui, p, |ui| {
@@ -353,9 +355,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                     link_button(ui, p, tr("Open on forge"), &repo.html_url);
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(tr_fmt!(
                             "{} stars · {} forks · {} issues",
-                            repo.stars, repo.forks, repo.open_issues
+                            repo.stars,
+                            repo.forks,
+                            repo.open_issues
                         ))
                         .small()
                         .color(p.muted),

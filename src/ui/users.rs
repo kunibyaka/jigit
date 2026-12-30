@@ -5,6 +5,7 @@ use crate::demo;
 use crate::i18n::tr;
 use crate::model::{ActivityDay, UserOverview};
 use crate::theme::Palette;
+use crate::tr_fmt;
 use crate::worker::{Command, user_key};
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use egui::{Color32, RichText, Vec2};
@@ -154,7 +155,7 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Activity")).strong().color(p.text));
             ui.label(
-                RichText::new(format!("{total} contributions in the last year"))
+                RichText::new(tr_fmt!("{} contributions in the last year", total))
                     .small()
                     .color(p.muted),
             );
@@ -191,7 +192,7 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
                                     ui.allocate_exact_size(Vec2::splat(cell), egui::Sense::hover());
                                 ui.painter()
                                     .rect_filled(rect, 2.0, activity_color(p, count));
-                                let _ = response.on_hover_text(format!(
+                                let _ = response.on_hover_text(tr_fmt!(
                                     "{}: {} event(s)",
                                     date.format("%Y-%m-%d"),
                                     count

@@ -5,6 +5,7 @@ use super::widgets::{badge, card, section_title, status_line};
 use crate::i18n::{self, Language, tr};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Palette, ThemeMode, primary_button, subtle_button};
+use crate::tr_fmt;
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
 
 #[derive(Default)]
@@ -21,7 +22,7 @@ impl JigitApp {
         self.config.theme = theme;
         self.highlight_cache.clear();
         self.save_config();
-        self.set_status(format!("Theme changed to {}.", theme.label()), false);
+        self.set_status(tr_fmt!("Theme changed to {}.", theme.label()), false);
     }
 }
 
@@ -60,7 +61,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui,
         p,
         "Current palette",
-        Some(&format!(
+        Some(&tr_fmt!(
             "{} · saved automatically",
             app.config.theme.label()
         )),
@@ -230,25 +231,27 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Interface scale").color(p.text));
+            ui.label(RichText::new(tr("Interface scale")).color(p.text));
             let mut zoom = app.config.ui_zoom;
             if ui
                 .add(
                     egui::Slider::new(&mut zoom, 0.8..=1.4)
                         .step_by(0.05)
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                        .custom_formatter(|value, _| tr_fmt!("{:.0}%", value * 100.0)),
                 )
-                .on_hover_text("Zoom the whole interface; native pixel density is preserved")
+                .on_hover_text(tr(
+                    "Zoom the whole interface; native pixel density is preserved",
+                ))
                 .changed()
             {
                 app.config.ui_zoom = zoom.clamp(0.8, 1.4);
                 changed = true;
             }
-            ui.label(RichText::new("Wheel scroll speed").color(p.text));
+            ui.label(RichText::new(tr("Wheel scroll speed")).color(p.text));
             let mut speed = app.config.scroll_speed;
             if ui
                 .add(egui::Slider::new(&mut speed, 30.0..=120.0).step_by(2.0))
-                .on_hover_text("Points scrolled per mouse wheel notch")
+                .on_hover_text(tr("Points scrolled per mouse wheel notch"))
                 .changed()
             {
                 app.config.scroll_speed = speed.clamp(30.0, 120.0);
@@ -257,19 +260,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Parallel downloads").color(p.text));
+            ui.label(RichText::new(tr("Parallel downloads")).color(p.text));
             let mut parallel = app.config.max_parallel_downloads;
             if ui
                 .add(egui::DragValue::new(&mut parallel).range(1..=8))
-                .on_hover_text("How many release assets download at the same time")
+                .on_hover_text(tr("How many release assets download at the same time"))
                 .changed()
             {
                 app.config.max_parallel_downloads = parallel.clamp(1, 8);
                 changed = true;
                 app.pump_download_queue();
             }
-            ui.label(RichText::new("·").small().color(p.muted));
-            ui.label(RichText::new("Download speed limit (KiB/s, 0 = unlimited)").color(p.text));
+            ui.label(RichText::new(tr("·")).small().color(p.muted));
+            ui.label(
+                RichText::new(tr("Download speed limit (KiB/s, 0 = unlimited)")).color(p.text),
+            );
             let mut speed_limit = app.config.download_speed_limit_kb;
             if ui
                 .add(
@@ -277,7 +282,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         .range(0..=102400)
                         .suffix(" KiB/s"),
                 )
-                .on_hover_text("Per-download speed cap; 0 means unlimited")
+                .on_hover_text(tr("Per-download speed cap; 0 means unlimited"))
                 .changed()
             {
                 app.config.download_speed_limit_kb = speed_limit.min(102400);
@@ -289,9 +294,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if ui
             .checkbox(
                 &mut follow_system,
-                RichText::new("Follow system light/dark theme").color(p.text),
+                RichText::new(tr("Follow system light/dark theme")).color(p.text),
             )
-            .on_hover_text("Use the operating system appearance instead of the selected theme")
+            .on_hover_text(tr(
+                "Use the operating system appearance instead of the selected theme",
+            ))
             .changed()
         {
             app.config.follow_system_theme = follow_system;
@@ -397,16 +404,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     {
         let binding = chord.format();
         if let Some(other) = app.config.keybindings.conflict(action, &binding) {
-            app.settings.error = Some(format!(
-                "{binding} is already assigned to {}.",
-                other.label()
+            app.settings.error = Some(tr_fmt!(
+                "{} is already assigned to {}.",
+                binding,
+                tr(other.label())
             ));
         } else {
             app.config.keybindings.set(action, binding.clone());
             app.settings.capturing = None;
             app.settings.error = None;
             app.save_config();
-            app.set_status(format!("{} is now {binding}.", action.label()), false);
+            app.set_status(tr_fmt!("{} is now {}.", tr(action.label()), binding), false);
         }
     }
 
@@ -426,7 +434,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.settings.capturing = None;
             app.settings.error = None;
             app.save_config();
-            app.set_status("Keyboard shortcuts reset to defaults.", false);
+            app.set_status(tr("Keyboard shortcuts reset to defaults."), false);
         }
         ui.label(
             RichText::new(tr("Esc can be bound too; use Cancel to stop recording."))
@@ -440,9 +448,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
+                    RichText::new(tr_fmt!(
                         "Press a key combination for \"{}\"…",
-                        action.label()
+                        tr(action.label())
                     ))
                     .strong()
                     .color(p.brand_strong),
@@ -470,7 +478,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .show(ui, |ui| {
                 for action in ShortcutAction::ALL {
                     let capturing = app.settings.capturing == Some(action);
-                    ui.label(RichText::new(action.label()).small().color(p.text));
+                    ui.label(RichText::new(tr(action.label())).small().color(p.text));
                     ui.allocate_ui_with_layout(
                         egui::vec2(170.0, 22.0),
                         egui::Layout::left_to_right(egui::Align::Center),

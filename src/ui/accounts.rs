@@ -5,6 +5,7 @@ use super::widgets::{avatar, badge, card};
 use crate::i18n::tr;
 use crate::model::ForgeKind;
 use crate::theme::{Palette, primary_button, subtle_button};
+use crate::tr_fmt;
 use crate::worker::Command;
 use egui::RichText;
 
@@ -55,7 +56,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui,
             p,
             "Connected",
-            Some(&format!("{} account(s)", accounts.len())),
+            Some(&tr_fmt!("{} account(s)", accounts.len())),
         );
         ui.add_space(6.0);
         if accounts.is_empty() {
@@ -79,16 +80,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         );
                     });
                     ui.label(
-                        RichText::new(format!("@{} · {}", account.username, account.host))
+                        RichText::new(tr_fmt!("@{} · {}", account.username, account.host))
                             .small()
                             .color(p.muted),
                     );
                     if !account.token_scopes.is_empty() {
                         let missing = missing_token_scopes(account);
                         let text = if missing.is_empty() {
-                            format!("Scopes: {}", account.token_scopes.join(", "))
+                            tr_fmt!("Scopes: {}", account.token_scopes.join(", "))
                         } else {
-                            format!(
+                            tr_fmt!(
                                 "Scopes: {} · missing: {}",
                                 account.token_scopes.join(", "),
                                 missing.join(", ")
@@ -102,7 +103,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                     if let Some(expires) = account.oauth_expires_at {
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(tr_fmt!(
                                 "OAuth token expires {}",
                                 expires.format("%Y-%m-%d %H:%M UTC")
                             ))
@@ -295,7 +296,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .is_ok_and(|port| port > 0);
                 if port_valid {
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(tr_fmt!(
                             "Register redirect URI: http://127.0.0.1:{}/callback",
                             app.account_form.oauth_redirect_port.trim()
                         ))
@@ -336,7 +337,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         app.account_form.oauth_url = None;
                         app.worker
                             .send(Command::GithubDeviceLogin { client_id, host });
-                        app.set_status("Requesting device code...", false);
+                        app.set_status(tr("Requesting device code..."), false);
                     }
                 }
                 if let Some(info) = &app.account_form.device_code {
@@ -411,7 +412,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             host,
                             port,
                         });
-                        app.set_status("Waiting for browser authorization...", false);
+                        app.set_status(tr("Waiting for browser authorization..."), false);
                     }
                 }
                 if let Some(url) = app.account_form.oauth_url.clone() {
@@ -473,7 +474,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         "token only"
                     };
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(tr_fmt!(
                             "notifications: {} · issues: {} · PRs: {} · OAuth: {oauth}",
                             yes(caps.notifications),
                             yes(caps.create_issue),
@@ -526,7 +527,7 @@ impl JigitApp {
         let token = self.account_form.token.trim().to_owned();
         self.worker
             .send(Command::VerifyAccount { forge, host, token });
-        self.set_status("Verifying token...", false);
+        self.set_status(tr("Verifying token..."), false);
     }
 }
 

@@ -5,6 +5,7 @@ use super::JigitApp;
 use super::View;
 use crate::i18n::tr;
 use crate::theme::{Palette, ThemeMode};
+use crate::tr_fmt;
 use egui::RichText;
 
 #[derive(Default)]
@@ -94,7 +95,7 @@ impl JigitApp {
         });
         for theme in ThemeMode::ALL {
             items.push(PaletteItem {
-                title: format!("{}: {}", tr("Theme"), theme.label()),
+                title: tr_fmt!("{}: {}", tr("Theme"), theme.label()),
                 hint: theme.description().to_owned(),
                 action: PaletteAction::Theme(theme),
             });
@@ -104,7 +105,7 @@ impl JigitApp {
                 continue;
             }
             items.push(PaletteItem {
-                title: format!("{} {}", tr("Switch account"), account.label()),
+                title: tr_fmt!("{} {}", tr("Switch account"), account.label()),
                 hint: account.host.clone(),
                 action: PaletteAction::SwitchAccount(account.id.clone()),
             });
@@ -115,7 +116,7 @@ impl JigitApp {
                 if seen.insert((account_id.clone(), repo.full_name.clone())) {
                     items.push(PaletteItem {
                         title: repo.full_name.clone(),
-                        hint: format!("{} · {}", tr("Repository"), self.forge_for(account_id)),
+                        hint: tr_fmt!("{} · {}", tr("Repository"), self.forge_for(account_id)),
                         action: PaletteAction::OpenRepo {
                             account_id: account_id.clone(),
                             full_name: repo.full_name.clone(),
@@ -131,7 +132,7 @@ impl JigitApp {
             if seen.insert((account_id.to_owned(), full_name.to_owned())) {
                 items.push(PaletteItem {
                     title: repo.full_name.clone(),
-                    hint: format!("{} · {}", tr("Repository"), self.forge_for(account_id)),
+                    hint: tr_fmt!("{} · {}", tr("Repository"), self.forge_for(account_id)),
                     action: PaletteAction::OpenRepo {
                         account_id: account_id.to_owned(),
                         full_name: full_name.to_owned(),
@@ -195,7 +196,7 @@ pub fn show(app: &mut JigitApp, ctx: &egui::Context) {
             if tokens.is_empty() {
                 return true;
             }
-            let haystack = format!("{} {}", item.title, item.hint).to_ascii_lowercase();
+            let haystack = tr_fmt!("{} {}", item.title, item.hint).to_ascii_lowercase();
             tokens.iter().all(|token| haystack.contains(token))
         })
         .collect();

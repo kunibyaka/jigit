@@ -6,18 +6,19 @@ use super::{DownloadStatus, JigitApp};
 use crate::i18n::tr;
 use crate::theme::Palette;
 use crate::theme::subtle_button;
+use crate::tr_fmt;
 use egui::RichText;
 use std::path::Path;
 
 fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+        tr_fmt!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     } else if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        tr_fmt!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
+        tr_fmt!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
-        format!("{bytes} B")
+        tr_fmt!("{} B", bytes)
     }
 }
 
@@ -67,12 +68,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .filter(|entry| matches!(entry.status, DownloadStatus::Queued { .. }))
         .count();
     ui.horizontal(|ui| {
-        let mut summary = format!("{} total · {} active", app.downloads.len(), active);
+        let mut summary = tr_fmt!("{} total · {} active", app.downloads.len(), active);
         if paused > 0 {
-            summary.push_str(&format!(" · {paused} paused"));
+            summary.push_str(&tr_fmt!(" · {} paused", paused));
         }
         if queued > 0 {
-            summary.push_str(&format!(" · {queued} queued"));
+            summary.push_str(&tr_fmt!(" · {} queued", queued));
         }
         ui.label(RichText::new(summary).small().color(p.muted));
         if has_finished && ui.add(subtle_button(p, tr("Clear finished"))).clicked() {
@@ -140,7 +141,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     app.open_repository(&entry.account_id, &entry.repo_full_name);
                 }
                 ui.label(RichText::new(tr("·")).small().color(p.muted));
-                if clickable_name(ui, p, &format!("release {}", entry.release_tag), false)
+                if clickable_name(ui, p, &tr_fmt!("release {}", entry.release_tag), false)
                     .on_hover_text(tr("Open Releases tab"))
                     .clicked()
                 {
@@ -152,7 +153,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             match &entry.status {
                 DownloadStatus::Downloading { downloaded, total } => {
                     let speed = if entry.speed_bps > 0.0 {
-                        format!("{}/s", format_bytes(entry.speed_bps as u64))
+                        tr_fmt!("{}/s", format_bytes(entry.speed_bps as u64))
                     } else {
                         "calculating speed...".to_owned()
                     };
@@ -161,7 +162,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_width(ui.available_width())
-                                .text(format!(
+                                .text(tr_fmt!(
                                     "{} / {} · {speed}",
                                     format_bytes(*downloaded),
                                     format_bytes(total)
@@ -169,7 +170,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         );
                     } else {
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(tr_fmt!(
                                 "{} downloaded · {speed}",
                                 format_bytes(*downloaded)
                             ))
@@ -204,14 +205,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
                 DownloadStatus::Queued { .. } => {
                     ui.label(
-                        RichText::new("Waiting for a free download slot...")
+                        RichText::new(tr("Waiting for a free download slot..."))
                             .small()
                             .color(p.muted),
                     );
                     ui.add_space(4.0);
                     if ui
-                        .add(subtle_button(p, "Cancel"))
-                        .on_hover_text("Remove this queued download")
+                        .add(subtle_button(p, tr("Cancel")))
+                        .on_hover_text(tr("Remove this queued download"))
                         .clicked()
                     {
                         app.cancel_download(entry.id);
@@ -224,7 +225,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_width(ui.available_width())
-                                .text(format!(
+                                .text(tr_fmt!(
                                     "{} / {} · {speed}",
                                     format_bytes(*downloaded),
                                     format_bytes(total)
@@ -232,7 +233,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         );
                     } else {
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(tr_fmt!(
                                 "{} downloaded · {speed}",
                                 format_bytes(*downloaded)
                             ))
@@ -260,7 +261,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
                 DownloadStatus::Done { path, bytes } => {
                     ui.label(
-                        RichText::new(format!("{} · {path}", format_bytes(*bytes)))
+                        RichText::new(tr_fmt!("{} · {path}", format_bytes(*bytes)))
                             .small()
                             .color(p.muted),
                     );
@@ -289,7 +290,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
                 DownloadStatus::Failed { error } => {
                     ui.label(
-                        RichText::new(format!("Download failed: {error}"))
+                        RichText::new(tr_fmt!("Download failed: {}", error))
                             .small()
                             .color(p.danger),
                     );

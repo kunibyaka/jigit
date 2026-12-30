@@ -14,6 +14,7 @@ use crate::model::{
     ReviewThread, ReviewThreadComment, TimelineEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
+use crate::tr_fmt;
 use crate::worker::{Command, comments_key, repo_items_key};
 use chrono::Utc;
 use egui::RichText;
@@ -35,8 +36,8 @@ pub enum RepositoryTab {
 impl RepositoryTab {
     fn slot(self, key: &str) -> String {
         match self {
-            Self::Issues => format!("{key}:issues"),
-            Self::PullRequests => format!("{key}:pulls"),
+            Self::Issues => tr_fmt!("{}:issues", key),
+            Self::PullRequests => tr_fmt!("{}:pulls", key),
         }
     }
 }
@@ -54,11 +55,11 @@ pub enum ItemStatusFilter {
 impl ItemStatusFilter {
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All statuses",
-            Self::Open => "Open",
-            Self::Closed => "Closed",
-            Self::Merged => "Merged",
-            Self::Draft => "Draft",
+            Self::All => tr("All statuses"),
+            Self::Open => tr("Open"),
+            Self::Closed => tr("Closed"),
+            Self::Merged => tr("Merged"),
+            Self::Draft => tr("Draft"),
         }
     }
 
@@ -84,9 +85,9 @@ pub enum ItemSort {
 impl ItemSort {
     fn label(self) -> &'static str {
         match self {
-            Self::Newest => "Newest first",
-            Self::Oldest => "Oldest first",
-            Self::Title => "Title (A-Z)",
+            Self::Newest => tr("Newest first"),
+            Self::Oldest => tr("Oldest first"),
+            Self::Title => tr("Title (A-Z)"),
         }
     }
 }
@@ -121,11 +122,11 @@ pub enum RepoPageTab {
 impl RepoPageTab {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Code => "Code",
-            Self::Issues => "Issues",
-            Self::PullRequests => "Pull requests",
-            Self::Releases => "Releases",
-            Self::Activity => "Commits",
+            Self::Code => tr("Code"),
+            Self::Issues => tr("Issues"),
+            Self::PullRequests => tr("Pull requests"),
+            Self::Releases => tr("Releases"),
+            Self::Activity => tr("Commits"),
         }
     }
 }
@@ -389,7 +390,7 @@ impl RepositoryState {
         self.labels.remove(key);
         self.assignees.remove(key);
         self.milestones.remove(key);
-        let item_prefix = format!("{key}#");
+        let item_prefix = tr_fmt!("{}#", key);
         self.comments
             .retain(|entry, _| !entry.starts_with(&item_prefix));
         self.comment_loading
@@ -402,7 +403,7 @@ impl RepositoryState {
             .retain(|entry| !entry.starts_with(&item_prefix));
         self.review_errors
             .retain(|entry, _| !entry.starts_with(&item_prefix));
-        let slot_prefix = format!("{key}:");
+        let slot_prefix = tr_fmt!("{}:", key);
         self.loading
             .retain(|entry| !entry.starts_with(&slot_prefix));
         self.errors
@@ -416,7 +417,7 @@ impl RepositoryState {
         self.languages.remove(key);
         self.language_loading.retain(|entry| entry != key);
         self.language_errors.remove(key);
-        let count_prefix = format!("{key}::count::");
+        let count_prefix = tr_fmt!("{}::count::", key);
         self.commit_counts
             .retain(|entry, _| !entry.starts_with(&count_prefix));
         self.commit_count_loading
@@ -431,7 +432,7 @@ impl RepositoryState {
         self.pull_loading_more.retain(|entry| entry != key);
         self.issue_more_errors.remove(key);
         self.pull_more_errors.remove(key);
-        let detail_prefix = format!("{key}::detail::");
+        let detail_prefix = tr_fmt!("{}::detail::", key);
         self.commit_details
             .retain(|entry, _| !entry.starts_with(&detail_prefix));
         self.commit_detail_loading
@@ -882,7 +883,7 @@ impl JigitApp {
                     &decoded.rgba,
                 );
                 let texture = ctx.load_texture(
-                    format!("repo-file:{key}:{path}"),
+                    tr_fmt!("repo-file:{}:{}", key, path),
                     color_image,
                     egui::TextureOptions::LINEAR,
                 );
@@ -1254,7 +1255,7 @@ impl JigitApp {
                     false,
                 );
             }
-            Err(err) => self.set_status(format!("Could not update review thread: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not update review thread: {}", err), true),
         }
     }
 
@@ -1298,7 +1299,7 @@ impl JigitApp {
             thread_id: thread_id.to_owned(),
             resolved,
         });
-        self.set_status("Updating review thread...", false);
+        self.set_status(tr("Updating review thread..."), false);
     }
 
     fn ensure_repo_flags(&mut self, key: &str) {
@@ -1396,7 +1397,7 @@ impl JigitApp {
             repo: selection.full_name,
             starred: target,
         });
-        self.set_status("Updating star...", false);
+        self.set_status(tr("Updating star..."), false);
     }
 
     pub fn apply_repo_starred(&mut self, key: String, starred: bool, result: Result<(), String>) {
@@ -1439,7 +1440,7 @@ impl JigitApp {
                     false,
                 );
             }
-            Err(err) => self.set_status(format!("Could not update star: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not update star: {}", err), true),
         }
     }
 
@@ -1482,7 +1483,7 @@ impl JigitApp {
             repo: selection.full_name,
             watched: target,
         });
-        self.set_status("Updating watch...", false);
+        self.set_status(tr("Updating watch..."), false);
     }
 
     pub fn apply_repo_watched(&mut self, key: String, watched: bool, result: Result<(), String>) {
@@ -1506,7 +1507,7 @@ impl JigitApp {
                     false,
                 );
             }
-            Err(err) => self.set_status(format!("Could not update watch: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not update watch: {}", err), true),
         }
     }
 
@@ -1525,7 +1526,7 @@ impl JigitApp {
             return;
         };
         if self.is_demo(&account.id) {
-            self.set_status("Demo: forking is unavailable offline.", false);
+            self.set_status(tr("Demo: forking is unavailable offline."), false);
             return;
         }
         self.repository_view.repo_flags_busy = true;
@@ -1533,7 +1534,7 @@ impl JigitApp {
             account,
             repo: selection.full_name,
         });
-        self.set_status("Forking repository...", false);
+        self.set_status(tr("Forking repository..."), false);
     }
 
     pub fn apply_repo_forked(
@@ -1554,10 +1555,10 @@ impl JigitApp {
                     workspace.repos.push(fork.clone());
                 }
                 self.invalidate_combined_cache();
-                self.set_status(format!("Forked {} to {}.", repo, fork.full_name), false);
+                self.set_status(tr_fmt!("Forked {} to {}.", repo, fork.full_name), false);
                 self.open_repository(&account_id, &fork.full_name);
             }
-            Err(err) => self.set_status(format!("Could not fork repository: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not fork repository: {}", err), true),
         }
     }
 
@@ -1587,7 +1588,7 @@ impl JigitApp {
                 .retain(|t| !(t.account_id == account.id && t.full_name == selection.full_name));
             self.invalidate_combined_cache();
             self.repository_view.delete_repo_confirm = false;
-            self.set_status("Demo: repository removed locally.", false);
+            self.set_status(tr("Demo: repository removed locally."), false);
             self.go_back();
             return;
         }
@@ -1596,7 +1597,7 @@ impl JigitApp {
             account,
             repo: selection.full_name,
         });
-        self.set_status("Deleting repository...", true);
+        self.set_status(tr("Deleting repository..."), true);
     }
 
     pub fn apply_repo_deleted_event(
@@ -1626,9 +1627,9 @@ impl JigitApp {
                     self.repository_view.selection = None;
                     self.go_back();
                 }
-                self.set_status(format!("Repository {repo} deleted."), false);
+                self.set_status(tr_fmt!("Repository {} deleted.", repo), false);
             }
-            Err(err) => self.set_status(format!("Could not delete repository: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Could not delete repository: {}", err), true),
         }
     }
 
@@ -1653,7 +1654,7 @@ impl JigitApp {
         };
         let tag = form.tag.trim().to_owned();
         if tag.is_empty() {
-            self.set_status("Enter a release tag (for example v1.0.0).", true);
+            self.set_status(tr("Enter a release tag (for example v1.0.0)."), true);
             return;
         }
         let name = if form.name.trim().is_empty() {
@@ -1689,7 +1690,7 @@ impl JigitApp {
                 existing.body = (!body.is_empty()).then_some(body);
                 existing.prerelease = form.prerelease;
             } else {
-                let id = format!(
+                let id = tr_fmt!(
                     "demo-release:{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 );
@@ -1697,7 +1698,7 @@ impl JigitApp {
                     0,
                     RepoRelease {
                         id,
-                        html_url: Some(format!(
+                        html_url: Some(tr_fmt!(
                             "{}/{}/releases",
                             account.web_base(),
                             selection.full_name
@@ -1714,7 +1715,7 @@ impl JigitApp {
                 );
             }
             self.repository_view.release_form = None;
-            self.set_status("Demo: release saved locally.", false);
+            self.set_status(tr("Demo: release saved locally."), false);
             return;
         }
         self.repository_view.release_busy = true;
@@ -1728,7 +1729,7 @@ impl JigitApp {
                 body,
                 prerelease: form.prerelease,
             });
-            self.set_status("Saving release...", false);
+            self.set_status(tr("Saving release..."), false);
         } else {
             self.worker.send(Command::CreateRelease {
                 account,
@@ -1738,7 +1739,7 @@ impl JigitApp {
                 body,
                 prerelease: form.prerelease,
             });
-            self.set_status("Publishing release...", false);
+            self.set_status(tr("Publishing release..."), false);
         }
     }
 
@@ -1758,7 +1759,7 @@ impl JigitApp {
                 releases.retain(|release| release.id != release_id);
             }
             self.repository_view.release_delete_confirm = None;
-            self.set_status("Demo: release removed locally.", false);
+            self.set_status(tr("Demo: release removed locally."), false);
             return;
         }
         self.repository_view.release_busy = true;
@@ -1768,13 +1769,13 @@ impl JigitApp {
             repo: selection.full_name,
             release_id: release_id.to_owned(),
         });
-        self.set_status("Deleting release...", true);
+        self.set_status(tr("Deleting release..."), true);
     }
 
     pub fn upload_release_asset(&mut self, key: &str, release_id: &str) {
         let path = self.repository_view.release_asset_path.trim().to_owned();
         if path.is_empty() {
-            self.set_status("Enter the path of the file to attach.", true);
+            self.set_status(tr("Enter the path of the file to attach."), true);
             return;
         }
         let Some(selection) = self.repository_view.selection.clone() else {
@@ -1806,7 +1807,7 @@ impl JigitApp {
             }
             self.repository_view.release_asset_target = None;
             self.repository_view.release_asset_path.clear();
-            self.set_status("Demo: asset attached locally (no upload).", false);
+            self.set_status(tr("Demo: asset attached locally (no upload)."), false);
             return;
         }
         self.repository_view.release_busy = true;
@@ -1816,7 +1817,7 @@ impl JigitApp {
             release_id: release_id.to_owned(),
             path,
         });
-        self.set_status("Uploading release asset...", false);
+        self.set_status(tr("Uploading release asset..."), false);
     }
 
     pub fn apply_release_mutated(&mut self, key: String, result: Result<String, String>) {
@@ -1834,7 +1835,7 @@ impl JigitApp {
                     .retain(|entry| entry != &key);
                 self.set_status(message, false);
             }
-            Err(err) => self.set_status(format!("Release action failed: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Release action failed: {}", err), true),
         }
     }
 
@@ -2500,11 +2501,14 @@ impl JigitApp {
                 item.labels = labels;
             }
             self.repository_view.editing_labels = false;
-            self.set_status("Demo: labels updated locally (no network request).", false);
+            self.set_status(
+                tr("Demo: labels updated locally (no network request)."),
+                false,
+            );
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         self.repository_view.labels_busy = true;
@@ -2515,7 +2519,7 @@ impl JigitApp {
             labels,
             is_pull,
         });
-        self.set_status("Saving labels...", false);
+        self.set_status(tr("Saving labels..."), false);
     }
 
     pub fn apply_labels_loaded(&mut self, key: String, result: Result<Vec<Label>, String>) {
@@ -2554,9 +2558,9 @@ impl JigitApp {
                     item.labels = labels;
                 }
                 self.repository_view.editing_labels = false;
-                self.set_status("Labels updated.", false);
+                self.set_status(tr("Labels updated."), false);
             }
-            Err(err) => self.set_status(format!("Failed to update labels: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to update labels: {}", err), true),
         }
     }
 
@@ -2626,7 +2630,7 @@ impl JigitApp {
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         self.repository_view.meta_busy = true;
@@ -2637,7 +2641,7 @@ impl JigitApp {
             assignees,
             is_pull,
         });
-        self.set_status("Saving assignees...", false);
+        self.set_status(tr("Saving assignees..."), false);
     }
 
     fn ensure_milestones(&mut self, account_id: &str, repo: &str) {
@@ -2721,7 +2725,7 @@ impl JigitApp {
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         self.repository_view.meta_busy = true;
@@ -2732,7 +2736,7 @@ impl JigitApp {
             milestone,
             is_pull,
         });
-        self.set_status("Saving milestone...", false);
+        self.set_status(tr("Saving milestone..."), false);
     }
 
     pub fn apply_assignees_loaded(&mut self, key: String, result: Result<Vec<String>, String>) {
@@ -2788,9 +2792,9 @@ impl JigitApp {
                     item.assignees = assignees;
                 }
                 self.repository_view.editing_assignees = false;
-                self.set_status("Assignees updated.", false);
+                self.set_status(tr("Assignees updated."), false);
             }
-            Err(err) => self.set_status(format!("Failed to update assignees: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to update assignees: {}", err), true),
         }
     }
 
@@ -2817,9 +2821,9 @@ impl JigitApp {
                     item.milestone = milestone;
                 }
                 self.repository_view.editing_milestone = false;
-                self.set_status("Milestone updated.", false);
+                self.set_status(tr("Milestone updated."), false);
             }
-            Err(err) => self.set_status(format!("Failed to update milestone: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to update milestone: {}", err), true),
         }
     }
 
@@ -2866,15 +2870,15 @@ impl JigitApp {
             .filter(|line| *line > 0);
         let body = self.repository_view.review_comment_body.trim().to_owned();
         if path.is_empty() {
-            self.set_status("Enter the path of the changed file.", true);
+            self.set_status(tr("Enter the path of the changed file."), true);
             return;
         }
         let Some(line) = line else {
-            self.set_status("Enter a line number greater than zero.", true);
+            self.set_status(tr("Enter a line number greater than zero."), true);
             return;
         };
         if body.is_empty() {
-            self.set_status("Write the inline comment first.", true);
+            self.set_status(tr("Write the inline comment first."), true);
             return;
         }
         self.repository_view
@@ -2890,7 +2894,7 @@ impl JigitApp {
         let body = self.repository_view.review_body.trim().to_owned();
         let comments = self.repository_view.review_comments.clone();
         if event != ReviewEvent::Approve && body.is_empty() && comments.is_empty() {
-            self.set_status("Add a summary or at least one inline comment.", true);
+            self.set_status(tr("Add a summary or at least one inline comment."), true);
             return;
         }
         let key = comments_key(account_id, repo, number);
@@ -2900,9 +2904,11 @@ impl JigitApp {
                 if !combined.is_empty() {
                     combined.push_str("\n\n");
                 }
-                combined.push_str(&format!(
+                combined.push_str(&tr_fmt!(
                     "{}:{} — {}",
-                    comment.path, comment.line, comment.body
+                    comment.path,
+                    comment.line,
+                    comment.body
                 ));
             }
             let state = match event {
@@ -2917,7 +2923,7 @@ impl JigitApp {
                 .map(|account| account.username)
                 .unwrap_or_else(|| "you".into());
             let review = Review {
-                id: format!(
+                id: tr_fmt!(
                     "demo-review:{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
@@ -2932,11 +2938,11 @@ impl JigitApp {
                 .or_default()
                 .push(review);
             self.repository_view.reset_review_composer();
-            self.set_status("Demo: review submitted locally.", false);
+            self.set_status(tr("Demo: review submitted locally."), false);
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         self.repository_view.review_busy = true;
@@ -2948,7 +2954,7 @@ impl JigitApp {
             body,
             comments,
         });
-        self.set_status("Submitting review...", false);
+        self.set_status(tr("Submitting review..."), false);
     }
 
     pub fn apply_reviews_loaded(&mut self, key: String, result: Result<Vec<Review>, String>) {
@@ -2970,9 +2976,9 @@ impl JigitApp {
             Ok(()) => {
                 self.repository_view.reset_review_composer();
                 self.repository_view.reviews.remove(&key);
-                self.set_status(format!("Review submitted on #{number}."), false);
+                self.set_status(tr_fmt!("Review submitted on #{}.", number), false);
             }
-            Err(err) => self.set_status(format!("Failed to submit review: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to submit review: {}", err), true),
         }
     }
 
@@ -2992,7 +2998,7 @@ impl JigitApp {
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         let method = self.repository_view.merge_method;
@@ -3003,7 +3009,7 @@ impl JigitApp {
             number,
             method,
         });
-        self.set_status("Merging pull request...", false);
+        self.set_status(tr("Merging pull request..."), false);
     }
 
     pub fn apply_pull_request_merged(
@@ -3021,9 +3027,9 @@ impl JigitApp {
                     *slot = pull;
                 }
                 self.repository_view.merge_open = false;
-                self.set_status("Pull request merged.", false);
+                self.set_status(tr("Pull request merged."), false);
             }
-            Err(err) => self.set_status(format!("Failed to merge pull request: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to merge pull request: {}", err), true),
         }
     }
 
@@ -3049,11 +3055,11 @@ impl JigitApp {
                 item.state = state;
             }
             self.repository_view.editing = false;
-            self.set_status("Demo: updated locally (no network request).", false);
+            self.set_status(tr("Demo: updated locally (no network request)."), false);
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         let update = ItemUpdate {
@@ -3076,13 +3082,13 @@ impl JigitApp {
                 update,
             });
         }
-        self.set_status("Updating item...", false);
+        self.set_status(tr("Updating item..."), false);
     }
 
     fn submit_edit(&mut self, account_id: &str, repo: &str, number: u64, is_pull: bool) {
         let title = self.repository_view.edit_title.trim().to_owned();
         if title.is_empty() {
-            self.set_status("Title cannot be empty.", true);
+            self.set_status(tr("Title cannot be empty."), true);
             return;
         }
         let body = self.repository_view.edit_body.clone();
@@ -3103,11 +3109,11 @@ impl JigitApp {
                 item.body = new_body;
             }
             self.repository_view.editing = false;
-            self.set_status("Demo: updated locally (no network request).", false);
+            self.set_status(tr("Demo: updated locally (no network request)."), false);
             return;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         let update = ItemUpdate {
@@ -3131,7 +3137,7 @@ impl JigitApp {
                 update,
             });
         }
-        self.set_status("Saving changes...", false);
+        self.set_status(tr("Saving changes..."), false);
     }
 
     fn submit_comment(&mut self, account_id: &str, repo: &str, number: u64) {
@@ -3141,12 +3147,12 @@ impl JigitApp {
         }
         let key = comments_key(account_id, repo, number);
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Account not found.", true);
+            self.set_status(tr("Account not found."), true);
             return;
         };
         if self.is_demo(&account.id) {
             let comment = Comment {
-                id: format!(
+                id: tr_fmt!(
                     "demo-comment:{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
@@ -3162,7 +3168,7 @@ impl JigitApp {
                 .or_default()
                 .push(comment);
             self.repository_view.comment_draft.clear();
-            self.set_status("Demo: comment added locally.", false);
+            self.set_status(tr("Demo: comment added locally."), false);
             return;
         }
         self.repository_view.comment_pending = true;
@@ -3172,7 +3178,7 @@ impl JigitApp {
             number,
             body,
         });
-        self.set_status("Posting comment...", false);
+        self.set_status(tr("Posting comment..."), false);
     }
 
     pub fn apply_issues_loaded(&mut self, key: String, result: Result<Vec<Issue>, String>) {
@@ -3410,9 +3416,9 @@ impl JigitApp {
                     .or_default()
                     .push(comment);
                 self.repository_view.comment_draft.clear();
-                self.set_status("Comment posted.", false);
+                self.set_status(tr("Comment posted."), false);
             }
-            Err(err) => self.set_status(format!("Failed to post comment: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to post comment: {}", err), true),
         }
     }
 
@@ -3426,9 +3432,9 @@ impl JigitApp {
                     *slot = issue;
                 }
                 self.repository_view.editing = false;
-                self.set_status("Issue updated.", false);
+                self.set_status(tr("Issue updated."), false);
             }
-            Err(err) => self.set_status(format!("Failed to update issue: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to update issue: {}", err), true),
         }
     }
 
@@ -3447,9 +3453,9 @@ impl JigitApp {
                     *slot = pull;
                 }
                 self.repository_view.editing = false;
-                self.set_status("Pull request updated.", false);
+                self.set_status(tr("Pull request updated."), false);
             }
-            Err(err) => self.set_status(format!("Failed to update pull request: {err}"), true),
+            Err(err) => self.set_status(tr_fmt!("Failed to update pull request: {}", err), true),
         }
     }
 
@@ -3564,7 +3570,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .as_ref()
         .map(|repo| repo.html_url.clone())
         .or_else(|| app.current_repository_url());
-    let copy_hint = format!(
+    let copy_hint = tr_fmt!(
         "Copy repository link ({})",
         app.config
             .keybindings
@@ -3586,13 +3592,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .split_once('/')
             .unwrap_or((selection.full_name.as_str(), ""));
         if clickable_name(ui, p, owner, true)
-            .on_hover_text(format!("View {owner}'s profile and repositories"))
+            .on_hover_text(tr_fmt!("View {}'s profile and repositories", owner))
             .clicked()
         {
             app.open_owner_profile(&selection.account_id, owner);
         }
         ui.label(
-            RichText::new(format!("/{repo_name}"))
+            RichText::new(tr_fmt!("/{}", repo_name))
                 .heading()
                 .color(p.text),
         );
@@ -3607,7 +3613,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if let Some(upstream) = &upstream {
             let target = upstream.full_name.clone();
             if ui
-                .add(subtle_button(p, format!("Upstream: {}", upstream.full_name)))
+                .add(subtle_button(p, tr_fmt!("Upstream: {}", upstream.full_name)))
                 .on_hover_text(tr("Open the upstream repository inside Jigit"))
                 .clicked()
             {
@@ -3633,7 +3639,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .clicked()
             {
                 ui.ctx().copy_text(url.clone());
-                app.set_status(format!("Repository link copied: {url}"), false);
+                app.set_status(tr_fmt!("Repository link copied: {}", url), false);
             }
             if let Some(repo) = &repo {
                 link_button(ui, p, tr("Open on forge"), &repo.html_url);
@@ -3654,9 +3660,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal_wrapped(|ui| {
             let busy = app.repository_view.repo_flags_busy;
             let star_label = if flags.starred {
-                format!("Starred · {}", repo.stars)
+                tr_fmt!("Starred · {}", repo.stars)
             } else {
-                format!("Star · {}", repo.stars)
+                tr_fmt!("Star · {}", repo.stars)
             };
             if ui
                 .add_enabled(!busy, subtle_button(p, star_label))
@@ -3709,14 +3715,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     if let Some(repo) = &repo {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("Default branch: {}", repo.default_branch))
+                RichText::new(tr_fmt!("Default branch: {}", repo.default_branch))
                     .small()
                     .color(p.muted),
             );
             if let Some(count) = commit_count {
                 ui.label(RichText::new(tr("·")).small().color(p.muted));
                 ui.label(
-                    RichText::new(format!(
+                    RichText::new(tr_fmt!(
                         "{count} {}",
                         if count == 1 { "commit" } else { "commits" }
                     ))
@@ -3726,13 +3732,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.label(RichText::new(tr("·")).small().color(p.muted));
             ui.label(
-                RichText::new(format!("{} stars", repo.stars))
+                RichText::new(tr_fmt!("{} stars", repo.stars))
                     .small()
                     .color(p.muted),
             );
             ui.label(RichText::new(tr("·")).small().color(p.muted));
             ui.label(
-                RichText::new(format!("{} forks", repo.forks))
+                RichText::new(tr_fmt!("{} forks", repo.forks))
                     .small()
                     .color(p.muted),
             );
@@ -3767,9 +3773,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         (
             RepoPageTab::Issues,
             match issue_count {
-                Some(count) => format!("Issues ({count})"),
+                Some(count) => tr_fmt!("Issues ({})", count),
                 None => match repo.as_ref() {
-                    Some(repo) => format!("Issues ({})", repo.open_issues),
+                    Some(repo) => tr_fmt!("Issues ({})", repo.open_issues),
                     None => "Issues".to_owned(),
                 },
             },
@@ -3777,21 +3783,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         (
             RepoPageTab::PullRequests,
             match pull_count {
-                Some(count) => format!("Pull requests ({count})"),
+                Some(count) => tr_fmt!("Pull requests ({})", count),
                 None => "Pull requests".to_owned(),
             },
         ),
         (
             RepoPageTab::Releases,
             match release_count {
-                Some(count) => format!("Releases ({count})"),
+                Some(count) => tr_fmt!("Releases ({})", count),
                 None => "Releases".to_owned(),
             },
         ),
         (
             RepoPageTab::Activity,
             match commit_count {
-                Some(count) => format!("Commits ({count})"),
+                Some(count) => tr_fmt!("Commits ({})", count),
                 None => "Commits".to_owned(),
             },
         ),
@@ -3892,9 +3898,9 @@ fn repo_tabs(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, tabs: &[(RepoPa
 }
 
 fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
-    let slot = format!("{key}:issues");
+    let slot = tr_fmt!("{}:issues", key);
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
-        status_line(ui, p, &format!("Could not load issues: {error}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load issues: {}", error), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repository_load();
@@ -3908,12 +3914,12 @@ fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
 }
 
 fn pulls_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
-    let slot = format!("{key}:pulls");
+    let slot = tr_fmt!("{}:pulls", key);
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
         status_line(
             ui,
             p,
-            &format!("Could not load pull requests: {error}"),
+            &tr_fmt!("Could not load pull requests: {}", error),
             true,
         );
         ui.add_space(8.0);
@@ -3935,7 +3941,12 @@ fn browser_overview(
     key: &str,
 ) -> Option<std::sync::Arc<RepoOverview>> {
     if let Some(error) = app.repository_view.browser.error.clone() {
-        status_line(ui, p, &format!("Could not load repository: {error}"), true);
+        status_line(
+            ui,
+            p,
+            &tr_fmt!("Could not load repository: {}", error),
+            true,
+        );
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repo_browser();
@@ -3959,11 +3970,11 @@ fn browser_overview(
 }
 
 fn commit_detail_cache_key(repo_key: &str, sha: &str) -> String {
-    format!("{repo_key}::detail::{sha}")
+    tr_fmt!("{}::detail::{}", repo_key, sha)
 }
 
 fn commit_count_cache_key(repo_key: &str, branch: &str) -> String {
-    format!("{repo_key}::count::{branch}")
+    tr_fmt!("{}::count::{}", repo_key, branch)
 }
 
 fn looks_like_file_path(path: &str) -> bool {
@@ -4001,11 +4012,11 @@ fn is_image_path(path: &str) -> bool {
 
 fn format_size(size: u64) -> String {
     if size >= 1024 * 1024 {
-        format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
+        tr_fmt!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
     } else if size >= 1024 {
-        format!("{:.1} KB", size as f64 / 1024.0)
+        tr_fmt!("{:.1} KB", size as f64 / 1024.0)
     } else {
-        format!("{size} B")
+        tr_fmt!("{} B", size)
     }
 }
 
@@ -4018,17 +4029,20 @@ fn raw_base_for(app: &JigitApp, branch: &str) -> Option<String> {
     let (owner, repo) = selection.full_name.split_once('/')?;
     if account.forge == ForgeKind::GITHUB {
         if account.host.eq_ignore_ascii_case("github.com") {
-            Some(format!(
-                "https://raw.githubusercontent.com/{owner}/{repo}/{branch}"
+            Some(tr_fmt!(
+                "https://raw.githubusercontent.com/{}/{}/{}",
+                owner,
+                repo,
+                branch
             ))
         } else {
-            Some(format!(
+            Some(tr_fmt!(
                 "https://{}/{owner}/{repo}/raw/{branch}",
                 account.host
             ))
         }
     } else {
-        Some(format!(
+        Some(tr_fmt!(
             "{}/{}/raw/branch/{branch}",
             account.web_base(),
             selection.full_name
@@ -4094,7 +4108,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
     ui.add_space(8.0);
 
     if let Some(error) = app.repository_view.browser.file_error.clone() {
-        status_line(ui, p, &format!("Could not load file: {error}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load file: {}", error), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repo_file();
@@ -4123,7 +4137,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
                 .clicked()
         {
             ui.ctx().copy_text(content.to_string());
-            app.set_status("File contents copied.", false);
+            app.set_status(tr("File contents copied."), false);
         }
         let history_label = if app.repository_view.browser.show_file_history {
             "Hide history"
@@ -4152,7 +4166,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             if let Some(error) = app.repository_view.browser.file_raw_error.clone() {
-                status_line(ui, p, &format!("Could not load image: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load image: {}", error), true);
                 ui.add_space(6.0);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     let browser = &mut app.repository_view.browser;
@@ -4208,7 +4222,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             if parent_dir.is_empty() {
                 base
             } else {
-                format!("{}/{}", base.trim_end_matches('/'), parent_dir)
+                tr_fmt!("{}/{}", base.trim_end_matches('/'), parent_dir)
             }
         })
     } else {
@@ -4281,8 +4295,9 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         if lines.len() > shown {
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!(
-                    "Showing the first {shown} of {} lines. Open on forge to see the whole file.",
+                RichText::new(tr_fmt!(
+                    "Showing the first {} of {} lines. Open on forge to see the whole file.",
+                    shown,
                     lines.len()
                 ))
                 .small()
@@ -4299,7 +4314,7 @@ fn file_history_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, _pat
     } else if let Some(error) = app.repository_view.browser.file_history_error.clone()
         && ui
             .add(subtle_button(p, tr("Retry history")))
-            .on_hover_text(format!("Could not load history: {error}"))
+            .on_hover_text(tr_fmt!("Could not load history: {}", error))
             .clicked()
     {
         app.repository_view.browser.file_history_error = None;
@@ -4537,9 +4552,9 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 let name_clicked =
                     clickable_name_sized(ui, p, &entry.name, p.text, true, name_width)
                         .on_hover_text(if entry.is_dir {
-                            format!("Open directory {}", entry.path)
+                            tr_fmt!("Open directory {}", entry.path)
                         } else {
-                            format!("Read {} in Jigit", entry.path)
+                            tr_fmt!("Read {} in Jigit", entry.path)
                         })
                         .clicked();
                 if name_clicked {
@@ -4562,19 +4577,19 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     );
                     ui.add_space(2.0);
                     let short: String = commit.sha.chars().take(7).collect();
-                    let tooltip = format!(
+                    let tooltip = tr_fmt!(
                         "{}\n{} · {}{}",
                         commit.message,
                         commit.author,
                         short,
                         commit
                             .date
-                            .map(|date| format!(" · {}", date.format("%Y-%m-%d %H:%M UTC")))
+                            .map(|date| tr_fmt!(" · {}", date.format("%Y-%m-%d %H:%M UTC")))
                             .unwrap_or_default()
                     );
                     let clicked =
                         clickable_name_sized(ui, p, &commit.message, p.muted, false, commit_width)
-                            .on_hover_text(format!("{tooltip}\nClick to view the commit diff"))
+                            .on_hover_text(tr_fmt!("{}\nClick to view the commit diff", tooltip))
                             .clicked();
                     if clicked {
                         app.open_commit_detail(commit.sha.clone());
@@ -4696,7 +4711,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     ui.add_space(8.0);
 
     if let Some(error) = app.repository_view.release_errors.get(key).cloned() {
-        status_line(ui, p, &format!("Could not load releases: {error}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load releases: {}", error), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.repository_view.release_errors.remove(key);
@@ -4855,7 +4870,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 for asset in &release.assets {
                     let meta = match asset.download_count {
                         Some(downloads) => {
-                            format!("{} · {downloads} downloads", format_size(asset.size))
+                            tr_fmt!("{} · {downloads} downloads", format_size(asset.size))
                         }
                         None => format_size(asset.size),
                     };
@@ -4879,7 +4894,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     .unwrap_or(&repo_name)
                     .to_owned();
                 if let Some(url) = &release.source_zip {
-                    let filename = format!("{source_repo}-{}.zip", release.tag);
+                    let filename = tr_fmt!("{source_repo}-{}.zip", release.tag);
                     if full_row_button(ui, p, &filename, "Source archive (ZIP)", "Download")
                         .clicked()
                     {
@@ -4888,7 +4903,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     ui.add_space(4.0);
                 }
                 if let Some(url) = &release.source_tar {
-                    let filename = format!("{source_repo}-{}.tar.gz", release.tag);
+                    let filename = tr_fmt!("{source_repo}-{}.tar.gz", release.tag);
                     if full_row_button(ui, p, &filename, "Source archive (TAR.GZ)", "Download")
                         .clicked()
                     {
@@ -5058,7 +5073,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     if let Some(error) = &error
         && commit_count == 0
     {
-        status_line(ui, p, &format!("Could not load commits: {error}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load commits: {}", error), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_commit_list();
@@ -5078,10 +5093,15 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         .copied();
     let summary = match total_count {
         Some(total) if total as usize > commit_count => {
-            format!("{commit_count} of {total} commits loaded on {list_branch}")
+            tr_fmt!(
+                "{} of {} commits loaded on {}",
+                commit_count,
+                total,
+                list_branch
+            )
         }
-        Some(total) => format!("{total} commits on {list_branch}"),
-        None => format!("{commit_count} commits loaded on {list_branch}"),
+        Some(total) => tr_fmt!("{} commits on {}", total, list_branch),
+        None => tr_fmt!("{} commits loaded on {}", commit_count, list_branch),
     };
     ui.label(RichText::new(summary).small().color(p.muted));
     ui.add_space(6.0);
@@ -5142,7 +5162,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             });
                             ui.horizontal(|ui| {
                                 if clickable_name_colored(ui, p, &commit.author, p.muted, false)
-                                    .on_hover_text(format!("View {}'s profile", commit.author))
+                                    .on_hover_text(tr_fmt!("View {}'s profile", commit.author))
                                     .clicked()
                                 {
                                     let account_id = app
@@ -5164,13 +5184,13 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                 }
                                 if let Some((additions, deletions)) = stats {
                                     ui.label(
-                                        RichText::new(format!("+{additions}"))
+                                        RichText::new(tr_fmt!("+{}", additions))
                                             .small()
                                             .strong()
                                             .color(p.success),
                                     );
                                     ui.label(
-                                        RichText::new(format!("-{deletions}"))
+                                        RichText::new(tr_fmt!("-{}", deletions))
                                             .small()
                                             .strong()
                                             .color(p.danger),
@@ -5197,7 +5217,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     ui.horizontal(|ui| {
         if let Some(error) = &error {
             ui.label(
-                RichText::new(format!("Could not load more commits: {error}"))
+                RichText::new(tr_fmt!("Could not load more commits: {}", error))
                     .small()
                     .color(p.danger),
             );
@@ -5216,13 +5236,13 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 app.load_more_commits();
             }
             ui.label(
-                RichText::new(format!("Showing the latest {commit_count} commits"))
+                RichText::new(tr_fmt!("Showing the latest {} commits", commit_count))
                     .small()
                     .color(p.muted),
             );
         } else {
             ui.label(
-                RichText::new(format!("All {commit_count} commits loaded."))
+                RichText::new(tr_fmt!("All {} commits loaded.", commit_count))
                     .small()
                     .color(p.muted),
             );
@@ -5279,7 +5299,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     });
     ui.add_space(10.0);
     if let Some(err) = error {
-        status_line(ui, p, &format!("Could not load commit: {err}"), true);
+        status_line(ui, p, &tr_fmt!("Could not load commit: {}", err), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             retry = true;
@@ -5335,7 +5355,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     if clickable_name(ui, p, &detail.author, true)
-                        .on_hover_text(format!("View {}'s profile", detail.author))
+                        .on_hover_text(tr_fmt!("View {}'s profile", detail.author))
                         .clicked()
                     {
                         open_owner = Some(detail.author.clone());
@@ -5362,19 +5382,19 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 badge(
                     ui,
                     p,
-                    &format!("+{}", detail.additions),
+                    &tr_fmt!("+{}", detail.additions),
                     p.success_soft,
                     p.success,
                 );
                 badge(
                     ui,
                     p,
-                    &format!("-{}", detail.deletions),
+                    &tr_fmt!("-{}", detail.deletions),
                     p.danger_soft,
                     p.danger,
                 );
                 ui.label(
-                    RichText::new(format!("{} files changed", detail.files.len()))
+                    RichText::new(tr_fmt!("{} files changed", detail.files.len()))
                         .small()
                         .color(p.muted),
                 );
@@ -5409,7 +5429,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                     if let Some(previous) = &file.previous_path {
                         ui.label(
-                            RichText::new(format!("from {previous}"))
+                            RichText::new(tr_fmt!("from {}", previous))
                                 .small()
                                 .color(p.muted),
                         );
@@ -5418,7 +5438,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if file.additions > 0 {
                             ui.label(
-                                RichText::new(format!("+{}", file.additions))
+                                RichText::new(tr_fmt!("+{}", file.additions))
                                     .small()
                                     .strong()
                                     .color(p.success),
@@ -5426,7 +5446,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         }
                         if file.deletions > 0 {
                             ui.label(
-                                RichText::new(format!("-{}", file.deletions))
+                                RichText::new(tr_fmt!("-{}", file.deletions))
                                     .small()
                                     .strong()
                                     .color(p.danger),
@@ -5534,9 +5554,10 @@ fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
         });
     if all_line_count > lines.len() {
         ui.label(
-            RichText::new(format!(
-                "Diff truncated: showing the first {} of {all_line_count} lines. Open on forge to see the rest.",
-                lines.len()
+            RichText::new(tr_fmt!(
+                "Diff truncated: showing the first {} of {} lines. Open on forge to see the rest.",
+                lines.len(),
+                all_line_count
             ))
             .small()
             .color(p.muted),
@@ -5624,19 +5645,19 @@ fn language_bar(ui: &mut egui::Ui, p: &Palette, languages: &[LanguageStat]) {
         for language in languages.iter().take(8) {
             let share = language.bytes as f32 / total as f32 * 100.0;
             let percent = if share >= 10.0 {
-                format!("{share:.0}%")
+                tr_fmt!("{:.0}%", share)
             } else {
-                format!("{share:.1}%")
+                tr_fmt!("{:.1}%", share)
             };
             let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             ui.painter()
                 .circle_filled(dot.center(), 4.0, p.language_color(&language.name));
             ui.label(
-                RichText::new(format!("{} {percent}", language.name))
+                RichText::new(tr_fmt!("{} {percent}", language.name))
                     .small()
                     .color(p.text),
             )
-            .on_hover_text(format!("{} bytes ({share:.1}%)", language.bytes));
+            .on_hover_text(tr_fmt!("{} bytes ({share:.1}%)", language.bytes));
         }
     });
 }
@@ -5646,10 +5667,10 @@ fn loading_state(ui: &mut egui::Ui, p: &Palette, loading: &[String], slot: &str,
         if loading.iter().any(|entry| entry == slot) {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(format!("Loading {noun}...")).color(p.muted));
+                ui.label(RichText::new(tr_fmt!("Loading {}...", noun)).color(p.muted));
             });
         } else {
-            ui.label(RichText::new(format!("No {noun} loaded yet.")).color(p.muted));
+            ui.label(RichText::new(tr_fmt!("No {} loaded yet.", noun)).color(p.muted));
         }
     });
 }
@@ -5767,7 +5788,7 @@ fn label_editor(
                 for label in &labels {
                     let selected = app.repository_view.label_draft.contains(&label.name);
                     let text = if selected {
-                        format!("x {}", label.name)
+                        tr_fmt!("x {}", label.name)
                     } else {
                         label.name.clone()
                     };
@@ -5824,7 +5845,7 @@ fn label_editor(
                     );
                 });
             } else if let Some(error) = app.repository_view.label_errors.get(&key).cloned() {
-                status_line(ui, p, &format!("Could not load labels: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load labels: {}", error), true);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_labels(account_id, repo);
                 }
@@ -5869,9 +5890,9 @@ fn assignee_editor(
                 for login in &candidates {
                     let selected = app.repository_view.assignee_draft.contains(login);
                     let text = if selected {
-                        format!("x @{login}")
+                        tr_fmt!("x @{}", login)
                     } else {
-                        format!("@{login}")
+                        tr_fmt!("@{}", login)
                     };
                     let fill = if selected { p.brand } else { p.panel };
                     let color = if selected { p.on_brand } else { p.text };
@@ -5921,7 +5942,7 @@ fn assignee_editor(
                     );
                 });
             } else if let Some(error) = app.repository_view.assignee_errors.get(&key).cloned() {
-                status_line(ui, p, &format!("Could not load assignees: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load assignees: {}", error), true);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_assignees(account_id, repo);
                 }
@@ -5982,7 +6003,7 @@ fn milestone_editor(
                     let selected = app.repository_view.milestone_draft.as_deref()
                         == Some(milestone.id.as_str());
                     let text = if selected {
-                        format!("x {}", milestone.title)
+                        tr_fmt!("x {}", milestone.title)
                     } else {
                         milestone.title.clone()
                     };
@@ -6029,7 +6050,12 @@ fn milestone_editor(
                     );
                 });
             } else if let Some(error) = app.repository_view.milestone_errors.get(&key).cloned() {
-                status_line(ui, p, &format!("Could not load milestones: {error}"), true);
+                status_line(
+                    ui,
+                    p,
+                    &tr_fmt!("Could not load milestones: {}", error),
+                    true,
+                );
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_milestones(account_id, repo);
                 }
@@ -6046,7 +6072,7 @@ fn milestone_editor(
 
 fn user_label(ui: &mut egui::Ui, p: &Palette, username: &str) {
     ui.label(
-        RichText::new(format!("@{username}"))
+        RichText::new(tr_fmt!("@{}", username))
             .small()
             .color(p.brand_strong),
     );
@@ -6072,7 +6098,7 @@ fn item_meta_line(
             badge(
                 ui,
                 p,
-                &format!("Milestone: {}", milestone.title),
+                &tr_fmt!("Milestone: {}", milestone.title),
                 p.brand_soft,
                 p.brand_strong,
             );
@@ -6144,7 +6170,7 @@ fn comment_section(
     ui.separator();
     ui.add_space(6.0);
     let heading = match app.repository_view.comments.get(&key).map(Vec::len) {
-        Some(count) => format!("Comments ({count})"),
+        Some(count) => tr_fmt!("Comments ({})", count),
         None => "Comments".to_owned(),
     };
     ui.label(RichText::new(heading).strong().color(p.text));
@@ -6170,11 +6196,11 @@ fn comment_section(
                     if clickable_name_colored(
                         ui,
                         p,
-                        &format!("@{}", comment.author),
+                        &tr_fmt!("@{}", comment.author),
                         p.brand_strong,
                         true,
                     )
-                    .on_hover_text(format!("View {}'s profile", comment.author))
+                    .on_hover_text(tr_fmt!("View {}'s profile", comment.author))
                     .clicked()
                     {
                         app.open_owner_profile(account_id, &comment.author);
@@ -6206,7 +6232,7 @@ fn comment_section(
                     );
                 });
             } else if let Some(error) = app.repository_view.comment_errors.get(&key).cloned() {
-                status_line(ui, p, &format!("Could not load comments: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load comments: {}", error), true);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_comments(account_id, repo, number);
                 }
@@ -6267,7 +6293,7 @@ fn review_section(
     ui.separator();
     ui.add_space(6.0);
     let heading = match app.repository_view.reviews.get(&key).map(Vec::len) {
-        Some(count) => format!("Reviews ({count})"),
+        Some(count) => tr_fmt!("Reviews ({})", count),
         None => "Reviews".to_owned(),
     };
     ui.label(RichText::new(heading).strong().color(p.text));
@@ -6315,7 +6341,7 @@ fn review_section(
                     );
                 });
             } else if let Some(error) = app.repository_view.review_errors.get(&key).cloned() {
-                status_line(ui, p, &format!("Could not load reviews: {error}"), true);
+                status_line(ui, p, &tr_fmt!("Could not load reviews: {}", error), true);
                 if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_reviews(account_id, repo, number);
                 }
@@ -6371,9 +6397,11 @@ fn review_section(
             for (index, comment) in app.repository_view.review_comments.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(tr_fmt!(
                             "{}:{} — {}",
-                            comment.path, comment.line, comment.body
+                            comment.path,
+                            comment.line,
+                            comment.body
                         ))
                         .small()
                         .color(p.text),
@@ -6467,7 +6495,7 @@ fn matches_issue(issue: &Issue, filters: &ItemFilters) -> bool {
     if query.is_empty() {
         return true;
     }
-    let haystack = format!(
+    let haystack = tr_fmt!(
         "#{} {} {} {} {}",
         issue.number,
         issue.title,
@@ -6492,7 +6520,7 @@ fn matches_pull(pull: &PullRequest, filters: &ItemFilters) -> bool {
     if query.is_empty() {
         return true;
     }
-    let haystack = format!(
+    let haystack = tr_fmt!(
         "#{} {} {} {} {} {} {}",
         pull.number,
         pull.title,
@@ -6526,7 +6554,7 @@ fn filter_bar(
         );
         let _ = search;
         egui::ComboBox::new(
-            format!("{id_prefix}_status_filter"),
+            tr_fmt!("{}_status_filter", id_prefix),
             RichText::new(tr("Status")).small().color(p.muted),
         )
         .selected_text(filters.status.label())
@@ -6546,7 +6574,7 @@ fn filter_bar(
         });
         let label_text = filters.label.as_deref().unwrap_or("All labels");
         egui::ComboBox::new(
-            format!("{id_prefix}_label_filter"),
+            tr_fmt!("{}_label_filter", id_prefix),
             RichText::new(tr("Label")).small().color(p.muted),
         )
         .selected_text(label_text)
@@ -6557,7 +6585,7 @@ fn filter_bar(
             }
         });
         egui::ComboBox::new(
-            format!("{id_prefix}_sort"),
+            tr_fmt!("{}_sort", id_prefix),
             RichText::new(tr("Sort")).small().color(p.muted),
         )
         .selected_text(filters.sort.label())
@@ -6585,8 +6613,8 @@ fn item_author_row(
 ) {
     commit_avatar(app, ui, p, forge, author, avatar_url, 22.0);
     ui.add_space(2.0);
-    if clickable_name_colored(ui, p, &format!("@{author}"), p.muted, false)
-        .on_hover_text(format!("View {author}'s profile"))
+    if clickable_name_colored(ui, p, &tr_fmt!("@{}", author), p.muted, false)
+        .on_hover_text(tr_fmt!("View {}'s profile", author))
         .clicked()
     {
         app.open_owner_profile(account_id, author);
@@ -6605,7 +6633,12 @@ fn item_author_row(
 fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, issues_len: usize) {
     if issues_len == 0 {
         if let Some(error) = app.repository_view.issue_more_errors.get(key).cloned() {
-            status_line(ui, p, &format!("Could not load more issues: {error}"), true);
+            status_line(
+                ui,
+                p,
+                &tr_fmt!("Could not load more issues: {}", error),
+                true,
+            );
         } else if app
             .repository_view
             .issue_loading_more
@@ -6692,7 +6725,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
         .any(|e| e == key);
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(format!(
+            RichText::new(tr_fmt!(
                 "Showing {} of {} loaded issues",
                 filtered.len(),
                 issues_len
@@ -6739,7 +6772,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
                     if clickable_name_colored(
                         ui,
                         p,
-                        &format!("#{} {}", issue.number, issue.title),
+                        &tr_fmt!("#{} {}", issue.number, issue.title),
                         p.text,
                         true,
                     )
@@ -6753,7 +6786,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
                         let comments = if issue.comments == 1 {
                             "1 comment".to_owned()
                         } else {
-                            format!("{} comments", issue.comments)
+                            tr_fmt!("{} comments", issue.comments)
                         };
                         ui.label(RichText::new(comments).small().color(p.muted));
                     });
@@ -6804,7 +6837,7 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
         ui.horizontal(|ui| {
             state_badge(ui, p, issue.state);
             ui.label(
-                RichText::new(format!("#{} {}", issue.number, issue.title))
+                RichText::new(tr_fmt!("#{} {}", issue.number, issue.title))
                     .heading()
                     .color(p.text),
             );
@@ -6822,8 +6855,8 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
             );
             ui.add_space(2.0);
             ui.label(RichText::new(tr("opened by")).small().color(p.muted));
-            if clickable_name(ui, p, &format!("@{}", issue.author), true)
-                .on_hover_text(format!("View {}'s profile", issue.author))
+            if clickable_name(ui, p, &tr_fmt!("@{}", issue.author), true)
+                .on_hover_text(tr_fmt!("View {}'s profile", issue.author))
                 .clicked()
             {
                 app.open_owner_profile(&issue.account_id, &issue.author);
@@ -6930,7 +6963,7 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
         );
         ui.add_space(12.0);
         ui.label(
-            RichText::new(format!("{} comments", issue.comments))
+            RichText::new(tr_fmt!("{} comments", issue.comments))
                 .small()
                 .color(p.muted),
         );
@@ -6943,7 +6976,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
             status_line(
                 ui,
                 p,
-                &format!("Could not load more pull requests: {error}"),
+                &tr_fmt!("Could not load more pull requests: {}", error),
                 true,
             );
         } else if app
@@ -7035,7 +7068,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
         .any(|e| e == key);
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(format!(
+            RichText::new(tr_fmt!(
                 "Showing {} of {} loaded pull requests",
                 filtered.len(),
                 pulls_len
@@ -7083,7 +7116,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
                     if clickable_name_colored(
                         ui,
                         p,
-                        &format!("#{} {}", pull.number, pull.title),
+                        &tr_fmt!("#{} {}", pull.number, pull.title),
                         p.text,
                         true,
                     )
@@ -7097,7 +7130,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
                         badge(
                             ui,
                             p,
-                            &format!("{} -> {}", pull.head, pull.base),
+                            &tr_fmt!("{} -> {}", pull.head, pull.base),
                             p.brand_soft,
                             p.brand_strong,
                         );
@@ -7152,9 +7185,10 @@ fn more_items_footer(
         status_line(
             ui,
             p,
-            &format!(
-                "Could not load more {}: {error}",
-                has_more.unwrap_or("items")
+            &tr_fmt!(
+                "Could not load more {}: {}",
+                has_more.unwrap_or("items"),
+                error
             ),
             true,
         );
@@ -7166,7 +7200,7 @@ fn more_items_footer(
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                RichText::new(format!("Loading more {}...", has_more.unwrap_or("items")))
+                RichText::new(tr_fmt!("Loading more {}...", has_more.unwrap_or("items")))
                     .small()
                     .color(p.muted),
             );
@@ -7188,7 +7222,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
         ui.horizontal(|ui| {
             state_badge(ui, p, pull.state);
             ui.label(
-                RichText::new(format!("#{} {}", pull.number, pull.title))
+                RichText::new(tr_fmt!("#{} {}", pull.number, pull.title))
                     .heading()
                     .color(p.text),
             );
@@ -7206,8 +7240,8 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             );
             ui.add_space(2.0);
             ui.label(RichText::new(tr("opened by")).small().color(p.muted));
-            if clickable_name(ui, p, &format!("@{}", pull.author), true)
-                .on_hover_text(format!("View {}'s profile", pull.author))
+            if clickable_name(ui, p, &tr_fmt!("@{}", pull.author), true)
+                .on_hover_text(tr_fmt!("View {}'s profile", pull.author))
                 .clicked()
             {
                 app.open_owner_profile(&pull.account_id, &pull.author);
@@ -7226,7 +7260,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             badge(
                 ui,
                 p,
-                &format!("{} -> {}", pull.head, pull.base),
+                &tr_fmt!("{} -> {}", pull.head, pull.base),
                 p.brand_soft,
                 p.brand_strong,
             );
@@ -7496,7 +7530,7 @@ fn pull_checks_section(
     if let Some(error) = app.repository_view.pull_checks_errors.get(&key).cloned() {
         ui.add_space(6.0);
         ui.label(
-            RichText::new(format!("Checks unavailable: {error}"))
+            RichText::new(tr_fmt!("Checks unavailable: {}", error))
                 .small()
                 .color(p.muted),
         );
@@ -7516,7 +7550,7 @@ fn pull_checks_section(
     ui.separator();
     ui.add_space(6.0);
     ui.label(
-        RichText::new(format!("Checks · {passed}/{} passing", checks.len()))
+        RichText::new(tr_fmt!("Checks · {}/{} passing", passed, checks.len()))
             .small()
             .strong()
             .color(p.muted),
@@ -7577,7 +7611,7 @@ fn timeline_section(
     if let Some(error) = app.repository_view.timeline_errors.get(&key).cloned() {
         ui.add_space(4.0);
         ui.label(
-            RichText::new(format!("Activity timeline unavailable: {error}"))
+            RichText::new(tr_fmt!("Activity timeline unavailable: {}", error))
                 .small()
                 .color(p.muted),
         );
@@ -7611,8 +7645,8 @@ fn timeline_section(
                 event.avatar_url.as_deref(),
                 20.0,
             );
-            if clickable_name(ui, p, &format!("@{}", event.actor), false)
-                .on_hover_text(format!("View {}'s profile", event.actor))
+            if clickable_name(ui, p, &tr_fmt!("@{}", event.actor), false)
+                .on_hover_text(tr_fmt!("View {}'s profile", event.actor))
                 .clicked()
             {
                 app.open_owner_profile(account_id, &event.actor);
@@ -7658,7 +7692,7 @@ fn review_threads_section(
     }
     if let Some(error) = app.repository_view.review_threads_errors.get(&key).cloned() {
         ui.label(
-            RichText::new(format!("Review threads unavailable: {error}"))
+            RichText::new(tr_fmt!("Review threads unavailable: {}", error))
                 .small()
                 .color(p.muted),
         );
@@ -7676,8 +7710,9 @@ fn review_threads_section(
         .filter(|thread| thread.resolved == Some(false))
         .count();
     ui.label(
-        RichText::new(format!(
-            "Review threads · {unresolved} unresolved of {}",
+        RichText::new(tr_fmt!(
+            "Review threads · {} unresolved of {}",
+            unresolved,
             threads.len()
         ))
         .small()
@@ -7698,7 +7733,7 @@ fn review_threads_section(
                 }
                 if !thread.path.is_empty() {
                     let location = match thread.line {
-                        Some(line) => format!("{}:{line}", thread.path),
+                        Some(line) => tr_fmt!("{}:{line}", thread.path),
                         None => thread.path.clone(),
                     };
                     ui.label(RichText::new(location).monospace().small().color(p.muted));
@@ -7722,8 +7757,8 @@ fn review_threads_section(
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if !comment.author.is_empty()
-                        && clickable_name(ui, p, &format!("@{}", comment.author), false)
-                            .on_hover_text(format!("View {}'s profile", comment.author))
+                        && clickable_name(ui, p, &tr_fmt!("@{}", comment.author), false)
+                            .on_hover_text(tr_fmt!("View {}'s profile", comment.author))
                             .clicked()
                     {
                         app.open_owner_profile(account_id, &comment.author);
@@ -7756,7 +7791,7 @@ fn pull_files_section(
         status_line(
             ui,
             p,
-            &format!("Could not load changed files: {error}"),
+            &tr_fmt!("Could not load changed files: {}", error),
             true,
         );
         ui.add_space(6.0);
@@ -7798,7 +7833,7 @@ fn pull_files_section(
     let total_additions: u32 = files.iter().map(|file| file.additions).sum();
     let total_deletions: u32 = files.iter().map(|file| file.deletions).sum();
     ui.label(
-        RichText::new(format!(
+        RichText::new(tr_fmt!(
             "{} changed {} · +{} -{}",
             files.len(),
             if files.len() == 1 { "file" } else { "files" },
@@ -7817,7 +7852,10 @@ fn pull_files_section(
                 let label = if pending_total == 1 {
                     "1 inline comment pending in the review composer.".to_owned()
                 } else {
-                    format!("{pending_total} inline comments pending in the review composer.")
+                    tr_fmt!(
+                        "{} inline comments pending in the review composer.",
+                        pending_total
+                    )
                 };
                 ui.label(RichText::new(label).small().color(p.text));
                 if ui.add(subtle_button(p, tr("Review & submit"))).clicked() {
@@ -7839,19 +7877,19 @@ fn pull_files_section(
             ui.label(RichText::new(&file.path).monospace().strong().color(p.text));
             if let Some(previous) = &file.previous_path {
                 ui.label(
-                    RichText::new(format!("from {previous}"))
+                    RichText::new(tr_fmt!("from {}", previous))
                         .small()
                         .color(p.muted),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("-{}", file.deletions))
+                    RichText::new(tr_fmt!("-{}", file.deletions))
                         .small()
                         .color(p.danger),
                 );
                 ui.label(
-                    RichText::new(format!("+{}", file.additions))
+                    RichText::new(tr_fmt!("+{}", file.additions))
                         .small()
                         .color(p.success),
                 );
@@ -7881,7 +7919,7 @@ fn pull_files_section(
                     badge(
                         ui,
                         p,
-                        &format!("line {}", comment.line),
+                        &tr_fmt!("line {}", comment.line),
                         p.brand_soft,
                         p.brand_strong,
                     );
@@ -7955,7 +7993,7 @@ fn pull_files_section(
                         false,
                     );
                 } else {
-                    app.set_status("Enter a line number and comment text.", true);
+                    app.set_status(tr("Enter a line number and comment text."), true);
                     app.repository_view.inline_review_form = Some(form);
                 }
             } else {
@@ -7988,7 +8026,7 @@ fn pull_commits_section(
         status_line(
             ui,
             p,
-            &format!("Could not load pull request commits: {error}"),
+            &tr_fmt!("Could not load pull request commits: {}", error),
             true,
         );
         ui.add_space(6.0);

@@ -167,6 +167,10 @@ pub struct UiPrefs {
     pub active_account: Option<String>,
     #[serde(default)]
     pub tracked_repos: Vec<TrackedRepo>,
+    #[serde(default = "default_notification_grouped")]
+    pub notification_grouped: bool,
+    #[serde(default)]
+    pub saved_searches: Vec<String>,
 }
 
 impl Default for UiPrefs {
@@ -180,8 +184,14 @@ impl Default for UiPrefs {
             search: String::new(),
             active_account: None,
             tracked_repos: Vec::new(),
+            notification_grouped: default_notification_grouped(),
+            saved_searches: Vec::new(),
         }
     }
+}
+
+fn default_notification_grouped() -> bool {
+    true
 }
 
 fn default_view() -> String {
@@ -457,6 +467,7 @@ mod tests {
                     account_id: "codeberg:codeberg.org:alice".into(),
                     full_name: "alice/demo".into(),
                 }],
+                ..UiPrefs::default()
             },
             ..AppConfig::default()
         };

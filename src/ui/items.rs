@@ -7,6 +7,7 @@ use crate::demo;
 use crate::i18n::tr;
 use crate::model::ItemState;
 use crate::theme::{Palette, primary_button, subtle_button};
+use crate::tr_fmt;
 use crate::worker::{Command, repo_items_key};
 use chrono::{DateTime, Utc};
 use egui::RichText;
@@ -49,7 +50,7 @@ impl JigitApp {
                     .or_insert_with(|| demo::pulls_for(&account, &tracked_repo.full_name));
                 continue;
             }
-            let issues_slot = format!("{key}:issues");
+            let issues_slot = tr_fmt!("{}:issues", key);
             if !self.repository_view.issues.contains_key(&key)
                 && !self.repository_view.loading.contains(&issues_slot)
                 && !self.repository_view.errors.contains_key(&issues_slot)
@@ -60,7 +61,7 @@ impl JigitApp {
                     repo: tracked_repo.full_name.clone(),
                 });
             }
-            let pulls_slot = format!("{key}:pulls");
+            let pulls_slot = tr_fmt!("{}:pulls", key);
             if !self.repository_view.pulls.contains_key(&key)
                 && !self.repository_view.loading.contains(&pulls_slot)
                 && !self.repository_view.errors.contains_key(&pulls_slot)
@@ -92,8 +93,12 @@ impl JigitApp {
     pub fn retry_tracked_items(&mut self) {
         for tracked in self.tracked_repos_visible() {
             let key = repo_items_key(&tracked.account_id, &tracked.full_name);
-            self.repository_view.errors.remove(&format!("{key}:issues"));
-            self.repository_view.errors.remove(&format!("{key}:pulls"));
+            self.repository_view
+                .errors
+                .remove(&tr_fmt!("{}:issues", key));
+            self.repository_view
+                .errors
+                .remove(&tr_fmt!("{}:pulls", key));
         }
         self.ensure_tracked_items();
     }
@@ -170,9 +175,9 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
     let mut errors: Vec<String> = Vec::new();
     for tracked in &tracked {
         let key = repo_items_key(&tracked.account_id, &tracked.full_name);
-        let slot = format!("{key}:{}", if is_pull { "pulls" } else { "issues" });
+        let slot = tr_fmt!("{key}:{}", if is_pull { "pulls" } else { "issues" });
         if let Some(error) = app.repository_view.errors.get(&slot) {
-            errors.push(format!("{}: {error}", tracked.full_name));
+            errors.push(tr_fmt!("{}: {error}", tracked.full_name));
         }
         if app
             .repository_view
@@ -236,7 +241,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
 
     if !errors.is_empty() {
         for error in &errors {
-            status_line(ui, p, &format!("Could not load items: {error}"), true);
+            status_line(ui, p, &tr_fmt!("Could not load items: {}", error), true);
             ui.add_space(6.0);
         }
         if ui.add(subtle_button(p, tr("Retry"))).clicked() {
@@ -248,7 +253,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                RichText::new(format!("Loading items for {}...", loading_slots.join(", ")))
+                RichText::new(tr_fmt!("Loading items for {}...", loading_slots.join(", ")))
                     .small()
                     .color(p.muted),
             );
@@ -277,7 +282,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             }
             ui.horizontal(|ui| {
                 state_badge(ui, p, row.state);
-                if clickable_name(ui, p, &format!("#{} {}", row.number, row.title), true)
+                if clickable_name(ui, p, &tr_fmt!("#{} {}", row.number, row.title), true)
                     .on_hover_text(tr("Open in repository"))
                     .clicked()
                 {
@@ -297,7 +302,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                 ui.label(RichText::new(&row.repo).small().color(p.muted));
                 ui.label(RichText::new(tr("·")).small().color(p.muted));
                 ui.label(
-                    RichText::new(format!("@{}", row.author))
+                    RichText::new(tr_fmt!("@{}", row.author))
                         .small()
                         .color(p.brand_strong),
                 );
@@ -310,7 +315,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                 }
                 if row.comments > 0 {
                     ui.label(
-                        RichText::new(format!("{} comments", row.comments))
+                        RichText::new(tr_fmt!("{} comments", row.comments))
                             .small()
                             .color(p.muted),
                     );

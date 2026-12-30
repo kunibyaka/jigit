@@ -6,6 +6,7 @@ use crate::git::LocalRepoInfo;
 use crate::i18n::tr;
 use crate::model::{Issue, PullRequest};
 use crate::theme::{Palette, primary_button, subtle_button};
+use crate::tr_fmt;
 use crate::worker::LocalPushRequest;
 use egui::RichText;
 
@@ -19,8 +20,8 @@ pub enum ComposeMode {
 impl ComposeMode {
     fn label(self) -> &'static str {
         match self {
-            Self::Issue => "New issue",
-            Self::PullRequest => "New pull request",
+            Self::Issue => tr("New issue"),
+            Self::PullRequest => tr("New pull request"),
         }
     }
 }
@@ -132,7 +133,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             accounts
                 .iter()
                 .find(|a| a.id == app.compose.account_id)
-                .map(|a| format!("{} · {} ({})", a.label(), a.username, a.forge))
+                .map(|a| tr_fmt!("{} · {} ({})", a.label(), a.username, a.forge))
                 .unwrap_or_else(|| "Select account".into()),
         )
         .show_ui(ui, |ui| {
@@ -140,7 +141,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.selectable_value(
                     &mut app.compose.account_id,
                     account.id.clone(),
-                    format!(
+                    tr_fmt!(
                         "{} · {} ({})",
                         account.label(),
                         account.username,
@@ -304,7 +305,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         Ok(info) => {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(format!("On branch {}", info.branch))
+                                    RichText::new(tr_fmt!("On branch {}", info.branch))
                                         .small()
                                         .color(p.text),
                                 );
@@ -312,7 +313,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                     badge(
                                         ui,
                                         p,
-                                        &format!("{} uncommitted", info.changed_files),
+                                        &tr_fmt!("{} uncommitted", info.changed_files),
                                         p.gold_soft,
                                         p.warning,
                                     );
@@ -335,7 +336,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                     .any(|remote| remote == app.compose.remote.trim())
                             {
                                 ui.label(
-                                    RichText::new(format!(
+                                    RichText::new(tr_fmt!(
                                         "Remote '{}' is not configured (available: {}).",
                                         app.compose.remote.trim(),
                                         info.remotes.join(", ")
@@ -345,14 +346,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                 );
                             } else {
                                 ui.label(
-                                    RichText::new(format!("Remotes: {}", info.remotes.join(", ")))
+                                    RichText::new(tr_fmt!("Remotes: {}", info.remotes.join(", ")))
                                         .small()
                                         .color(p.muted),
                                 );
                             }
                         }
                         Err(err) => {
-                            status_line(ui, p, &format!("Local git: {err}"), true);
+                            status_line(ui, p, &tr_fmt!("Local git: {}", err), true);
                         }
                     }
                 }
@@ -400,9 +401,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             super::widgets::state_badge(ui, p, issue.state);
                             ui.label(RichText::new(&issue.title).strong().color(p.text));
                             ui.label(
-                                RichText::new(format!(
+                                RichText::new(tr_fmt!(
                                     "#{} · {}",
-                                    issue.number, issue.repo_full_name
+                                    issue.number,
+                                    issue.repo_full_name
                                 ))
                                 .small()
                                 .color(p.muted),
@@ -414,9 +416,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             super::widgets::state_badge(ui, p, pr.state);
                             ui.label(RichText::new(&pr.title).strong().color(p.text));
                             ui.label(
-                                RichText::new(format!(
+                                RichText::new(tr_fmt!(
                                     "#{} · {} -> {}",
-                                    pr.number, pr.head, pr.base
+                                    pr.number,
+                                    pr.head,
+                                    pr.base
                                 ))
                                 .small()
                                 .color(p.muted),
@@ -433,7 +437,7 @@ impl JigitApp {
     pub fn submit_compose(&mut self) {
         let account_id = self.compose.account_id.clone();
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
-            self.set_status("Select an account first.", true);
+            self.set_status(tr("Select an account first."), true);
             return;
         };
         let repo = self.compose.repo.trim().to_owned();
@@ -488,7 +492,7 @@ impl JigitApp {
                     title,
                     body,
                 });
-                self.set_status("Submitting...", false);
+                self.set_status(tr("Submitting..."), false);
             }
             ComposeMode::PullRequest => {
                 let push_local = self.compose.push_local;

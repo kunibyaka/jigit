@@ -1391,7 +1391,10 @@ impl ForgeAdapter for CodebergAdapter {
                     repo_full_name: intern(&repo_full_name),
                     subject_title,
                     subject_type,
-                    reason: subject_type.as_str().to_owned(),
+                    reason: n
+                        .reason
+                        .filter(|reason| !reason.is_empty())
+                        .unwrap_or_else(|| subject_type.as_str().to_owned()),
                     unread: n.unread,
                     html_url,
                     updated_at: n.updated_at,
@@ -2382,6 +2385,8 @@ struct CbNotificationRepo {
 struct CbNotification {
     id: u64,
     unread: bool,
+    #[serde(default)]
+    reason: Option<String>,
     updated_at: Option<DateTime<Utc>>,
     subject: Option<CbSubject>,
     repository: Option<CbNotificationRepo>,
