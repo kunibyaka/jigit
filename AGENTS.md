@@ -26,6 +26,10 @@ non-English text into tracked files.
    raw `Color32` literals in UI modules. Follow [DESIGN.md](DESIGN.md).
 6. **Small, compiling commits.** Each commit should build and pass
    `cargo test`. Prefer `cargo fmt` and `cargo clippy` before committing.
+   Keep commits small and single-purpose: one feature, fix, or refactor per
+   commit (split a large feature into independently compiling steps, and keep
+   docs/formatting/cleanup in their own commits). Avoid mega-commits that mix
+   several unrelated features.
 
 ## Verification checklist
 
