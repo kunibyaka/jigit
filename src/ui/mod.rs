@@ -16,6 +16,10 @@ use crate::worker::{Command, Event, Worker};
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// Background refresh interval for connected (non-demo) accounts.
+pub const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -74,6 +78,7 @@ pub struct JigitApp {
     pub repo_filter: Option<ForgeKind>,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
+    last_refresh: Instant,
 }
 
 impl JigitApp {
@@ -104,6 +109,7 @@ impl JigitApp {
             repo_filter,
             notification_filter,
             notification_forge,
+            last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
         if app.config.demo_enabled {
@@ -247,14 +253,32 @@ impl JigitApp {
     }
 
     pub fn refresh_all(&mut self) {
+        self.last_refresh = Instant::now();
         let accounts = self.all_accounts();
+        let mut refreshed = 0usize;
         for account in accounts {
             if self.is_demo(&account.id) {
                 continue;
             }
             self.refresh_account(&account);
+            refreshed += 1;
         }
-        self.set_status("Refreshing connected accounts...", false);
+        if refreshed > 0 {
+            self.set_status("Refreshing connected accounts...", false);
+        }
+    }
+
+    fn maybe_auto_refresh(&mut self, ctx: &egui::Context) {
+        if !self.loading.is_empty() {
+            // Pending worker events will wake the UI when they arrive.
+            return;
+        }
+        let elapsed = self.last_refresh.elapsed();
+        if elapsed >= AUTO_REFRESH_INTERVAL {
+            self.refresh_all();
+        } else {
+            ctx.request_repaint_after(AUTO_REFRESH_INTERVAL - elapsed);
+        }
     }
 
     pub fn refresh_account(&mut self, account: &Account) {
@@ -275,14 +299,13 @@ impl JigitApp {
     }
 
     pub fn mark_notification_read(&mut self, account_id: &str, notification_id: &str) {
-        if let Some(ws) = self.workspaces.get_mut(account_id) {
-            if let Some(note) = ws
+        if let Some(ws) = self.workspaces.get_mut(account_id)
+            && let Some(note) = ws
                 .notifications
                 .iter_mut()
                 .find(|n| n.id == notification_id)
-            {
-                note.unread = false;
-            }
+        {
+            note.unread = false;
         }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
             return;
@@ -385,6 +408,7 @@ impl JigitApp {
 impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_events();
+        self.maybe_auto_refresh(ui.ctx());
         if self.applied_theme != self.config.theme {
             theme::install(ui.ctx(), self.config.theme);
             self.applied_theme = self.config.theme;

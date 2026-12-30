@@ -99,7 +99,7 @@ impl CpuRenderer {
         } else {
             self.textures.get(&mesh.texture_id)
         };
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let a = mesh.vertices[tri[0] as usize];
             let b = mesh.vertices[tri[1] as usize];
             let c = mesh.vertices[tri[2] as usize];

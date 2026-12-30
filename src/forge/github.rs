@@ -308,25 +308,25 @@ pub fn notification_html_url(
     subject_url: Option<&str>,
     repo_html_url: &str,
 ) -> String {
-    if let Some(url) = subject_url {
-        if let Some(rest) = url.strip_prefix("https://api.github.com/repos/") {
-            let parts: Vec<&str> = rest.split('/').collect();
-            if parts.len() >= 4 {
-                let owner = parts[0];
-                let repo = parts[1];
-                let kind = parts[2];
-                let number = parts[3];
-                let suffix = match (subject_type, kind) {
-                    (SubjectType::PullRequest, _) | (_, "pulls") => format!("pull/{number}"),
-                    (SubjectType::Issue, _) | (_, "issues") => format!("issues/{number}"),
-                    _ => return repo_html_url.to_owned(),
-                };
-                return if repo_html_url.starts_with("https://") {
-                    format!("{repo_html_url}/{suffix}")
-                } else {
-                    format!("https://github.com/{owner}/{repo}/{suffix}")
-                };
-            }
+    if let Some(url) = subject_url
+        && let Some(rest) = url.strip_prefix("https://api.github.com/repos/")
+    {
+        let parts: Vec<&str> = rest.split('/').collect();
+        if parts.len() >= 4 {
+            let owner = parts[0];
+            let repo = parts[1];
+            let kind = parts[2];
+            let number = parts[3];
+            let suffix = match (subject_type, kind) {
+                (SubjectType::PullRequest, _) | (_, "pulls") => format!("pull/{number}"),
+                (SubjectType::Issue, _) | (_, "issues") => format!("issues/{number}"),
+                _ => return repo_html_url.to_owned(),
+            };
+            return if repo_html_url.starts_with("https://") {
+                format!("{repo_html_url}/{suffix}")
+            } else {
+                format!("https://github.com/{owner}/{repo}/{suffix}")
+            };
         }
     }
     repo_html_url.to_owned()

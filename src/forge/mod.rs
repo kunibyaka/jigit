@@ -191,10 +191,9 @@ pub fn retry_delay(headers: &header::HeaderMap, attempt: u32) -> Duration {
     if let Some(raw) = headers
         .get(header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
+        && let Ok(seconds) = raw.trim().parse::<u64>()
     {
-        if let Ok(seconds) = raw.trim().parse::<u64>() {
-            return Duration::from_secs(seconds).min(MAX_RETRY_DELAY);
-        }
+        return Duration::from_secs(seconds).min(MAX_RETRY_DELAY);
     }
     if let Some(raw) = headers
         .get("x-ratelimit-reset")

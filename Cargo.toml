@@ -2,7 +2,7 @@
 name = "jigit"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 description = "A unified, forge-pluggable desktop client for GitHub, Codeberg and beyond"
 license = "MIT"
 readme = "README.md"
