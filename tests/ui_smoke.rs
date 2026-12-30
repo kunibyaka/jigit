@@ -252,14 +252,16 @@ fn all_views_render_with_demo_data() {
         let accounts = h.state_mut().all_accounts();
         accounts[0].id.clone()
     };
-    h.state_mut().open_repository(&account_id, "mira/harbor");
+    h.state_mut().open_repository(&account_id, "acme/relay");
     h.run();
     let repository_img = h.render().expect("render repository issues");
     maybe_save(&repository_img, "repository.png");
     h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::PullRequests;
+    h.state_mut().repository_view.merge_open = true;
     h.run();
     let repository_pulls_img = h.render().expect("render repository pulls");
     maybe_save(&repository_pulls_img, "repository-pulls.png");
+    h.state_mut().repository_view.merge_open = false;
 
     // Dark mode render.
     h.state_mut().config.theme = ThemeMode::Dark;

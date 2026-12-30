@@ -2,7 +2,7 @@
 //! tiny loopback HTTP server. No external forge credentials are needed.
 
 use jigit::forge::{ForgeAdapter, collect_linked_pages, collect_offset_pages, send_with_retry};
-use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate};
+use jigit::model::{Account, ForgeKind, ItemState, ItemUpdate, MergeMethod};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -672,4 +672,74 @@ async fn forgejo_lists_and_sets_labels_by_id() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("missing"));
+}
+
+#[tokio::test]
+async fn github_merges_pull_request_and_refreshes_state() {
+    let base = serve(|request| {
+        if request.starts_with("PUT /api/v3/repos/alice/demo/pulls/2/merge") {
+            json_response(
+                r#"{"sha":"abc123","merged":true,"message":"Pull Request merged"}"#,
+                "",
+            )
+        } else if request.starts_with("GET /api/v3/repos/alice/demo/pulls/2") {
+            json_response(
+                r#"{"number":2,"title":"Feature","state":"closed","merged":true,"merged_at":"2026-01-03T00:00:00Z","head":{"ref":"feature"},"base":{"ref":"main"},"user":{"login":"alice"},"labels":[],"html_url":"https://github.com/alice/demo/pull/2"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-merge");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let pull = adapter
+        .merge_pull_request(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            MergeMethod::Squash,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pull.state, ItemState::Merged);
+    assert_eq!(pull.number, 2);
+}
+
+#[tokio::test]
+async fn forgejo_merges_pull_request_and_refreshes_state() {
+    let base = serve(|request| {
+        if request.starts_with("POST /api/v1/repos/alice/demo/pulls/2/merge") {
+            json_response("{}", "")
+        } else if request.starts_with("GET /api/v1/repos/alice/demo/pulls/2") {
+            json_response(
+                r#"{"number":2,"title":"Feature","state":"closed","merged":true,"head":{"ref":"feature"},"base":{"ref":"main"},"user":{"login":"alice"},"labels":[],"html_url":"https://codeberg.org/alice/demo/pulls/2"}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-merge");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let pull = adapter
+        .merge_pull_request(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            2,
+            MergeMethod::Rebase,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pull.state, ItemState::Merged);
 }

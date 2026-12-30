@@ -5,8 +5,8 @@ use crate::forge::{
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, Notification,
-    PullRequest, RemoteUser, Repo, SubjectType,
+    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, MergeMethod,
+    Notification, PullRequest, RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -397,6 +397,36 @@ impl ForgeAdapter for GithubAdapter {
         .await?;
         self.cache.clear();
         Ok(())
+    }
+
+    async fn merge_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        method: MergeMethod,
+    ) -> Result<PullRequest, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/merge",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "merge_method": method.as_str() });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        let url = format!(
+            "{}/pulls/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: GhPull = response.json().await?;
+        Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
     async fn create_issue(

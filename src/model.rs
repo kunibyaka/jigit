@@ -195,6 +195,33 @@ pub struct Comment {
     pub html_url: Option<String>,
 }
 
+/// Strategy used when merging a pull request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MergeMethod {
+    #[default]
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl MergeMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge commit",
+            Self::Squash => "Squash",
+            Self::Rebase => "Rebase",
+        }
+    }
+}
+
 /// A label defined on a repository and applied to issues/pull requests by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {

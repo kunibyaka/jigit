@@ -5,7 +5,9 @@
 
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
-use crate::model::{Account, Comment, ForgeKind, Issue, ItemUpdate, Label, PullRequest, Workspace};
+use crate::model::{
+    Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, PullRequest, Workspace,
+};
 use crate::storage::TokenStore;
 use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -69,6 +71,12 @@ pub enum Command {
         number: u64,
         labels: Vec<String>,
         is_pull: bool,
+    },
+    MergePullRequest {
+        account: Account,
+        repo: String,
+        number: u64,
+        method: MergeMethod,
     },
     CreateIssue {
         account: Account,
@@ -150,6 +158,11 @@ pub enum Event {
         labels: Vec<String>,
         is_pull: bool,
         result: Result<(), String>,
+    },
+    PullRequestMerged {
+        key: String,
+        number: u64,
+        result: Result<PullRequest, String>,
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
@@ -514,6 +527,27 @@ async fn handle_command(
                 number,
                 labels,
                 is_pull,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::MergePullRequest {
+            account,
+            repo,
+            number,
+            method,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .merge_pull_request(http, &account, &token, &repo, number, method)
+                    .await
+            }
+            .await;
+            Event::PullRequestMerged {
+                key,
+                number,
                 result: result.map_err(|e| e.to_string()),
             }
         }

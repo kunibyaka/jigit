@@ -458,6 +458,13 @@ impl JigitApp {
                 } => {
                     self.apply_pull_request_updated(key, number, result);
                 }
+                Event::PullRequestMerged {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_pull_request_merged(key, number, result);
+                }
                 Event::IssueCreated(result) => match result {
                     Ok(issue) => {
                         self.created_items

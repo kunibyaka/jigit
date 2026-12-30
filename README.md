@@ -37,8 +37,8 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 - **Repository drill-down.** Open any repository from the list to browse its
   issues and pull requests side by side, with state, author, labels, branch
   names, body, and a link to the forge. Read and post comments, edit the title
-  or description, toggle repository labels, and close or reopen items without
-  leaving Jigit.
+  or description, toggle repository labels, close or reopen items, and merge
+  pull requests (merge commit, squash, or rebase) without leaving Jigit.
 - **Local git for pull requests.** Point the composer at a local checkout to
   inspect the checked-out branch, uncommitted changes, and remotes; Jigit can
   push that branch to a remote before opening the pull request.
@@ -133,6 +133,7 @@ requests.
 - [x] Background refresh for connected accounts
 - [x] Per-repository issue and pull request browser with inline preview
 - [x] Issue/PR comments, title/body editing, labels, and close/reopen actions
+- [x] Pull request merge with merge-commit, squash, and rebase methods
 - [x] Local git inspection and branch push before opening a PR
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab) and keyboard shortcuts
 

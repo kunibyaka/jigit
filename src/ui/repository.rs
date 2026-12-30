@@ -3,7 +3,7 @@
 use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
-use crate::model::{Comment, Issue, ItemState, ItemUpdate, Label, PullRequest};
+use crate::model::{Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, PullRequest};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
 use chrono::Utc;
@@ -56,6 +56,8 @@ pub struct RepositoryState {
     pub editing_labels: bool,
     pub label_draft: Vec<String>,
     pub labels_busy: bool,
+    pub merge_open: bool,
+    pub merge_method: MergeMethod,
 }
 
 impl RepositoryState {
@@ -66,6 +68,7 @@ impl RepositoryState {
         self.comment_draft.clear();
         self.editing_labels = false;
         self.label_draft.clear();
+        self.merge_open = false;
     }
 }
 
@@ -231,6 +234,57 @@ impl JigitApp {
                 self.set_status("Labels updated.", false);
             }
             Err(err) => self.set_status(format!("Failed to update labels: {err}"), true),
+        }
+    }
+
+    fn submit_merge(&mut self, account_id: &str, repo: &str, number: u64) {
+        self.repository_view.merge_open = false;
+        if self.is_demo(account_id) {
+            let key = repo_items_key(account_id, repo);
+            if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                && let Some(pull) = items.iter_mut().find(|pull| pull.number == number)
+            {
+                pull.state = ItemState::Merged;
+            }
+            self.set_status(
+                "Demo: pull request merged locally (no network request).",
+                false,
+            );
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        let method = self.repository_view.merge_method;
+        self.repository_view.action_busy = true;
+        self.worker.send(Command::MergePullRequest {
+            account,
+            repo: repo.to_owned(),
+            number,
+            method,
+        });
+        self.set_status("Merging pull request...", false);
+    }
+
+    pub fn apply_pull_request_merged(
+        &mut self,
+        key: String,
+        number: u64,
+        result: Result<PullRequest, String>,
+    ) {
+        self.repository_view.action_busy = false;
+        match result {
+            Ok(pull) => {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(slot) = items.iter_mut().find(|item| item.number == number)
+                {
+                    *slot = pull;
+                }
+                self.repository_view.merge_open = false;
+                self.set_status("Pull request merged.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to merge pull request: {err}"), true),
         }
     }
 
@@ -1236,6 +1290,68 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         pull.number,
                         true,
                     );
+                }
+                if matches!(pull.state, ItemState::Open | ItemState::Draft) {
+                    ui.add_space(8.0);
+                    if app.repository_view.merge_open {
+                        ui.label(
+                            RichText::new("Merge method")
+                                .small()
+                                .strong()
+                                .color(p.muted),
+                        );
+                        ui.horizontal(|ui| {
+                            for method in
+                                [MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase]
+                            {
+                                let selected = app.repository_view.merge_method == method;
+                                if ui
+                                    .add(
+                                        subtle_button(
+                                            p,
+                                            RichText::new(method.label()).color(if selected {
+                                                p.on_brand
+                                            } else {
+                                                p.text
+                                            }),
+                                        )
+                                        .fill(if selected { p.brand } else { p.panel }),
+                                    )
+                                    .clicked()
+                                    && !selected
+                                {
+                                    app.repository_view.merge_method = method;
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !app.repository_view.action_busy,
+                                    primary_button(p, "Confirm merge"),
+                                )
+                                .clicked()
+                            {
+                                app.submit_merge(
+                                    &pull.account_id,
+                                    &pull.repo_full_name,
+                                    pull.number,
+                                );
+                            }
+                            if ui.add(subtle_button(p, "Cancel")).clicked() {
+                                app.repository_view.merge_open = false;
+                            }
+                        });
+                    } else if ui
+                        .add_enabled(
+                            !app.repository_view.action_busy,
+                            subtle_button(p, "Merge pull request..."),
+                        )
+                        .clicked()
+                    {
+                        app.repository_view.merge_open = true;
+                    }
                 }
                 ui.add_space(8.0);
                 ui.separator();

@@ -10,7 +10,7 @@ pub mod github;
 
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    Notification, PullRequest, RemoteUser, Repo,
+    MergeMethod, Notification, PullRequest, RemoteUser, Repo,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -158,6 +158,17 @@ pub trait ForgeAdapter: Send + Sync {
         number: u64,
         labels: &[String],
     ) -> Result<(), ForgeError>;
+
+    /// Merge a pull request and return its refreshed merged state.
+    async fn merge_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        method: MergeMethod,
+    ) -> Result<PullRequest, ForgeError>;
 
     async fn create_issue(
         &self,
