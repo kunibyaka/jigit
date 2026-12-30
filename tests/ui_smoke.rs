@@ -1,0 +1,239 @@
+//! Headless UI smoke test with a minimal CPU rasterizer.
+//!
+//! Renders every view without a GPU so layout regressions and panics are
+//! caught in CI. Set `JIGIT_UI_SNAPSHOT_DIR` to write PNG previews.
+
+use egui::{Color32, Context, FullOutput, TextureId, epaint};
+use egui_kittest::{HarnessBuilder, TestRenderer};
+use image::{Rgba, RgbaImage};
+use jigit::theme::{Palette, ThemeMode};
+use jigit::ui::{JigitApp, View};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+const WIDTH: f32 = 1180.0;
+const HEIGHT: f32 = 780.0;
+
+#[derive(Default)]
+struct CpuRenderer {
+    textures: HashMap<TextureId, RgbaImage>,
+}
+
+impl TestRenderer for CpuRenderer {
+    fn handle_delta(&mut self, delta: &mut epaint::textures::TexturesDelta) {
+        for (id, updates) in &delta.set {
+            for update in updates {
+                let epaint::ImageData::Color(image) = &update.image;
+                let [w, h] = image.resolution();
+                let mut img = RgbaImage::new(w as u32, h as u32);
+                for (i, color) in image.pixels().iter().enumerate() {
+                    img.put_pixel((i % w) as u32, (i / w) as u32, Rgba(color.to_array()));
+                }
+                let [x, y] = update.pos.unwrap_or([0, 0]);
+                if x == 0 && y == 0 {
+                    self.textures.insert(*id, img);
+                } else if let Some(existing) = self.textures.get_mut(id) {
+                    image::imageops::overlay(existing, &img, x as i64, y as i64);
+                }
+            }
+        }
+        for id in &delta.free {
+            self.textures.remove(id);
+        }
+        delta.clear();
+    }
+
+    fn render(&mut self, ctx: &Context, output: &FullOutput) -> Result<RgbaImage, String> {
+        let rect = ctx
+            .input(|i| i.raw.screen_rect)
+            .unwrap_or(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(WIDTH, HEIGHT),
+            ));
+        let (w, h) = (rect.width(), rect.height());
+        let mut canvas = RgbaImage::from_pixel(w as u32, h as u32, Rgba([242, 246, 248, 255]));
+        let ppp = output.pixels_per_point.max(1.0);
+
+        for clipped in ctx.tessellate(output.shapes.clone(), ppp) {
+            let clip = clipped.clip_rect * ppp;
+            let min_x = (clip.left().max(0.0)).floor() as u32;
+            let min_y = (clip.top().max(0.0)).floor() as u32;
+            let max_x = (clip.right().min(w)).ceil() as u32;
+            let max_y = (clip.bottom().min(h)).ceil() as u32;
+            if min_x >= max_x || min_y >= max_y {
+                continue;
+            }
+            match clipped.primitive {
+                epaint::Primitive::Clear(_) => {
+                    for y in min_y..max_y {
+                        for x in min_x..max_x {
+                            canvas.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+                        }
+                    }
+                }
+                epaint::Primitive::Mesh(mesh) => {
+                    self.draw_mesh(&mut canvas, &mesh, clip, ppp, min_x, min_y, max_x, max_y);
+                }
+                epaint::Primitive::Callback(_) => {}
+            }
+        }
+        Ok(canvas)
+    }
+}
+
+impl CpuRenderer {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mesh(
+        &self,
+        canvas: &mut RgbaImage,
+        mesh: &epaint::Mesh,
+        clip: epaint::Rect,
+        ppp: f32,
+        min_x: u32,
+        min_y: u32,
+        max_x: u32,
+        max_y: u32,
+    ) {
+        let texture = if mesh.texture_id == TextureId::default() {
+            None
+        } else {
+            self.textures.get(&mesh.texture_id)
+        };
+        for tri in mesh.indices.chunks_exact(3) {
+            let a = mesh.vertices[tri[0] as usize];
+            let b = mesh.vertices[tri[1] as usize];
+            let c = mesh.vertices[tri[2] as usize];
+            let ax = a.pos.x * ppp;
+            let ay = a.pos.y * ppp;
+            let bx = b.pos.x * ppp;
+            let by = b.pos.y * ppp;
+            let cx = c.pos.x * ppp;
+            let cy = c.pos.y * ppp;
+            let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let x0 = ax.min(bx).min(cx).max(min_x as f32).floor() as u32;
+            let x1 = ax.max(bx).max(cx).min(max_x as f32).ceil() as u32;
+            let y0 = ay.min(by).min(cy).max(min_y as f32).floor() as u32;
+            let y1 = ay.max(by).max(cy).min(max_y as f32).ceil() as u32;
+
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let px = x as f32 + 0.5;
+                    let py = y as f32 + 0.5;
+                    let w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
+                    let w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < -0.001 || w1 < -0.001 || w2 < -0.001 {
+                        continue;
+                    }
+                    if px < clip.left()
+                        || px > clip.right()
+                        || py < clip.top()
+                        || py > clip.bottom()
+                    {
+                        continue;
+                    }
+                    let u = w0 * a.uv.x + w1 * b.uv.x + w2 * c.uv.x;
+                    let v = w0 * a.uv.y + w1 * b.uv.y + w2 * c.uv.y;
+                    let mut col = blend_channels([a.color, b.color, c.color], w0, w1, w2);
+                    if let Some(tex) = texture {
+                        let tx = (u.clamp(0.0, 1.0) * (tex.width() - 1) as f32).round() as u32;
+                        let ty = (v.clamp(0.0, 1.0) * (tex.height() - 1) as f32).round() as u32;
+                        if let Some(px_col) = tex.get_pixel_checked(tx, ty) {
+                            let alpha = px_col[3] as f32 / 255.0;
+                            col = [
+                                (col[0] as f32 * alpha + px_col[0] as f32 * (1.0 - alpha)) as u8,
+                                (col[1] as f32 * alpha + px_col[1] as f32 * (1.0 - alpha)) as u8,
+                                (col[2] as f32 * alpha + px_col[2] as f32 * (1.0 - alpha)) as u8,
+                                (col[3] as f32 * alpha + px_col[3] as f32 * (1.0 - alpha)) as u8,
+                            ];
+                        }
+                    }
+                    blend_pixel(canvas, x, y, col);
+                }
+            }
+        }
+    }
+}
+
+fn blend_channels(colors: [Color32; 3], w0: f32, w1: f32, w2: f32) -> [u8; 4] {
+    let [a, b, c] = colors.map(|c| c.to_array());
+    std::array::from_fn(|i| {
+        (a[i] as f32 * w0 + b[i] as f32 * w1 + c[i] as f32 * w2)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    })
+}
+
+fn blend_pixel(canvas: &mut RgbaImage, x: u32, y: u32, src: [u8; 4]) {
+    let dst = canvas.get_pixel(x, y).0;
+    let a = src[3] as f32 / 255.0;
+    if a <= 0.0 {
+        return;
+    }
+    let out = [
+        (src[0] as f32 * a + dst[0] as f32 * (1.0 - a)) as u8,
+        (src[1] as f32 * a + dst[1] as f32 * (1.0 - a)) as u8,
+        (src[2] as f32 * a + dst[2] as f32 * (1.0 - a)) as u8,
+        255,
+    ];
+    canvas.put_pixel(x, y, Rgba(out));
+}
+
+fn harness() -> egui_kittest::Harness<'static, JigitApp> {
+    HarnessBuilder::default()
+        .with_size([WIDTH, HEIGHT])
+        .renderer(CpuRenderer::default())
+        .build_eframe(|cc| {
+            let mut app = JigitApp::new(cc);
+            app.config.theme = ThemeMode::Light;
+            app.enable_demo();
+            app
+        })
+}
+
+fn maybe_save(img: &RgbaImage, name: &str) {
+    if let Ok(dir) = std::env::var("JIGIT_UI_SNAPSHOT_DIR") {
+        let path = PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&path);
+        let _ = img.save(path.join(name));
+    }
+}
+
+#[test]
+fn all_views_render_with_demo_data() {
+    let mut h = harness();
+    h.run();
+    let p = Palette::for_mode(ThemeMode::Light);
+
+    let img = h.render().expect("render dashboard");
+    // Sidebar occupies the left 216 pixels and uses the Fjord ink color.
+    let sidebar_pixel = img.get_pixel(20, 400).0;
+    assert_eq!(
+        [sidebar_pixel[0], sidebar_pixel[1], sidebar_pixel[2]],
+        p.sidebar.to_array()[..3],
+        "sidebar should use the Fjord palette"
+    );
+    maybe_save(&img, "dashboard.png");
+
+    for (view, name) in [
+        (View::Repositories, "repositories.png"),
+        (View::Notifications, "notifications.png"),
+        (View::Compose, "compose.png"),
+        (View::Accounts, "accounts.png"),
+    ] {
+        h.state_mut().view = view;
+        h.run();
+        let frame = h.render().expect("render view");
+        maybe_save(&frame, name);
+    }
+
+    // Dark mode render.
+    h.state_mut().config.theme = ThemeMode::Dark;
+    h.state_mut().view = View::Dashboard;
+    h.run();
+    let dark = h.render().expect("render dark dashboard");
+    maybe_save(&dark, "dashboard-dark.png");
+}
