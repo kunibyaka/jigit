@@ -7,7 +7,7 @@ use crate::forge::{ForgeError, ForgeRegistry, http_client, send_with_retry};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Repo, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    Repo, RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -147,6 +147,12 @@ pub enum Command {
         branch: String,
         path: String,
     },
+    LoadRepoFile {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+    },
     LoadAvatar {
         url: String,
     },
@@ -268,6 +274,12 @@ pub enum Event {
         branch: String,
         path: String,
         result: Result<RepoOverview, String>,
+    },
+    RepoFileLoaded {
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<RepoFile, String>,
     },
     AvatarLoaded {
         url: String,
@@ -917,6 +929,28 @@ async fn handle_command(
             }
             .await;
             Event::RepoOverviewLoaded {
+                key,
+                branch,
+                path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoFile {
+            account,
+            repo,
+            branch,
+            path,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_file(http, &account, &token, &repo, &branch, &path)
+                    .await
+            }
+            .await;
+            Event::RepoFileLoaded {
                 key,
                 branch,
                 path,

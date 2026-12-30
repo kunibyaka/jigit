@@ -273,6 +273,13 @@ fn all_views_render_with_demo_data() {
     let repository_img = h.render().expect("render repository code page");
     maybe_save(&repository_img, "repository.png");
 
+    h.state_mut().open_repo_file("src/main.rs".into());
+    h.run();
+    let repository_file_img = h.render().expect("render repository file viewer");
+    maybe_save(&repository_file_img, "repository-file.png");
+    h.state_mut().close_repo_file();
+    h.run();
+
     h.state_mut().repository_view.page_tab = jigit::ui::repository::RepoPageTab::Issues;
     h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::Issues;
     h.run();

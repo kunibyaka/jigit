@@ -2,8 +2,8 @@
 
 use crate::model::{
     Account, ActivityDay, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification,
-    PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry, RepoOverview, RepoReadme, RepoRelease,
-    Review, SubjectType, UserOverview, UserProfile, Workspace,
+    PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme,
+    RepoRelease, Review, SubjectType, UserOverview, UserProfile, Workspace,
 };
 use chrono::{Datelike, Duration, Utc};
 
@@ -718,9 +718,10 @@ pub fn repo_overview(
             path: entry_path,
             is_dir,
             size: (!is_dir).then_some(size),
+            last_commit: None,
         }
     };
-    let entries = match path.as_str() {
+    let mut entries = match path.as_str() {
         "" => vec![
             entry("src", true, 0),
             entry("docs", true, 0),
@@ -749,6 +750,7 @@ pub fn repo_overview(
         sha: sha.to_owned(),
         message: message.to_owned(),
         author: author.to_owned(),
+        avatar_url: None,
         date: Some(now - Duration::hours(hours)),
         html_url: Some(format!(
             "{}/{repo_full_name}/commit/{sha}",
@@ -775,6 +777,9 @@ pub fn repo_overview(
             240,
         ),
     ];
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.last_commit = Some(commits[index % commits.len()].clone());
+    }
     let releases = vec![
         RepoRelease {
             tag: "v0.4.0".into(),
@@ -801,6 +806,34 @@ pub fn repo_overview(
         readme,
         commits,
         releases,
+        upstream: None,
+    }
+}
+
+/// Deterministic demo file contents for the in-app file reader.
+pub fn repo_file(account: &Account, repo_full_name: &str, branch: &str, path: &str) -> RepoFile {
+    let path = path.trim_matches('/');
+    let content = match path {
+        "README.md" => format!(
+            "# {repo_full_name}\n\nA demo repository on {}.\n\n## Getting started\n\n- Browse the files in `src/`\n- Click any file to read it here\n- Open an issue or pull request from the tabs above\n",
+            account.forge
+        ),
+        "src/main.rs" => "use jigit::ui;\n\nfn main() {\n    let mode = std::env::args().nth(1);\n    match mode.as_deref() {\n        Some(\"demo\") => ui::run_demo(),\n        _ => ui::run(),\n    }\n}\n".to_owned(),
+        "src/lib.rs" => "//! Demo library crate.\n\npub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn greets() {\n        assert_eq!(greet(\"Fjord\"), \"Hello, Fjord!\");\n    }\n}\n".to_owned(),
+        "docs/guide.md" => "# Guide\n\n1. Pick a repository.\n2. Browse its files.\n3. Open a file to read it in Jigit.\n".to_owned(),
+        "LICENSE" => "MIT License\n\nCopyright (c) demo contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy...\n".to_owned(),
+        "Cargo.toml" => "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\neframe = \"0.38\"\negui = \"0.38\"\n".to_owned(),
+        ".gitignore" => "/target\n.env\n".to_owned(),
+        _ => format!("Demo file {path}\n\nThis is placeholder text shown by the offline demo workspace.\n"),
+    };
+    RepoFile {
+        path: path.to_owned(),
+        size: Some(content.len() as u64),
+        content: Some(content),
+        html_url: Some(format!(
+            "{}/{repo_full_name}/src/branch/{branch}/{path}",
+            account.web_base()
+        )),
     }
 }
 

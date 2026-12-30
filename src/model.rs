@@ -318,7 +318,7 @@ pub struct Label {
     pub description: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoUpstream {
     pub full_name: String,
     pub html_url: String,
@@ -344,6 +344,17 @@ pub struct Repo {
     pub html_url: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoCommit {
+    pub sha: String,
+    pub message: String,
+    pub author: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub date: Option<DateTime<Utc>>,
+    pub html_url: Option<String>,
+}
+
 /// One file or directory in a repository tree listing.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoEntry {
@@ -352,21 +363,24 @@ pub struct RepoEntry {
     pub is_dir: bool,
     pub size: Option<u64>,
     pub html_url: Option<String>,
+    #[serde(default)]
+    pub last_commit: Option<RepoCommit>,
+}
+
+/// A single file loaded from a repository for the in-app reader.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoFile {
+    pub path: String,
+    pub size: Option<u64>,
+    /// Decoded UTF-8 text; `None` for binary or oversized files.
+    pub content: Option<String>,
+    pub html_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoReadme {
     pub path: String,
     pub content: String,
-    pub html_url: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RepoCommit {
-    pub sha: String,
-    pub message: String,
-    pub author: String,
-    pub date: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
 }
 
@@ -390,6 +404,8 @@ pub struct RepoOverview {
     pub readme: Option<RepoReadme>,
     pub commits: Vec<RepoCommit>,
     pub releases: Vec<RepoRelease>,
+    #[serde(default)]
+    pub upstream: Option<RepoUpstream>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

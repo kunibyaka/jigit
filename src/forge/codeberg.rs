@@ -6,17 +6,18 @@
 
 use crate::forge::{
     ForgeAdapter, ForgeError, ResponseCache, collect_offset_pages_cached, commit_summary,
-    decode_readme_content, item_update_payload, normalize_host, send_mutation_with_retry,
-    send_with_retry, split_repo, with_auth,
+    decode_file_content, decode_readme_content, item_update_payload, normalize_host,
+    send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
     MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    SubjectType, UserOverview, UserProfile,
+    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
+    ReviewEvent, SubjectType, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
+use futures_util::stream::{self, StreamExt};
 use reqwest::{Client, Method, header};
 use serde::Deserialize;
 use serde_json::json;
@@ -67,6 +68,43 @@ impl CodebergAdapter {
             "{}/repos/{owner}/{repo}",
             self.api_base(&account.host)
         ))
+    }
+
+    async fn resolve_default_branch(
+        &self,
+        http: &Client,
+        token: &str,
+        repo_url: &str,
+    ) -> Option<String> {
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, repo_url.to_owned(), token))
+                .await
+                .ok()?;
+        response
+            .json::<CbRepoDetails>()
+            .await
+            .ok()
+            .and_then(|info| info.default_branch)
+    }
+
+    async fn last_commit_for_path(
+        &self,
+        http: &Client,
+        token: &str,
+        repo_url: &str,
+        branch: &str,
+        path: &str,
+    ) -> Option<RepoCommit> {
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/commits")).ok()?;
+        url.query_pairs_mut()
+            .append_pair("path", path)
+            .append_pair("sha", branch)
+            .append_pair("limit", "1");
+        let response = send_with_retry(|| self.request(http, Method::GET, url.to_string(), token))
+            .await
+            .ok()?;
+        let raw: Vec<CbCommitEntry> = response.json().await.ok()?;
+        raw.into_iter().next().map(merge_commit)
     }
 }
 
@@ -262,21 +300,27 @@ impl ForgeAdapter for CodebergAdapter {
     ) -> Result<RepoOverview, ForgeError> {
         let path = path.trim_matches('/');
         let repo_url = self.owned_repo_url(account, repo_full_name)?;
-        let branch_owned;
-        let branch = if branch.trim().is_empty() {
-            let mut resolved = "HEAD".to_owned();
-            if let Ok(response) =
-                send_with_retry(|| self.request(http, Method::GET, repo_url.clone(), token)).await
-                && let Ok(info) = response.json::<CbDefaultBranch>().await
-                && let Some(default_branch) = info.default_branch
-            {
-                resolved = default_branch;
-            }
-            branch_owned = resolved;
-            branch_owned.as_str()
+        // Repository list responses do not always include fork metadata, so
+        // fetch the repository itself to resolve the default branch and the
+        // upstream parent shown on the repository page.
+        let mut default_branch = None;
+        let mut upstream = None;
+        if let Ok(response) =
+            send_with_retry(|| self.request(http, Method::GET, repo_url.clone(), token)).await
+            && let Ok(info) = response.json::<CbRepoDetails>().await
+        {
+            default_branch = info.default_branch;
+            upstream = info.parent.map(|parent| RepoUpstream {
+                full_name: parent.full_name,
+                html_url: parent.html_url,
+            });
+        }
+        let branch_owned = if branch.trim().is_empty() {
+            default_branch.unwrap_or_else(|| "HEAD".to_owned())
         } else {
-            branch.trim()
+            branch.trim().to_owned()
         };
+        let branch = branch_owned.as_str();
 
         let branches_url = format!("{repo_url}/branches");
         let mut branches: Vec<String> = match collect_offset_pages_cached::<CbBranchInfo>(
@@ -310,7 +354,7 @@ impl ForgeAdapter for CodebergAdapter {
             }
         }
         contents_url.query_pairs_mut().append_pair("ref", branch);
-        let entries = match send_with_retry(|| {
+        let mut entries = match send_with_retry(|| {
             self.request(http, Method::GET, contents_url.to_string(), token)
         })
         .await
@@ -324,12 +368,37 @@ impl ForgeAdapter for CodebergAdapter {
                         is_dir: entry.ty.as_deref() == Some("dir"),
                         size: entry.size,
                         html_url: entry.html_url,
+                        last_commit: None,
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             }
             Err(ForgeError::Api { status: 404, .. }) => Vec::new(),
             Err(err) => return Err(err),
         };
+
+        if !entries.is_empty() {
+            let jobs: Vec<(usize, String)> = entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| (index, entry.path.clone()))
+                .collect();
+            let repo_url_ref = repo_url.as_str();
+            let last_commits: Vec<(usize, Option<RepoCommit>)> = stream::iter(jobs)
+                .map(|(index, entry_path)| async move {
+                    let commit = self
+                        .last_commit_for_path(http, token, repo_url_ref, branch, &entry_path)
+                        .await;
+                    (index, commit)
+                })
+                .buffer_unordered(6)
+                .collect()
+                .await;
+            for (index, commit) in last_commits {
+                if let Some(entry) = entries.get_mut(index) {
+                    entry.last_commit = commit;
+                }
+            }
+        }
 
         let mut commits_url = reqwest::Url::parse(&format!("{repo_url}/commits"))
             .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
@@ -343,17 +412,7 @@ impl ForgeAdapter for CodebergAdapter {
         .await
         {
             Ok(response) => match response.json::<Vec<CbCommitEntry>>().await {
-                Ok(raw) => raw
-                    .into_iter()
-                    .take(20)
-                    .map(|commit| RepoCommit {
-                        sha: commit.sha.clone(),
-                        message: commit_summary(&commit.commit.message),
-                        author: commit.commit.author.name,
-                        date: commit.commit.author.date,
-                        html_url: commit.html_url,
-                    })
-                    .collect(),
+                Ok(raw) => raw.into_iter().take(20).map(merge_commit).collect(),
                 Err(_) => Vec::new(),
             },
             Err(_) => Vec::new(),
@@ -436,6 +495,54 @@ impl ForgeAdapter for CodebergAdapter {
             readme,
             commits,
             releases,
+            upstream,
+        })
+    }
+
+    async fn repo_file(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<RepoFile, ForgeError> {
+        let path = path.trim_matches('/');
+        if path.is_empty() {
+            return Err(ForgeError::Unsupported(
+                "a file path is required to load a file".into(),
+            ));
+        }
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let branch_owned = if branch.trim().is_empty() {
+            self.resolve_default_branch(http, token, &repo_url)
+                .await
+                .unwrap_or_else(|| "HEAD".to_owned())
+        } else {
+            branch.trim().to_owned()
+        };
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/contents"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid file URL: {err}")))?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| ForgeError::Unsupported("invalid repository file URL".into()))?;
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                segments.push(segment);
+            }
+        }
+        url.query_pairs_mut().append_pair("ref", &branch_owned);
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: CbContentEntry = response.json().await?;
+        let content =
+            decode_file_content(raw.content.as_deref(), raw.encoding.as_deref(), raw.size);
+        Ok(RepoFile {
+            path: raw.path,
+            size: raw.size,
+            content,
+            html_url: raw.html_url,
         })
     }
 
@@ -999,6 +1106,17 @@ impl ForgeAdapter for CodebergAdapter {
     }
 }
 
+fn merge_commit(raw: CbCommitEntry) -> RepoCommit {
+    RepoCommit {
+        sha: raw.sha,
+        message: commit_summary(&raw.commit.message),
+        author: raw.commit.author.name,
+        avatar_url: raw.author.and_then(|author| author.avatar_url),
+        date: raw.commit.author.date,
+        html_url: raw.html_url,
+    }
+}
+
 fn merge_repo(raw: CbRepo, account: &Account) -> Repo {
     let upstream = raw.parent.map(|parent| RepoUpstream {
         full_name: parent.full_name,
@@ -1137,9 +1255,11 @@ struct CbSearchResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct CbDefaultBranch {
+struct CbRepoDetails {
     #[serde(default)]
     default_branch: Option<String>,
+    #[serde(default)]
+    parent: Option<CbRepoRef>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1293,7 +1413,15 @@ struct CbCommitEntry {
     sha: String,
     #[serde(default)]
     html_url: Option<String>,
+    #[serde(default)]
+    author: Option<CbCommitUser>,
     commit: CbCommitInner,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbCommitUser {
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

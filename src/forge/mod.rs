@@ -10,8 +10,8 @@ pub mod github;
 
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoOverview, Review,
-    ReviewCommentInput, ReviewEvent, UserOverview,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoFile, RepoOverview,
+    Review, ReviewCommentInput, ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -106,6 +106,17 @@ pub trait ForgeAdapter: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<RepoOverview, ForgeError>;
+
+    /// Load a single file from a repository for the in-app file reader.
+    async fn repo_file(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<RepoFile, ForgeError>;
 
     async fn list_notifications(
         &self,
@@ -775,6 +786,25 @@ pub(crate) fn decode_readme_content(content: &str, encoding: Option<&str>) -> Op
     } else {
         Some(content.to_owned())
     }
+}
+
+/// Decode a repository file response into displayable text.
+///
+/// Returns `None` for binary data, oversized files whose content the forge
+/// omitted, and any other non-UTF-8 payload.
+pub(crate) fn decode_file_content(
+    content: Option<&str>,
+    encoding: Option<&str>,
+    size: Option<u64>,
+) -> Option<String> {
+    if encoding.is_some_and(|value| value.eq_ignore_ascii_case("none")) {
+        return None;
+    }
+    let content = content?;
+    if content.is_empty() && size.unwrap_or_default() > 0 {
+        return None;
+    }
+    decode_readme_content(content, encoding).filter(|text| !text.contains('\0'))
 }
 
 /// First line of a commit message, trimmed.

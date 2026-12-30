@@ -5,7 +5,7 @@ use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_li
 use crate::demo;
 use crate::model::{
     Comment, ForgeKind, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    RepoOverview, Review, ReviewCommentInput, ReviewEvent,
+    RepoFile, RepoOverview, Review, ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -53,6 +53,10 @@ pub struct RepoBrowserState {
     pub loading: bool,
     pub overview: Option<RepoOverview>,
     pub error: Option<String>,
+    pub file_path: Option<String>,
+    pub file: Option<RepoFile>,
+    pub file_loading: bool,
+    pub file_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -280,6 +284,7 @@ impl JigitApp {
     fn set_repo_branch(&mut self, branch: String) {
         if self.repository_view.browser.branch == branch
             && self.repository_view.browser.path.is_empty()
+            && self.repository_view.browser.file_path.is_none()
         {
             return;
         }
@@ -288,16 +293,117 @@ impl JigitApp {
         self.repository_view.browser.overview = None;
         self.repository_view.browser.error = None;
         self.repository_view.browser.loading = false;
+        self.clear_repo_file();
     }
 
     fn open_repo_path(&mut self, path: String) {
-        if self.repository_view.browser.path == path {
+        if self.repository_view.browser.path == path
+            && self.repository_view.browser.file_path.is_none()
+        {
             return;
         }
         self.repository_view.browser.path = path;
         self.repository_view.browser.overview = None;
         self.repository_view.browser.error = None;
         self.repository_view.browser.loading = false;
+        self.clear_repo_file();
+    }
+
+    fn clear_repo_file(&mut self) {
+        self.repository_view.browser.file_path = None;
+        self.repository_view.browser.file = None;
+        self.repository_view.browser.file_loading = false;
+        self.repository_view.browser.file_error = None;
+    }
+
+    pub fn close_repo_file(&mut self) {
+        self.clear_repo_file();
+    }
+
+    pub fn open_repo_file(&mut self, path: String) {
+        if self.repository_view.browser.file_path.as_deref() == Some(path.as_str())
+            && (self.repository_view.browser.file.is_some()
+                || self.repository_view.browser.file_loading)
+        {
+            return;
+        }
+        self.repository_view.browser.file_path = Some(path);
+        self.repository_view.browser.file = None;
+        self.repository_view.browser.file_loading = false;
+        self.repository_view.browser.file_error = None;
+    }
+
+    fn ensure_repo_file(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(path) = self.repository_view.browser.file_path.clone() else {
+            return;
+        };
+        let browser = &self.repository_view.browser;
+        if browser.file_loading || browser.file.is_some() || browser.file_error.is_some() {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        let branch = browser.branch.clone();
+        if self.is_demo(&account.id) {
+            self.repository_view.browser.file = Some(demo::repo_file(
+                &account,
+                &selection.full_name,
+                &branch,
+                &path,
+            ));
+            return;
+        }
+        self.repository_view.browser.file_loading = true;
+        self.worker.send(Command::LoadRepoFile {
+            account,
+            repo: selection.full_name,
+            branch,
+            path,
+        });
+    }
+
+    pub fn retry_repo_file(&mut self) {
+        self.repository_view.browser.file_error = None;
+        self.repository_view.browser.file_loading = false;
+    }
+
+    pub fn apply_repo_file(
+        &mut self,
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<RepoFile, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let browser = &mut self.repository_view.browser;
+        let branch_matches = branch.is_empty() || browser.branch == branch;
+        if !branch_matches || browser.file_path.as_deref() != Some(path.as_str()) {
+            return;
+        }
+        browser.file_loading = false;
+        match result {
+            Ok(file) => {
+                browser.file_error = None;
+                browser.file = Some(file);
+            }
+            Err(err) => {
+                browser.file = None;
+                browser.file_error = Some(err);
+            }
+        }
     }
 
     fn ensure_repo_browser(&mut self) {
@@ -323,6 +429,10 @@ impl JigitApp {
             self.repository_view.browser.overview = None;
             self.repository_view.browser.error = None;
             self.repository_view.browser.loading = false;
+            self.repository_view.browser.file_path = None;
+            self.repository_view.browser.file = None;
+            self.repository_view.browser.file_loading = false;
+            self.repository_view.browser.file_error = None;
             self.repository_view.browser.repo_key = Some(repo_key.clone());
         }
         let browser = &self.repository_view.browser;
@@ -374,9 +484,24 @@ impl JigitApp {
         browser.loading = false;
         match result {
             Ok(overview) => {
-                browser.branch = branch;
+                browser.branch = overview.branch.clone();
                 browser.error = None;
+                let upstream = overview.upstream.clone();
                 browser.overview = Some(overview);
+                let mut changed = false;
+                if let Some(workspace) = self.workspaces.get_mut(&selection.account_id)
+                    && let Some(repo) = workspace
+                        .repos
+                        .iter_mut()
+                        .find(|repo| repo.full_name == selection.full_name)
+                    && repo.upstream != upstream
+                {
+                    repo.upstream = upstream;
+                    changed = true;
+                }
+                if changed {
+                    self.invalidate_combined_cache();
+                }
             }
             Err(err) => {
                 browser.error = Some(err);
@@ -1314,7 +1439,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     };
     let key = repo_items_key(&selection.account_id, &selection.full_name);
     let repo = app.find_repo(&selection.account_id, &selection.full_name);
-    let upstream = repo.as_ref().and_then(|repo| repo.upstream.clone());
     app.ensure_repo_items(false);
     if matches!(
         app.repository_view.page_tab,
@@ -1322,6 +1446,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ) {
         app.ensure_repo_browser();
     }
+    // Fork metadata may only be discovered by the repository overview (for
+    // example GitHub's repository list omits `parent`); fall back to it when
+    // the cached repository entry has no upstream yet.
+    let upstream = repo
+        .as_ref()
+        .and_then(|repo| repo.upstream.clone())
+        .or_else(|| {
+            app.repository_view
+                .browser
+                .repo_key
+                .as_deref()
+                .filter(|current| *current == key)
+                .and(app.repository_view.browser.overview.as_ref())
+                .and_then(|overview| overview.upstream.clone())
+        });
 
     // Repository header.
     ui.horizontal(|ui| {
@@ -1641,10 +1780,164 @@ fn raw_base_for(app: &JigitApp, branch: &str) -> Option<String> {
     }
 }
 
+fn author_initials(author: &str) -> String {
+    let initials: String = author
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect();
+    if initials.is_empty() {
+        "?".to_owned()
+    } else {
+        initials.to_uppercase()
+    }
+}
+
+fn commit_avatar(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    forge: &ForgeKind,
+    author: &str,
+    avatar_url: Option<&str>,
+    size: f32,
+) {
+    app.ensure_avatar(avatar_url);
+    let texture = app.avatar_texture(avatar_url);
+    let initials = author_initials(author);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    super::avatars::paint_avatar(
+        ui,
+        rect,
+        p,
+        &initials,
+        forge,
+        texture.as_ref(),
+        size * 0.22,
+        size * 0.42,
+    );
+}
+
+fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_path: &str) {
+    ui.horizontal(|ui| {
+        if ui.add(subtle_button(p, "Back to files")).clicked() {
+            app.close_repo_file();
+        }
+        ui.label(RichText::new(file_path).strong().color(p.text));
+    });
+    ui.add_space(8.0);
+
+    if let Some(error) = app.repository_view.browser.file_error.clone() {
+        status_line(ui, p, &format!("Could not load file: {error}"), true);
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            app.retry_repo_file();
+        }
+        return;
+    }
+
+    let Some(file) = app.repository_view.browser.file.clone() else {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Loading file...").color(p.muted));
+            });
+        });
+        return;
+    };
+
+    ui.horizontal(|ui| {
+        if let Some(size) = file.size {
+            ui.label(RichText::new(format_size(size)).small().color(p.muted));
+        }
+        if let Some(content) = &file.content
+            && ui
+                .add(subtle_button(p, "Copy"))
+                .on_hover_text("Copy file contents")
+                .clicked()
+        {
+            ui.ctx().copy_text(content.clone());
+            app.set_status("File contents copied.", false);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(url) = &file.html_url {
+                link_button(ui, p, "Open on forge", url);
+            }
+        });
+    });
+    ui.add_space(6.0);
+
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        let Some(content) = file.content.as_deref() else {
+            ui.label(
+                RichText::new(
+                    "Preview is not available for binary files or files larger than the forge inline limit.",
+                )
+                .color(p.muted),
+            );
+            return;
+        };
+        if content.is_empty() {
+            ui.label(RichText::new("This file is empty.").color(p.muted));
+            return;
+        }
+        const MAX_PREVIEW_LINES: usize = 1500;
+        let lines: Vec<&str> = content.lines().collect();
+        let shown = lines.len().min(MAX_PREVIEW_LINES);
+        egui::ScrollArea::both()
+            .id_salt("repo_file_viewer")
+            .max_height(620.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (index, line) in lines.iter().take(shown).enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(44.0, 17.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new((index + 1).to_string())
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(p.muted),
+                                );
+                            },
+                        );
+                        let text = if line.is_empty() { " " } else { *line };
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace().color(p.text))
+                                .selectable(true)
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
+                }
+            });
+        if lines.len() > shown {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "Showing the first {shown} of {} lines. Open on forge to see the whole file.",
+                    lines.len()
+                ))
+                .small()
+                .color(p.muted),
+            );
+        }
+    });
+}
+
 fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(overview) = browser_overview(app, ui, p, key) else {
         return;
     };
+    let forge = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| app.forge_for(&selection.account_id))
+        .unwrap_or_else(|| ForgeKind::GITHUB.into());
     let raw_base = raw_base_for(app, &overview.branch);
     let current_branch = overview.branch.clone();
     ui.horizontal(|ui| {
@@ -1684,6 +1977,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     });
     ui.add_space(8.0);
 
+    if let Some(file_path) = app.repository_view.browser.file_path.clone() {
+        app.ensure_repo_file();
+        show_file_viewer(app, ui, p, &file_path);
+        return;
+    }
+
     if let Some(commit) = overview.commits.first() {
         egui::Frame::default()
             .fill(p.panel)
@@ -1692,6 +1991,16 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    commit_avatar(
+                        app,
+                        ui,
+                        p,
+                        &forge,
+                        &commit.author,
+                        commit.avatar_url.as_deref(),
+                        24.0,
+                    );
+                    ui.add_space(4.0);
                     ui.label(RichText::new(&commit.author).strong().color(p.text));
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
@@ -1716,6 +2025,32 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 RichText::new("No files in this directory on the selected branch.").color(p.muted),
             );
         }
+        let row_width = ui.available_width();
+        let name_width = (row_width * 0.22).clamp(120.0, 260.0);
+        let commit_width = (row_width - name_width - 360.0).clamp(80.0, 420.0);
+        if !overview.entries.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(34.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(name_width, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(name_width);
+                        ui.label(RichText::new("Name").small().strong().color(p.muted));
+                    },
+                );
+                ui.add_space(24.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(commit_width, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(commit_width);
+                        ui.label(RichText::new("Last commit").small().strong().color(p.muted));
+                    },
+                );
+            });
+            ui.separator();
+        }
         for (index, entry) in overview.entries.iter().enumerate() {
             if index > 0 {
                 ui.separator();
@@ -1726,35 +2061,109 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 } else {
                     badge(ui, p, "file", p.canvas, p.muted);
                 }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(&entry.name).strong().color(p.text))
-                            .frame(false),
+                let name_clicked = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(name_width, 24.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(name_width);
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(&entry.name).strong().color(p.text),
+                                )
+                                .frame(false)
+                                .truncate(),
+                            )
+                            .on_hover_text(if entry.is_dir {
+                                format!("Open directory {}", entry.path)
+                            } else {
+                                format!("Read {} in Jigit", entry.path)
+                            })
+                            .clicked()
+                        },
                     )
-                    .on_hover_text(if entry.is_dir {
-                        "Open directory"
-                    } else {
-                        "Open file on forge"
-                    })
-                    .clicked()
-                {
+                    .inner;
+                if name_clicked {
                     if entry.is_dir {
                         app.open_repo_path(entry.path.clone());
-                    } else if let Some(url) = &entry.html_url {
-                        let _ = open::that(url);
+                    } else {
+                        app.open_repo_file(entry.path.clone());
                     }
                 }
+                ui.add_space(2.0);
+                if let Some(commit) = &entry.last_commit {
+                    commit_avatar(
+                        app,
+                        ui,
+                        p,
+                        &forge,
+                        &commit.author,
+                        commit.avatar_url.as_deref(),
+                        20.0,
+                    );
+                    ui.add_space(2.0);
+                    let short: String = commit.sha.chars().take(7).collect();
+                    let tooltip = format!(
+                        "{}\n{} · {}{}",
+                        commit.message,
+                        commit.author,
+                        short,
+                        commit
+                            .date
+                            .map(|date| format!(" · {}", date.format("%Y-%m-%d %H:%M UTC")))
+                            .unwrap_or_default()
+                    );
+                    let clicked = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(commit_width, 22.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(commit_width);
+                                ui.add(
+                                    egui::Button::new(
+                                        RichText::new(&commit.message).small().color(p.muted),
+                                    )
+                                    .frame(false)
+                                    .truncate(),
+                                )
+                                .on_hover_text(tooltip)
+                                .clicked()
+                            },
+                        )
+                        .inner;
+                    if clicked && let Some(url) = &commit.html_url {
+                        let _ = open::that(url);
+                    }
+                } else {
+                    ui.add_space(22.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(commit_width, 22.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(commit_width);
+                            ui.label(RichText::new("—").small().color(p.muted));
+                        },
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(url) = &entry.html_url {
-                        if ui
-                            .add_sized([68.0, 26.0], subtle_button(p, "Open"))
-                            .on_hover_text(url)
-                            .clicked()
-                        {
-                            let _ = open::that(url);
+                    if entry.is_dir {
+                        if let Some(url) = &entry.html_url {
+                            if ui
+                                .add_sized([68.0, 26.0], subtle_button(p, "Open"))
+                                .on_hover_text(url)
+                                .clicked()
+                            {
+                                let _ = open::that(url);
+                            }
+                        } else {
+                            ui.add_space(68.0);
                         }
-                    } else {
-                        ui.add_space(68.0);
+                    } else if ui
+                        .add_sized([68.0, 26.0], subtle_button(p, "View"))
+                        .on_hover_text("Read this file in Jigit")
+                        .clicked()
+                    {
+                        app.open_repo_file(entry.path.clone());
                     }
                     let size_text = entry
                         .size
@@ -1769,6 +2178,15 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                         egui::FontId::proportional(11.0),
                         p.muted,
                     );
+                    if let Some(commit) = &entry.last_commit
+                        && let Some(date) = commit.date
+                    {
+                        ui.label(
+                            RichText::new(super::relative_time(date))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
                 });
             });
         }
@@ -1853,6 +2271,12 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(overview) = browser_overview(app, ui, p, key) else {
         return;
     };
+    let forge = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| app.forge_for(&selection.account_id))
+        .unwrap_or_else(|| ForgeKind::GITHUB.into());
     if overview.commits.is_empty() {
         card(ui, p, |ui| {
             ui.label(RichText::new("No commits found on this branch.").color(p.muted));
@@ -1865,6 +2289,16 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 ui.separator();
             }
             ui.horizontal(|ui| {
+                commit_avatar(
+                    app,
+                    ui,
+                    p,
+                    &forge,
+                    &commit.author,
+                    commit.avatar_url.as_deref(),
+                    24.0,
+                );
+                ui.add_space(2.0);
                 let short: String = commit.sha.chars().take(7).collect();
                 badge(ui, p, &short, p.canvas, p.muted);
                 ui.label(RichText::new(&commit.message).strong().color(p.text));
@@ -1881,7 +2315,10 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     }
                 });
             });
-            ui.label(RichText::new(&commit.author).small().color(p.muted));
+            ui.horizontal(|ui| {
+                ui.add_space(26.0);
+                ui.label(RichText::new(&commit.author).small().color(p.muted));
+            });
         }
     });
 }

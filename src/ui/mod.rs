@@ -832,6 +832,14 @@ impl JigitApp {
                 } => {
                     self.apply_repo_overview(key, branch, path, result);
                 }
+                Event::RepoFileLoaded {
+                    key,
+                    branch,
+                    path,
+                    result,
+                } => {
+                    self.apply_repo_file(key, branch, path, result);
+                }
                 Event::AvatarLoaded { url, result } => {
                     self.apply_avatar_loaded(ctx, url, result);
                 }
