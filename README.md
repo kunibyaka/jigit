@@ -50,8 +50,11 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
 - **People and activity.** Open a user from a connected account, a repo
   author/assignee, or by typing a username to see their profile and a
   contribution-style heatmap where one cube is one day over the last year.
-- **Repository sorting.** Browse repositories by recent activity, name, stars,
-  forks, or open issues; the chosen order is remembered between launches.
+- **Repository sorting and search.** Filter loaded repositories instantly by
+  name, description, or language, sort by recent activity, name, stars, forks,
+  or open issues, and use **Search connected forges** to find public
+  repositories owned by anyone on GitHub or Codeberg. The sort order and search
+  text are remembered between launches.
 - **Focused inbox.** Filter notifications by type and forge, search across
   repositories and notifications, and pick up where you left off — the active
   view, filters, and search text are restored on the next launch.
@@ -157,7 +160,7 @@ requests.
 - [x] Pull request reviews (approve/request changes/comment) with inline line comments
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
-- [x] Repository sorting and user profiles with daily activity heatmap
+- [x] Repository sorting, forge-wide public repository search, and user profiles with daily activity heatmap
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

@@ -1,9 +1,10 @@
-//! Unified repository browser.
+//! Unified repository browser and search.
 
 use super::JigitApp;
-use super::widgets::{badge, card, forge_dot, link_button};
-use crate::model::ForgeKind;
-use crate::theme::{Palette, subtle_button};
+use super::widgets::{badge, card, forge_dot, link_button, section_title};
+use crate::model::{ForgeKind, Repo};
+use crate::theme::{Palette, primary_button, subtle_button};
+use crate::worker::Command;
 use egui::RichText;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,12 +49,221 @@ impl RepoSort {
     }
 }
 
+/// Remote (forge-side) repository search state.
+#[derive(Default)]
+pub struct RepoSearchState {
+    pub query: String,
+    pub loading: Vec<String>,
+    pub results: Vec<Repo>,
+    pub errors: Vec<String>,
+    pub searched: bool,
+}
+
+impl RepoSearchState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl JigitApp {
+    pub fn start_repo_search(&mut self) {
+        let query = self.search.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        self.repo_search.query = query.clone();
+        self.repo_search.loading.clear();
+        self.repo_search.results.clear();
+        self.repo_search.errors.clear();
+        self.repo_search.searched = true;
+        let accounts: Vec<_> = self
+            .all_accounts()
+            .into_iter()
+            .filter(|account| !self.is_demo(&account.id))
+            .collect();
+        if accounts.is_empty() {
+            self.repo_search.searched = false;
+            self.set_status(
+                "Connect an account to search public repositories on a forge.",
+                true,
+            );
+            return;
+        }
+        for account in accounts {
+            self.repo_search.loading.push(account.id.clone());
+            self.worker.send(Command::SearchRepositories {
+                account,
+                query: query.clone(),
+            });
+        }
+        self.set_status(
+            format!("Searching connected forges for \"{query}\"..."),
+            false,
+        );
+    }
+
+    pub fn apply_repo_search(
+        &mut self,
+        account_id: String,
+        query: String,
+        result: Result<Vec<Repo>, String>,
+    ) {
+        if self.repo_search.query != query {
+            return;
+        }
+        self.repo_search.loading.retain(|id| id != &account_id);
+        match result {
+            Ok(repos) => {
+                for repo in repos {
+                    if !self
+                        .repo_search
+                        .results
+                        .iter()
+                        .any(|existing| existing.html_url == repo.html_url)
+                    {
+                        self.repo_search.results.push(repo);
+                    }
+                }
+            }
+            Err(err) => self.repo_search.errors.push(err),
+        }
+        if self.repo_search.loading.is_empty() {
+            if !self.repo_search.errors.is_empty() {
+                let errors = self.repo_search.errors.join("; ");
+                self.set_status(format!("Repository search failed: {errors}"), true);
+            } else {
+                self.set_status(
+                    format!(
+                        "Found {} public repositories on connected forges.",
+                        self.repo_search.results.len()
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+}
+
+fn repo_matches(repo: &Repo, query: &str) -> bool {
+    repo.full_name.to_ascii_lowercase().contains(query)
+        || repo
+            .description
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains(query)
+        || repo
+            .language
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains(query)
+}
+
+fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
+    ui.horizontal(|ui| {
+        forge_dot(ui, p, &repo.forge);
+        ui.label(RichText::new(&repo.full_name).strong().color(p.text));
+        if repo.private {
+            badge(ui, p, "private", p.canvas, p.muted);
+        }
+        if repo.fork {
+            badge(ui, p, "fork", p.canvas, p.muted);
+        }
+    });
+    if let Some(desc) = &repo.description {
+        ui.label(RichText::new(desc).small().color(p.muted));
+    }
+    ui.horizontal(|ui| {
+        if let Some(lang) = &repo.language {
+            ui.label(RichText::new(lang).small().color(p.muted));
+        }
+        ui.label(
+            RichText::new(format!("{} stars", repo.stars))
+                .small()
+                .color(p.muted),
+        );
+        ui.label(
+            RichText::new(format!("{} forks", repo.forks))
+                .small()
+                .color(p.muted),
+        );
+        ui.label(
+            RichText::new(format!("{} issues", repo.open_issues))
+                .small()
+                .color(p.muted),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            link_button(ui, p, "Open", &repo.html_url);
+            if ui
+                .button(RichText::new("Issues & PRs").small().color(p.brand_strong))
+                .clicked()
+            {
+                app.open_repository(&repo.account_id, &repo.full_name);
+            }
+        });
+    });
+}
+
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.label(RichText::new("Repositories").heading().color(p.text));
-    ui.label(RichText::new("Every connected forge, one list.").color(p.muted));
+    ui.label(
+        RichText::new(
+            "Filter your loaded repositories, or search public repositories on connected forges.",
+        )
+        .color(p.muted),
+    );
     ui.add_space(10.0);
 
-    // Forge filter chips.
+    // Search field: instant local filtering plus an explicit forge-wide search.
+    ui.horizontal(|ui| {
+        let label = ui.label(RichText::new("Search").small().strong().color(p.muted));
+        let response = ui
+            .add(
+                egui::TextEdit::singleline(&mut app.search)
+                    .hint_text("Name, description or language…")
+                    .desired_width(340.0),
+            )
+            .labelled_by(label.id);
+        let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if response.changed() && app.repo_search.query != app.search.trim() {
+            app.repo_search.reset();
+        }
+        if response.lost_focus() {
+            app.persist_ui_prefs();
+        }
+        if !app.search.is_empty() && ui.add(subtle_button(p, "Clear")).clicked() {
+            app.search.clear();
+            app.repo_search.reset();
+            app.persist_ui_prefs();
+        }
+        let query = app.search.trim().to_owned();
+        let has_live_accounts = app
+            .all_accounts()
+            .iter()
+            .any(|account| !app.is_demo(&account.id));
+        let can_search_forge = !query.is_empty() && has_live_accounts;
+        let forge_search = ui
+            .add_enabled(
+                can_search_forge,
+                primary_button(p, "Search connected forges"),
+            )
+            .on_hover_text(
+                "Search public repositories across your connected GitHub and Codeberg hosts, \
+                 including repositories that are not yours.",
+            );
+        if (forge_search.clicked() || (enter && can_search_forge))
+            && app.repo_search.loading.is_empty()
+        {
+            app.start_repo_search();
+        }
+        if !app.repo_search.loading.is_empty() {
+            ui.spinner();
+        }
+    });
+    ui.add_space(10.0);
+
+    // Forge filter chips and sort selector.
     ui.horizontal(|ui| {
         let all = app.repo_filter.is_none();
         if ui
@@ -120,23 +330,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     let query = app.search.trim().to_ascii_lowercase();
     let mut repos = app.combined_repos();
+    let total_loaded = repos.len();
     if let Some(kind) = &app.repo_filter {
         repos.retain(|r| &r.forge == kind);
     }
     if !query.is_empty() {
-        repos.retain(|r| {
-            r.full_name.to_ascii_lowercase().contains(&query)
-                || r.description
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .contains(&query)
-                || r.language
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .contains(&query)
-        });
+        repos.retain(|repo| repo_matches(repo, &query));
     }
     let sort = app.repo_sort;
     match sort {
@@ -166,61 +365,89 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .then_with(|| a.full_name.cmp(&b.full_name))
         }),
     }
+    ui.label(
+        RichText::new(format!(
+            "Showing {} of {} loaded repositories",
+            repos.len(),
+            total_loaded
+        ))
+        .small()
+        .color(p.muted),
+    );
+    ui.add_space(6.0);
 
     if repos.is_empty() {
         card(ui, p, |ui| {
             ui.label(RichText::new("No repositories match the current filters.").color(p.muted));
         });
-        return;
+    } else {
+        card(ui, p, |ui| {
+            for (idx, repo) in repos.iter().enumerate() {
+                if idx > 0 {
+                    ui.separator();
+                }
+                repo_row(app, ui, p, repo);
+            }
+        });
     }
 
-    card(ui, p, |ui| {
-        for (idx, repo) in repos.iter().enumerate() {
-            if idx > 0 {
-                ui.separator();
-            }
+    // Results of the explicit forge-wide public repository search.
+    if app.repo_search.searched {
+        ui.add_space(16.0);
+        section_title(
+            ui,
+            p,
+            "More repositories from connected forges",
+            Some(&format!("for \"{}\"", app.repo_search.query)),
+        );
+        ui.add_space(6.0);
+        let errors = app.repo_search.errors.clone();
+        for error in &errors {
+            ui.label(
+                RichText::new(format!("Search failed: {error}"))
+                    .small()
+                    .color(p.danger),
+            );
+        }
+        if !app.repo_search.loading.is_empty() {
             ui.horizontal(|ui| {
-                forge_dot(ui, p, &repo.forge);
-                ui.label(RichText::new(&repo.full_name).strong().color(p.text));
-                if repo.private {
-                    badge(ui, p, "private", p.canvas, p.muted);
-                }
-                if repo.fork {
-                    badge(ui, p, "fork", p.canvas, p.muted);
-                }
+                ui.spinner();
+                ui.label(
+                    RichText::new("Searching connected forges...")
+                        .small()
+                        .color(p.muted),
+                );
             });
-            if let Some(desc) = &repo.description {
-                ui.label(RichText::new(desc).small().color(p.muted));
-            }
-            ui.horizontal(|ui| {
-                if let Some(lang) = &repo.language {
-                    ui.label(RichText::new(lang).small().color(p.muted));
-                }
-                ui.label(
-                    RichText::new(format!("{} stars", repo.stars))
-                        .small()
+            ui.add_space(6.0);
+        }
+        let loaded = app.combined_repos();
+        let remote: Vec<Repo> = app
+            .repo_search
+            .results
+            .iter()
+            .filter(|repo| !loaded.iter().any(|local| local.html_url == repo.html_url))
+            .cloned()
+            .collect();
+        if remote.is_empty() {
+            if app.repo_search.loading.is_empty() {
+                card(ui, p, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "No additional public repositories found on connected forges.",
+                        )
                         .color(p.muted),
-                );
-                ui.label(
-                    RichText::new(format!("{} forks", repo.forks))
-                        .small()
-                        .color(p.muted),
-                );
-                ui.label(
-                    RichText::new(format!("{} issues", repo.open_issues))
-                        .small()
-                        .color(p.muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    link_button(ui, p, "Open", &repo.html_url);
-                    if ui
-                        .button(RichText::new("Issues & PRs").small().color(p.brand_strong))
-                        .clicked()
-                    {
-                        app.open_repository(&repo.account_id, &repo.full_name);
-                    }
+                    );
                 });
+            }
+        } else {
+            card(ui, p, |ui| {
+                for (idx, repo) in remote.iter().enumerate() {
+                    if idx > 0 {
+                        ui.separator();
+                    }
+                    repo_row(app, ui, p, repo);
+                }
             });
         }
-    });
+    }
 }

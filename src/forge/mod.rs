@@ -82,6 +82,16 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
     ) -> Result<Vec<Repo>, ForgeError>;
 
+    /// Search repositories on the forge. Supports forge-specific query syntax.
+    async fn search_repositories(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Repo>, ForgeError>;
+
     async fn list_notifications(
         &self,
         http: &Client,

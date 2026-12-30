@@ -301,6 +301,32 @@ fn all_views_render_with_demo_data() {
     let repos_sorted_img = h.render().expect("render repositories sorted");
     maybe_save(&repos_sorted_img, "repositories-sorted.png");
 
+    // Forge-wide repository search results (including repositories not owned
+    // by any connected account).
+    let demo_account_id = h.state_mut().all_accounts()[0].id.clone();
+    h.state_mut().search = "player".into();
+    h.state_mut().repo_search.query = "player".into();
+    h.state_mut().repo_search.searched = true;
+    h.state_mut().repo_search.results.push(jigit::model::Repo {
+        id: "remote:someone/remote-player".into(),
+        account_id: demo_account_id,
+        forge: jigit::model::ForgeKind::GITHUB.into(),
+        full_name: "someone/remote-player".into(),
+        description: Some("Found on GitHub search".into()),
+        private: false,
+        fork: false,
+        default_branch: "main".into(),
+        language: Some("Rust".into()),
+        stars: 120,
+        forks: 8,
+        open_issues: 2,
+        updated_at: None,
+        html_url: "https://github.com/someone/remote-player".into(),
+    });
+    h.run();
+    let repos_search_img = h.render().expect("render repository search results");
+    maybe_save(&repos_search_img, "repositories-search.png");
+
     // Dark mode render.
     h.state_mut().config.theme = ThemeMode::Dark;
     h.state_mut().view = View::Dashboard;

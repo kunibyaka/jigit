@@ -1222,3 +1222,60 @@ async fn forgejo_user_overview_and_heatmap() {
         (day2, 4)
     );
 }
+
+#[tokio::test]
+async fn github_searches_public_repositories() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/search/repositories") {
+            assert!(request.contains("q=project"));
+            json_response(
+                r#"{"total_count":1,"incomplete_results":false,"items":[{"full_name":"other/project","description":"Found repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stargazers_count":42,"forks_count":3,"open_issues_count":1,"html_url":"https://github.com/other/project"}]}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-search");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let repos = adapter
+        .search_repositories(&http, &account, "token", "project", 10)
+        .await
+        .unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].full_name, "other/project");
+    assert_eq!(repos[0].description.as_deref(), Some("Found repo"));
+    assert_eq!(repos[0].stars, 42);
+    assert_eq!(repos[0].account_id, "gh-search");
+}
+
+#[tokio::test]
+async fn forgejo_searches_public_repositories() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/search") {
+            assert!(request.contains("q=project"));
+            json_response(
+                r#"{"ok":true,"data":[{"full_name":"other/project","description":"Found repo","private":false,"fork":false,"default_branch":"main","language":"Rust","stars_count":17,"forks_count":2,"open_issues_count":4,"html_url":"https://codeberg.org/other/project"}]}"#,
+                "",
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-search");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let repos = adapter
+        .search_repositories(&http, &account, "token", "project", 10)
+        .await
+        .unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].full_name, "other/project");
+    assert_eq!(repos[0].stars, 17);
+    assert_eq!(repos[0].open_issues, 4);
+}

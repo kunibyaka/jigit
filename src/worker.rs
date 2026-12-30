@@ -7,7 +7,7 @@ use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    Repo, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -137,6 +137,10 @@ pub enum Command {
         account: Account,
         username: String,
     },
+    SearchRepositories {
+        account: Account,
+        query: String,
+    },
     GithubDeviceLogin {
         client_id: String,
         host: String,
@@ -244,6 +248,11 @@ pub enum Event {
     UserLoaded {
         key: String,
         result: Result<UserOverview, String>,
+    },
+    RepositoriesSearched {
+        account_id: String,
+        query: String,
+        result: Result<Vec<Repo>, String>,
     },
     DeviceCodeReady(crate::oauth::DeviceCodeInfo),
     OAuthUrlReady {
@@ -823,6 +832,21 @@ async fn handle_command(
             .await;
             Event::UserLoaded {
                 key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SearchRepositories { account, query } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .search_repositories(http, &account, &token, &query, 30)
+                    .await
+            }
+            .await;
+            Event::RepositoriesSearched {
+                account_id: account.id,
+                query,
                 result: result.map_err(|e| e.to_string()),
             }
         }

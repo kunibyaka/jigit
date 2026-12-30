@@ -86,6 +86,7 @@ pub struct JigitApp {
     pub created_items: Vec<compose::CreatedItem>,
     pub repo_filter: Option<ForgeKind>,
     pub repo_sort: repos::RepoSort,
+    pub repo_search: repos::RepoSearchState,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
@@ -122,6 +123,7 @@ impl JigitApp {
             created_items: Vec::new(),
             repo_filter,
             repo_sort,
+            repo_search: repos::RepoSearchState::default(),
             notification_filter,
             notification_forge,
             repository_view: repository::RepositoryState::default(),
@@ -662,6 +664,13 @@ impl JigitApp {
                 Event::UserLoaded { key, result } => {
                     self.apply_user_loaded(key, result);
                 }
+                Event::RepositoriesSearched {
+                    account_id,
+                    query,
+                    result,
+                } => {
+                    self.apply_repo_search(account_id, query, result);
+                }
                 Event::NotificationMarked {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),
@@ -910,11 +919,15 @@ impl JigitApp {
                                         search.request_focus();
                                         self.focus_search = false;
                                     }
-                                    if search.changed()
-                                        && !self.search.is_empty()
-                                        && self.view != View::Notifications
-                                    {
-                                        self.set_view(View::Repositories);
+                                    if search.changed() {
+                                        if self.repo_search.query != self.search.trim() {
+                                            self.repo_search.reset();
+                                        }
+                                        if !self.search.is_empty()
+                                            && self.view != View::Notifications
+                                        {
+                                            self.set_view(View::Repositories);
+                                        }
                                     }
                                     if search.lost_focus() {
                                         self.persist_ui_prefs();

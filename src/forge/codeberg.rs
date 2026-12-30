@@ -206,22 +206,42 @@ impl ForgeAdapter for CodebergAdapter {
         .await?;
         Ok(raw
             .into_iter()
-            .map(|r| Repo {
-                id: format!("{}:{}", account.id, r.full_name),
-                account_id: account.id.clone(),
-                forge: account.forge.clone(),
-                full_name: r.full_name,
-                description: r.description,
-                private: r.private,
-                fork: r.fork,
-                default_branch: r.default_branch.unwrap_or_else(|| "main".into()),
-                language: r.language,
-                stars: r.stars_count.unwrap_or_default(),
-                forks: r.forks_count.unwrap_or_default(),
-                open_issues: r.open_issues_count.unwrap_or_default(),
-                updated_at: r.updated_at,
-                html_url: r.html_url,
-            })
+            .map(|repo| merge_repo(repo, account))
+            .collect())
+    }
+
+    async fn search_repositories(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Repo>, ForgeError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/repos/search", self.api_base(&account.host));
+        let limit = limit.clamp(1, 50).to_string();
+        let response = send_with_retry(|| {
+            self.request(http, Method::GET, url.clone(), token)
+                .query(&[("q", query), ("limit", limit.as_str())])
+        })
+        .await?;
+        let raw: CbSearchResponse = response.json().await?;
+        if !raw.ok
+            && let Some(error) = raw.error
+        {
+            return Err(ForgeError::Api {
+                status: 200,
+                message: error,
+            });
+        }
+        Ok(raw
+            .data
+            .into_iter()
+            .map(|repo| merge_repo(repo, account))
             .collect())
     }
 
@@ -785,6 +805,25 @@ impl ForgeAdapter for CodebergAdapter {
     }
 }
 
+fn merge_repo(raw: CbRepo, account: &Account) -> Repo {
+    Repo {
+        id: format!("{}:{}", account.id, raw.full_name),
+        account_id: account.id.clone(),
+        forge: account.forge.clone(),
+        full_name: raw.full_name,
+        description: raw.description,
+        private: raw.private,
+        fork: raw.fork,
+        default_branch: raw.default_branch.unwrap_or_else(|| "main".into()),
+        language: raw.language,
+        stars: raw.stars_count.unwrap_or_default(),
+        forks: raw.forks_count.unwrap_or_default(),
+        open_issues: raw.open_issues_count.unwrap_or_default(),
+        updated_at: raw.updated_at,
+        html_url: raw.html_url,
+    }
+}
+
 fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue {
     Issue {
         id: raw.html_url.clone(),
@@ -886,6 +925,16 @@ struct CbHeatmapEntry {
     timestamp: i64,
     #[serde(default)]
     contributions: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbSearchResponse {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    data: Vec<CbRepo>,
+    #[serde(default)]
+    error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
