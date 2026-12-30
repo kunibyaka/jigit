@@ -376,4 +376,13 @@ mod tests {
             "Ctrl+Shift+C"
         );
     }
+    #[test]
+    fn older_configs_receive_default_network_settings() {
+        let decoded: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(decoded.auto_refresh_secs, 300);
+        assert_eq!(decoded.cache_max_entries, 256);
+        assert_eq!(decoded.cache_max_mb, 6);
+        assert!(!decoded.desktop_notifications);
+        assert!(decoded.proxy.is_empty());
+    }
 }

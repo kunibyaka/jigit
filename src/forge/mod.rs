@@ -1301,6 +1301,31 @@ mod tests {
     }
 
     #[test]
+    fn response_cache_respects_custom_limits() {
+        let cache = ResponseCache::with_limits(2, 1024);
+        let page = |body: &str| CachedPage {
+            etag: "etag".into(),
+            body: body.as_bytes().to_vec(),
+            link: None,
+            total: None,
+        };
+        cache.store("a", page("aaaa"));
+        cache.store("b", page("bbbb"));
+        cache.store("c", page("cccc"));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.lookup("a").is_none());
+        assert!(cache.lookup("c").is_some());
+
+        let disabled = ResponseCache::with_limits(0, 0);
+        disabled.store("a", page("aaaa"));
+        assert!(disabled.is_empty());
+
+        let tiny = ResponseCache::with_limits(10, 4);
+        tiny.store("big", page("123456789"));
+        assert!(tiny.is_empty());
+    }
+
+    #[test]
     fn host_and_repo_normalization() {
         assert_eq!(
             normalize_host("https://GitHub.com/", "github.com"),

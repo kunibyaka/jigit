@@ -38,9 +38,10 @@ cargo build --release
 
 ## Scope for now
 
-Implement only the **GitHub** and **Codeberg** adapters. Design interfaces so
-that generic Forgejo/Gitea, GitLab, or other backends can be added later, but
-do not add half-finished adapters ahead of the core features.
+Ship the **GitHub** and **Codeberg/Forgejo** adapters plus a generic **Gitea**
+registration that reuses the Forgejo-family implementation with its own kind
+and default host. Design interfaces so GitLab or other backends can be added
+later, but do not add half-finished adapters ahead of the core features.
 
 ## Running and configuration
 
@@ -48,9 +49,10 @@ do not add half-finished adapters ahead of the core features.
 cargo run --release
 ```
 
-- `JIGIT_CONFIG_DIR=/some/folder` redirects `accounts.json` and the token
-  fallback file (`tokens.local.json`) to a custom directory. Used by portable
-  installs and tests.
+- `JIGIT_CONFIG_DIR=/some/folder` redirects `accounts.json`, the token
+  fallback file (`tokens.local.json`), and workspace snapshots
+  (`cache/<account>.json`) to a custom directory. Used by portable installs and
+  tests.
 - `JIGIT_UI_SNAPSHOT_DIR=/some/folder` makes `tests/ui_smoke.rs` save PNG
   previews of every view (no GPU required).
 - The first launch with no accounts and demo disabled shows the onboarding
@@ -85,21 +87,29 @@ cargo run --release
 - `src/ui/dashboard.rs` — active-account profile dashboard (edge-to-edge avatar
   cover, repo stats, activity) and aggregated **All accounts** dashboard.
 - `src/ui/repos.rs` — repository list, sorting, local filtering, forge-wide
-  search; pasting a repository URL into search opens it directly in Jigit.
+  search, and the **New repository** form; pasting a repository URL into search
+  opens it directly in Jigit.
 - `src/ui/repository.rs` — repository page with **Code**, **Issues**,
-  **Pull requests**, **Releases** and **Commits** tabs, file reader, Markdown
-  README, language bar, commit count, commit history/diff viewer, issue/PR
-  filters and full detail pages, releases/downloads.
+  **Pull requests**, **Releases** and **Commits** tabs; syntax-highlighted
+  file reader with image previews and file history; Markdown README; language
+  bar; commit count; commit history/diff viewer; issue/PR filters and full
+  detail pages with timelines and PR Overview/Files changed/Commits tabs;
+  release create/edit/delete/asset upload and downloads; star/watch/fork and
+  repository delete actions.
 - `src/ui/items.rs` — cross-repository Issues and Pull requests for tracked
   repositories.
 - `src/ui/updates.rs` — **Last updates** for tracked repositories (metadata and
   latest commit loaded from the forge API when not in the account workspace;
   GitHub `pushed_at` is used instead of stale `updated_at`).
-- `src/ui/downloads.rs` — **Downloads** tab with active speed/progress, source
-  repository/release links, cancellation, retry, open file/folder, clear.
+- `src/ui/downloads.rs` — **Downloads** tab with active speed/progress, pause
+  and resume (HTTP `Range` + `.part` file), source repository/release links,
+  cancellation, retry, open file/folder, clear.
+- `src/ui/highlight.rs` — lightweight syntax highlighter shared by the file
+  viewer and Markdown code blocks.
 - `src/ui/owner.rs` — user/organization profile page with public repositories;
   opened from repository owner, commit authors, issue/PR authors and commenters.
-- `src/ui/settings.rs` — themes, remappable shortcuts, Vim mode.
+- `src/ui/settings.rs` — themes, remappable shortcuts, Vim mode, refresh
+  interval, response-cache entry/size limits, proxy URL, desktop notifications.
 - `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
   (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
   used in the current frame are protected from eviction. Cache limits: 64
@@ -165,10 +175,13 @@ src/
   author names link to profiles; Commits list shows `+additions -deletions`
   only (no inline patch).
 - **Releases & downloads:** release notes render Markdown; assets and source
-  ZIP/TAR are full-width clickable rows. Downloads stream to the system
-  Downloads folder with unique filenames, progress/speed events, cancellation
-  (partial file removed), retry, and size display. GitHub assets are fetched as
-  binaries with a single `Accept: application/octet-stream` header.
+  ZIP/TAR are full-width clickable rows. Releases can be created, edited, and
+  deleted, and local assets up to 64 MB uploaded. Downloads stream to a `.part`
+  file in the system Downloads folder, support pause/resume via HTTP `Range`
+  (server must answer `206 Partial Content`), unique final filenames,
+  progress/speed events, cancellation (partial file removed), retry, and size
+  display. GitHub assets are fetched as binaries with a single
+  `Accept: application/octet-stream` header.
 - **Navigation:** a single contextual **< Back** button behaves exactly like
   `Esc` / the Back shortcut everywhere. Inside a repository it walks back:
   commit diff → file → issue/PR detail → parent directory → Code tab → the view
@@ -190,3 +203,27 @@ src/
 - **Repository cache retention:** only recent repositories (plus tracked ones)
   keep issues/PR/comments/reviews details; languages, commit counts, releases
   and commit diffs are cached per repo/branch and evicted with the repo.
+- **File viewer & Markdown:** image files (PNG/JPEG/GIF/WebP/SVG/BMP/ICO/AVIF)
+  load raw bytes through the worker and decode with `image`/`resvg`; text files
+  are highlighted and capped at 1500 preview lines. `History` loads commits
+  touching the current file. Markdown enables GFM (tables, task lists, alerts
+  such as `> [!NOTE]`) and footnotes, renders raw `<img>` tags, and loads
+  repository images with the account token so private README images work.
+- **Issue/PR depth:** detail pages load timelines lazily; pull requests have
+  Overview, Files changed and Commits tabs; draft pull requests show a Draft
+  badge. GitHub timeline/PR files/commits and Forgejo timeline/PR files come
+  from their REST endpoints; unsupported endpoints degrade to a muted message.
+- **Repo actions & offline cache:** star/watch/fork and repository
+  create/delete are adapter methods callable from the Repositories/Repository
+  pages. Demo mode mutates local state instead of network. Successful
+  workspaces are saved to `cache/<account>.json` and loaded on the next launch
+  before the background refresh finishes.
+- **Settings & notifications:** `AppConfig` stores refresh interval (min 30 s),
+  response-cache entries/MiB (0 disables; applied at startup), optional proxy
+  URL (applied at startup), and desktop notifications via `notify-send`.
+- **Memory profiling:** launch the release binary with an isolated
+  `JIGIT_CONFIG_DIR` containing `"demo_enabled": true` and read `VmRSS` from
+  `/proc/<pid>/status`; run the `ui_smoke` test binary under a Python
+  `resource.getrusage(RUSAGE_CHILDREN)` wrapper for headless peak RSS. Demo
+  release measurements are ~73–86 MB RSS (`libgallium` software GL accounts for
+  ~15 MB, heap ~11 MB); `ui_smoke` peak is ~106 MB.
