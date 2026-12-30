@@ -47,7 +47,8 @@ palettes (see [DESIGN.md](DESIGN.md)).
   while clickable repository, issue and file names highlight with an accent
   pill, underline and pointer cursor on hover so links are obvious before
   clicking. Bios, descriptions, and READMEs render Markdown (headings, links,
-  code, lists, quotes, remote raster images, and SVG badges), and loading
+  wrapped rich text, inline code chips, nested lists, tables, task lists,
+  quotes, code blocks, remote raster images, and SVG badges), and loading
   states use skeletons, spinners, and an animated top progress bar.
 - **Settings: themes and keybindings.** Open **Settings** in the sidebar
   (**Ctrl+,**) to switch between Fjord Light, Fjord Dark, Midnight, Nord, and

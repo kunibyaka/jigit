@@ -739,7 +739,7 @@ pub fn repo_overview(
         Some(RepoReadme {
             path: "README.md".into(),
             content: format!(
-                "# {repo_full_name}\n\nA demo repository on {}.\n\n## Getting started\n\n- Browse the files in `src/`\n- Open an issue or pull request from the tabs above\n- Track this repository to follow its issues and pull requests\n",
+                "# {repo_full_name}\n\nA demo repository on {}.\n\n## Getting started\n\n- Browse the files in `src/`\n- Open an issue or pull request from the tabs above\n- Track this repository to follow its issues and pull requests\n\n## Project layout\n\n| Path | Purpose |\n| --- | --- |\n| `src/main.rs` | Application entry point |\n| `docs/` | Guides and notes |\n\n> Tip: open **Settings** to change themes and keyboard shortcuts.\n",
                 account.forge
             ),
             html_url: Some(format!("{base}/README.md")),
