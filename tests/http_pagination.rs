@@ -581,3 +581,95 @@ async fn forgejo_comments_and_updates() {
     assert_eq!(pull.title, "Edited PR");
     assert_eq!(pull.state, ItemState::Closed);
 }
+
+#[tokio::test]
+async fn github_lists_and_sets_labels() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v3/repos/alice/demo/labels") {
+            json_response(
+                r#"[{"id":1,"name":"bug","color":"d73a4a","description":"Something is broken"}]"#,
+                "",
+            )
+        } else if request.starts_with("PUT /api/v3/repos/alice/demo/issues/1/labels") {
+            json_response(r#"[{"id":1,"name":"bug"}]"#, "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::GITHUB, &base, "gh-labels");
+    let adapter = jigit::forge::github::GithubAdapter::new();
+    let http = reqwest::Client::new();
+
+    let labels = adapter
+        .list_labels(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].name, "bug");
+    assert_eq!(labels[0].color.as_deref(), Some("d73a4a"));
+
+    adapter
+        .set_labels(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &["bug".to_string()],
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn forgejo_lists_and_sets_labels_by_id() {
+    let base = serve(|request| {
+        if request.starts_with("GET /api/v1/repos/alice/demo/labels") {
+            json_response(
+                r##"[{"id":5,"name":"bug","color":"#d73a4a","description":null}]"##,
+                "",
+            )
+        } else if request.starts_with("PUT /api/v1/repos/alice/demo/issues/1/labels") {
+            json_response("[]", "")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let account = local_account(ForgeKind::CODEBERG, &base, "cb-labels");
+    let adapter = jigit::forge::codeberg::CodebergAdapter::new();
+    let http = reqwest::Client::new();
+
+    let labels = adapter
+        .list_labels(&http, &account, "token", "alice/demo")
+        .await
+        .unwrap();
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].name, "bug");
+
+    adapter
+        .set_labels(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &["bug".to_string()],
+        )
+        .await
+        .unwrap();
+
+    let err = adapter
+        .set_labels(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            1,
+            &["missing".to_string()],
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("missing"));
+}

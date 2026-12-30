@@ -9,8 +9,8 @@ pub mod codeberg;
 pub mod github;
 
 use crate::model::{
-    Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Notification,
-    PullRequest, RemoteUser, Repo,
+    Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
+    Notification, PullRequest, RemoteUser, Repo,
 };
 use async_trait::async_trait;
 use reqwest::{Client, header};
@@ -138,6 +138,26 @@ pub trait ForgeAdapter: Send + Sync {
         number: u64,
         update: &ItemUpdate,
     ) -> Result<PullRequest, ForgeError>;
+
+    /// List the labels defined on a repository.
+    async fn list_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Label>, ForgeError>;
+
+    /// Replace the labels applied to an issue or pull request.
+    async fn set_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        labels: &[String],
+    ) -> Result<(), ForgeError>;
 
     async fn create_issue(
         &self,

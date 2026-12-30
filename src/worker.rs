@@ -5,7 +5,7 @@
 
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
-use crate::model::{Account, Comment, ForgeKind, Issue, ItemUpdate, PullRequest, Workspace};
+use crate::model::{Account, Comment, ForgeKind, Issue, ItemUpdate, Label, PullRequest, Workspace};
 use crate::storage::TokenStore;
 use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -58,6 +58,17 @@ pub enum Command {
         repo: String,
         number: u64,
         update: ItemUpdate,
+    },
+    LoadLabels {
+        account: Account,
+        repo: String,
+    },
+    SetLabels {
+        account: Account,
+        repo: String,
+        number: u64,
+        labels: Vec<String>,
+        is_pull: bool,
     },
     CreateIssue {
         account: Account,
@@ -128,6 +139,17 @@ pub enum Event {
         key: String,
         number: u64,
         result: Result<PullRequest, String>,
+    },
+    LabelsLoaded {
+        key: String,
+        result: Result<Vec<Label>, String>,
+    },
+    LabelsUpdated {
+        key: String,
+        number: u64,
+        labels: Vec<String>,
+        is_pull: bool,
+        result: Result<(), String>,
     },
     IssueCreated(Result<Issue, String>),
     PullRequestCreated(Result<PullRequest, String>),
@@ -455,6 +477,43 @@ async fn handle_command(
             Event::PullRequestUpdated {
                 key,
                 number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadLabels { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.list_labels(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::LabelsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetLabels {
+            account,
+            repo,
+            number,
+            labels,
+            is_pull,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_labels(http, &account, &token, &repo, number, &labels)
+                    .await
+            }
+            .await;
+            Event::LabelsUpdated {
+                key,
+                number,
+                labels,
+                is_pull,
                 result: result.map_err(|e| e.to_string()),
             }
         }

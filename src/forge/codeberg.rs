@@ -9,8 +9,8 @@ use crate::forge::{
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Notification, PullRequest,
-    RemoteUser, Repo, SubjectType,
+    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, Notification,
+    PullRequest, RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -373,6 +373,70 @@ impl ForgeAdapter for CodebergAdapter {
         Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
+    async fn list_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Label>, ForgeError> {
+        let url = format!("{}/labels", self.owned_repo_url(account, repo_full_name)?);
+        let raw: Vec<CbLabel> = collect_offset_pages_cached(&self.cache, &url, 50, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|label| Label {
+                name: label.name,
+                color: label.color,
+                description: label.description,
+            })
+            .collect())
+    }
+
+    async fn set_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        labels: &[String],
+    ) -> Result<(), ForgeError> {
+        let labels_url = format!("{}/labels", self.owned_repo_url(account, repo_full_name)?);
+        let raw: Vec<CbLabel> =
+            collect_offset_pages_cached(&self.cache, &labels_url, 50, |url, etag| {
+                self.cached_get(http, url, token, etag)
+            })
+            .await?;
+        let mut ids = Vec::with_capacity(labels.len());
+        for name in labels {
+            let id = raw
+                .iter()
+                .find(|label| label.name == *name)
+                .and_then(|label| label.id)
+                .ok_or_else(|| {
+                    ForgeError::Unsupported(format!(
+                        "label '{name}' does not exist in the repository"
+                    ))
+                })?;
+            ids.push(id);
+        }
+        let url = format!(
+            "{}/issues/{number}/labels",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "labels": ids });
+        send_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -483,6 +547,7 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
+        labels: raw.labels.into_iter().map(|label| label.name).collect(),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
@@ -556,7 +621,13 @@ struct CbUserShort {
 
 #[derive(Debug, Deserialize)]
 struct CbLabel {
+    #[serde(default)]
+    id: Option<u64>,
     name: String,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -605,6 +676,8 @@ struct CbPull {
     head: CbBranch,
     base: CbBranch,
     user: CbUserShort,
+    #[serde(default)]
+    labels: Vec<CbLabel>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
 }

@@ -432,6 +432,18 @@ impl JigitApp {
                 Event::CommentCreated { key, result } => {
                     self.apply_comment_created(key, result);
                 }
+                Event::LabelsLoaded { key, result } => {
+                    self.apply_labels_loaded(key, result);
+                }
+                Event::LabelsUpdated {
+                    key,
+                    number,
+                    labels,
+                    is_pull,
+                    result,
+                } => {
+                    self.apply_labels_updated(key, number, labels, is_pull, result);
+                }
                 Event::IssueUpdated {
                     key,
                     number,

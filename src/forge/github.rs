@@ -5,8 +5,8 @@ use crate::forge::{
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
-    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Notification, PullRequest,
-    RemoteUser, Repo, SubjectType,
+    Account, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label, Notification,
+    PullRequest, RemoteUser, Repo, SubjectType,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -351,6 +351,54 @@ impl ForgeAdapter for GithubAdapter {
         Ok(merge_pull(raw, account.id.clone(), repo_full_name))
     }
 
+    async fn list_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<Label>, ForgeError> {
+        let url = format!(
+            "{}/labels?per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let raw: Vec<GhLabel> = collect_linked_pages_cached(&self.cache, url, |url, etag| {
+            self.cached_get(http, url, token, etag)
+        })
+        .await?;
+        Ok(raw
+            .into_iter()
+            .map(|label| Label {
+                name: label.name,
+                color: label.color,
+                description: label.description,
+            })
+            .collect())
+    }
+
+    async fn set_labels(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        labels: &[String],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/labels",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "labels": labels });
+        send_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn create_issue(
         &self,
         http: &Client,
@@ -491,6 +539,7 @@ fn merge_pull(raw: GhPull, account_id: String, repo_full_name: &str) -> PullRequ
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
+        labels: raw.labels.into_iter().map(|label| label.name).collect(),
         html_url: raw.html_url,
         created_at: raw.created_at,
     }
@@ -557,6 +606,10 @@ struct GhNotification {
 #[derive(Debug, Deserialize)]
 struct GhLabel {
     name: String,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -610,6 +663,8 @@ struct GhPull {
     head: GhBranch,
     base: GhBranch,
     user: GhUserShort,
+    #[serde(default)]
+    labels: Vec<GhLabel>,
     html_url: String,
     created_at: Option<DateTime<Utc>>,
 }

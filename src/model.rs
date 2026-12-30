@@ -195,6 +195,14 @@ pub struct Comment {
     pub html_url: Option<String>,
 }
 
+/// A label defined on a repository and applied to issues/pull requests by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    pub name: String,
+    pub color: Option<String>,
+    pub description: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Repo {
     pub id: String,
@@ -241,6 +249,8 @@ pub struct PullRequest {
     pub head: String,
     pub base: String,
     pub author: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
     pub html_url: String,
     pub created_at: Option<DateTime<Utc>>,
 }

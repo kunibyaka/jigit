@@ -1,8 +1,8 @@
 //! Offline demo workspace for exploring the UI without credentials.
 
 use crate::model::{
-    Account, Comment, ForgeKind, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
-    SubjectType, Workspace,
+    Account, Comment, ForgeKind, Issue, ItemState, Label, Notification, PullRequest, RemoteUser,
+    Repo, SubjectType, Workspace,
 };
 use chrono::{Duration, Utc};
 
@@ -282,9 +282,33 @@ pub fn demo_pull(
         head: head.to_owned(),
         base: base.to_owned(),
         author: "mira".into(),
+        labels: Vec::new(),
         html_url: "#".into(),
         created_at: Some(Utc::now()),
     }
+}
+
+/// Sample label catalogue shared by the demo repositories.
+pub fn labels_for() -> Vec<Label> {
+    [
+        ("bug", "d73a4a", "Something is not working"),
+        ("enhancement", "a2eeef", "New feature or request"),
+        ("docs", "0075ca", "Documentation"),
+        ("ui", "5319e7", "Interface polish"),
+        ("design", "bfd4f2", "Design tokens and layout"),
+        ("reliability", "fbca04", "Retries and robustness"),
+        ("triage", "f9d0c4", "Needs a decision"),
+        ("ci", "0e8a16", "Continuous integration"),
+        ("notes", "c5def5", "Editorial notes"),
+        ("wayland", "1d76db", "Wayland specifics"),
+    ]
+    .into_iter()
+    .map(|(name, color, description)| Label {
+        name: name.to_owned(),
+        color: Some(color.to_owned()),
+        description: Some(description.to_owned()),
+    })
+    .collect()
 }
 
 /// Sample issues for a demo repository. Unknown repositories get an empty list.
@@ -458,6 +482,7 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
                 head: head.to_owned(),
                 base: base.to_owned(),
                 author: author.to_owned(),
+                labels: Vec::new(),
                 html_url,
                 created_at: Some(now - Duration::hours(hours)),
             }

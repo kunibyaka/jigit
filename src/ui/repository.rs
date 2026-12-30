@@ -3,7 +3,7 @@
 use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
-use crate::model::{Comment, Issue, ItemState, ItemUpdate, PullRequest};
+use crate::model::{Comment, Issue, ItemState, ItemUpdate, Label, PullRequest};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
 use chrono::Utc;
@@ -50,6 +50,12 @@ pub struct RepositoryState {
     pub edit_title: String,
     pub edit_body: String,
     pub action_busy: bool,
+    pub labels: HashMap<String, Vec<Label>>,
+    pub label_loading: Vec<String>,
+    pub label_errors: HashMap<String, String>,
+    pub editing_labels: bool,
+    pub label_draft: Vec<String>,
+    pub labels_busy: bool,
 }
 
 impl RepositoryState {
@@ -58,6 +64,8 @@ impl RepositoryState {
         self.edit_title.clear();
         self.edit_body.clear();
         self.comment_draft.clear();
+        self.editing_labels = false;
+        self.label_draft.clear();
     }
 }
 
@@ -107,6 +115,123 @@ impl JigitApp {
         let key = comments_key(account_id, repo, number);
         self.repository_view.comment_errors.remove(&key);
         self.ensure_comments(account_id, repo, number);
+    }
+
+    fn ensure_labels(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .labels
+                .entry(key)
+                .or_insert_with(demo::labels_for);
+            return;
+        }
+        if self.repository_view.labels.contains_key(&key)
+            || self.repository_view.label_loading.contains(&key)
+            || self.repository_view.label_errors.contains_key(&key)
+        {
+            return;
+        }
+        self.repository_view.label_loading.push(key);
+        self.worker.send(Command::LoadLabels {
+            account,
+            repo: repo.to_owned(),
+        });
+    }
+
+    pub fn retry_labels(&mut self, account_id: &str, repo: &str) {
+        let key = repo_items_key(account_id, repo);
+        self.repository_view.label_errors.remove(&key);
+        self.ensure_labels(account_id, repo);
+    }
+
+    fn toggle_label_editor(&mut self, account_id: &str, repo: &str, current: &[String]) {
+        if self.repository_view.editing_labels {
+            self.repository_view.editing_labels = false;
+            return;
+        }
+        self.repository_view.editing_labels = true;
+        self.repository_view.label_draft = current.to_vec();
+        self.ensure_labels(account_id, repo);
+    }
+
+    fn submit_labels(&mut self, account_id: &str, repo: &str, number: u64, is_pull: bool) {
+        let labels = self.repository_view.label_draft.clone();
+        if self.is_demo(account_id) {
+            let key = repo_items_key(account_id, repo);
+            if is_pull {
+                if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                {
+                    item.labels = labels;
+                }
+            } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+            {
+                item.labels = labels;
+            }
+            self.repository_view.editing_labels = false;
+            self.set_status("Demo: labels updated locally (no network request).", false);
+            return;
+        }
+        let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
+            self.set_status("Account not found.", true);
+            return;
+        };
+        self.repository_view.labels_busy = true;
+        self.worker.send(Command::SetLabels {
+            account,
+            repo: repo.to_owned(),
+            number,
+            labels,
+            is_pull,
+        });
+        self.set_status("Saving labels...", false);
+    }
+
+    pub fn apply_labels_loaded(&mut self, key: String, result: Result<Vec<Label>, String>) {
+        self.repository_view.label_loading.retain(|id| id != &key);
+        match result {
+            Ok(labels) => {
+                self.repository_view.label_errors.remove(&key);
+                self.repository_view.labels.insert(key, labels);
+            }
+            Err(err) => {
+                self.repository_view.label_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_labels_updated(
+        &mut self,
+        key: String,
+        number: u64,
+        labels: Vec<String>,
+        is_pull: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.labels_busy = false;
+        match result {
+            Ok(()) => {
+                if is_pull {
+                    if let Some(items) = self.repository_view.pulls.get_mut(&key)
+                        && let Some(item) = items.iter_mut().find(|pull| pull.number == number)
+                    {
+                        item.labels = labels;
+                    }
+                } else if let Some(items) = self.repository_view.issues.get_mut(&key)
+                    && let Some(item) = items.iter_mut().find(|issue| issue.number == number)
+                {
+                    item.labels = labels;
+                }
+                self.repository_view.editing_labels = false;
+                self.set_status("Labels updated.", false);
+            }
+            Err(err) => self.set_status(format!("Failed to update labels: {err}"), true),
+        }
     }
 
     fn set_item_state(
@@ -555,6 +680,7 @@ fn action_buttons(
     is_pull: bool,
     title: &str,
     body: Option<&str>,
+    labels: &[String],
 ) {
     ui.horizontal(|ui| {
         match state {
@@ -590,7 +716,113 @@ fn action_buttons(
                 app.repository_view.edit_body = body.unwrap_or_default().to_owned();
             }
         }
+        let labels_label = if app.repository_view.editing_labels {
+            "Close labels"
+        } else {
+            "Labels"
+        };
+        if ui.add(subtle_button(p, labels_label)).clicked() {
+            app.toggle_label_editor(account_id, repo, labels);
+        }
     });
+}
+
+fn label_editor(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    is_pull: bool,
+) {
+    let key = repo_items_key(account_id, repo);
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new("Repository labels")
+            .small()
+            .strong()
+            .color(p.muted),
+    );
+    match app.repository_view.labels.get(&key).cloned() {
+        Some(labels) => {
+            if labels.is_empty() {
+                ui.label(
+                    RichText::new("This repository has no labels.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                for label in &labels {
+                    let selected = app.repository_view.label_draft.contains(&label.name);
+                    let text = if selected {
+                        format!("x {}", label.name)
+                    } else {
+                        label.name.clone()
+                    };
+                    let fill = if selected { p.brand } else { p.panel };
+                    let color = if selected { p.on_brand } else { p.text };
+                    let button = subtle_button(p, RichText::new(text).color(color)).fill(fill);
+                    let response = ui.add(button);
+                    let response = match label.description.as_deref() {
+                        Some(description) if !description.is_empty() => {
+                            response.on_hover_text(description)
+                        }
+                        _ => response,
+                    };
+                    if response.clicked() {
+                        if selected {
+                            app.repository_view
+                                .label_draft
+                                .retain(|name| name != &label.name);
+                        } else {
+                            app.repository_view.label_draft.push(label.name.clone());
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !app.repository_view.labels_busy,
+                        primary_button(p, "Save labels"),
+                    )
+                    .clicked()
+                {
+                    app.submit_labels(account_id, repo, number, is_pull);
+                }
+                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    app.repository_view.editing_labels = false;
+                }
+            });
+        }
+        None => {
+            if app
+                .repository_view
+                .label_loading
+                .iter()
+                .any(|entry| entry == &key)
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Loading labels...").small().color(p.muted));
+                });
+            } else if let Some(error) = app.repository_view.label_errors.get(&key).cloned() {
+                status_line(ui, p, &format!("Could not load labels: {error}"), true);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_labels(account_id, repo);
+                }
+            } else {
+                ui.label(
+                    RichText::new("No labels loaded yet.")
+                        .small()
+                        .color(p.muted),
+                );
+            }
+        }
+    }
 }
 
 fn edit_form(
@@ -831,7 +1063,19 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issues: &[Iss
                     false,
                     &issue.title,
                     issue.body.as_deref(),
+                    &issue.labels,
                 );
+                if app.repository_view.editing_labels {
+                    label_editor(
+                        app,
+                        ui,
+                        p,
+                        &issue.account_id,
+                        &issue.repo_full_name,
+                        issue.number,
+                        false,
+                    );
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
@@ -960,6 +1204,14 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                         p.brand_strong,
                     );
                 });
+                if !pull.labels.is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        for label in &pull.labels {
+                            badge(ui, p, label, p.canvas, p.muted);
+                        }
+                    });
+                }
                 ui.add_space(6.0);
                 action_buttons(
                     app,
@@ -972,7 +1224,19 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pulls: &[PullR
                     true,
                     &pull.title,
                     pull.body.as_deref(),
+                    &pull.labels,
                 );
+                if app.repository_view.editing_labels {
+                    label_editor(
+                        app,
+                        ui,
+                        p,
+                        &pull.account_id,
+                        &pull.repo_full_name,
+                        pull.number,
+                        true,
+                    );
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
