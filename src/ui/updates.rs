@@ -2,6 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{badge, card, clickable_name, clickable_name_sized, forge_dot, link_button};
+use crate::i18n::tr;
 use crate::model::{ForgeKind, RepoCommit, RepoUpstream};
 use crate::theme::{Palette, subtle_button};
 use chrono::{DateTime, Utc};
@@ -50,7 +51,7 @@ struct UpdateRow {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new("Last updates").heading().color(p.text));
+    ui.label(RichText::new(tr("Last updates")).heading().color(p.text));
     ui.label(
         RichText::new(
             "Repositories you track with Track, sorted by their latest update on the forge.",
@@ -70,7 +71,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             };
             ui.label(RichText::new(message).color(p.muted));
             ui.add_space(8.0);
-            if ui.add(subtle_button(p, "Go to Repositories")).clicked() {
+            if ui.add(subtle_button(p, tr("Go to Repositories"))).clicked() {
                 app.set_view(super::View::Repositories);
             }
         });
@@ -146,14 +147,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .small()
                 .color(p.muted),
         );
-        if has_errors && ui.add(subtle_button(p, "Retry failed")).clicked() {
+        if has_errors && ui.add(subtle_button(p, tr("Retry failed"))).clicked() {
             app.retry_tracked_repo_details();
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut selected = app.updates_sort;
             egui::ComboBox::new(
                 "updates_sort",
-                RichText::new("Sort by").small().color(p.muted),
+                RichText::new(tr("Sort by")).small().color(p.muted),
             )
             .selected_text(selected.label())
             .show_ui(ui, |ui| {
@@ -196,10 +197,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .min_col_width(120.0)
             .spacing([18.0, 10.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Repository").small().strong().color(p.muted));
-                ui.label(RichText::new("Account").small().strong().color(p.muted));
-                ui.label(RichText::new("Last update").small().strong().color(p.muted));
-                ui.label(RichText::new("Stars").small().strong().color(p.muted));
+                ui.label(
+                    RichText::new(tr("Repository"))
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                ui.label(RichText::new(tr("Account")).small().strong().color(p.muted));
+                ui.label(
+                    RichText::new(tr("Last update"))
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                ui.label(RichText::new(tr("Stars")).small().strong().color(p.muted));
                 ui.label(RichText::new("").small());
                 ui.end_row();
 
@@ -208,13 +219,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.horizontal(|ui| {
                             forge_dot(ui, p, &row.forge);
                             if clickable_name(ui, p, &row.repo, true)
-                                .on_hover_text("Open repository")
+                                .on_hover_text(tr("Open repository"))
                                 .clicked()
                             {
                                 app.open_repository(&row.account_id, &row.repo);
                             }
                             if row.private {
-                                badge(ui, p, "private", p.canvas, p.muted);
+                                badge(ui, p, tr("private"), p.canvas, p.muted);
                             }
                             if let Some(upstream) = &row.upstream {
                                 badge(
@@ -278,20 +289,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             } else if row.latest_commit_loading {
                                 ui.spinner();
                                 ui.label(
-                                    RichText::new("Loading latest commit...")
+                                    RichText::new(tr("Loading latest commit..."))
                                         .small()
                                         .color(p.muted),
                                 );
                             } else if let Some(error) = &row.latest_commit_error {
                                 ui.label(
-                                    RichText::new("Latest commit unavailable")
+                                    RichText::new(tr("Latest commit unavailable"))
                                         .small()
                                         .color(p.danger),
                                 )
                                 .on_hover_text(error);
                             } else {
                                 ui.label(
-                                    RichText::new("Latest commit unavailable")
+                                    RichText::new(tr("Latest commit unavailable"))
                                         .small()
                                         .color(p.muted),
                                 );
@@ -319,20 +330,26 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(
-                                    RichText::new("Loading metadata...").small().color(p.muted),
+                                    RichText::new(tr("Loading metadata..."))
+                                        .small()
+                                        .color(p.muted),
                                 );
                             });
                         } else if let Some(error) = &row.error {
                             ui.label(
-                                RichText::new("Could not load metadata")
+                                RichText::new(tr("Could not load metadata"))
                                     .small()
                                     .color(p.danger),
                             )
                             .on_hover_text(error);
                         } else if row.synced {
-                            ui.label(RichText::new("No timestamp").small().color(p.muted));
+                            ui.label(RichText::new(tr("No timestamp")).small().color(p.muted));
                         } else {
-                            ui.label(RichText::new("Metadata unavailable").small().color(p.muted));
+                            ui.label(
+                                RichText::new(tr("Metadata unavailable"))
+                                    .small()
+                                    .color(p.muted),
+                            );
                         }
                     });
                     ui.horizontal(|ui| {
@@ -361,7 +378,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(url) = &row.html_url {
-                            link_button(ui, p, "Open", url);
+                            link_button(ui, p, tr("Open"), url);
                         }
                     });
                     ui.end_row();

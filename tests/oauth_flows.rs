@@ -124,7 +124,9 @@ async fn forgejo_token_exchange_and_loopback_callback() {
             assert!(lower.contains("code=auth-code"));
             assert!(lower.contains("code_verifier=verifier-123"));
             assert!(lower.contains("redirect_uri=http%3a%2f%2f127.0.0.1"));
-            json_response(r#"{"access_token":"forge-token","token_type":"bearer"}"#)
+            json_response(
+                r#"{"access_token":"forge-token","refresh_token":"refresh-1","expires_in":3600,"token_type":"bearer"}"#,
+            )
         } else {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
         }
@@ -143,7 +145,9 @@ async fn forgejo_token_exchange_and_loopback_callback() {
     )
     .await
     .unwrap();
-    assert_eq!(token, "forge-token");
+    assert_eq!(token.access_token, "forge-token");
+    assert_eq!(token.refresh_token.as_deref(), Some("refresh-1"));
+    assert_eq!(token.expires_in, Some(3600));
 
     let (listener, redirect_uri) = jigit::oauth::bind_loopback(0).await.unwrap();
     let waiter = tokio::spawn(async move {
@@ -177,4 +181,30 @@ async fn forgejo_loopback_reports_provider_error() {
     assert_eq!(response.status(), 400);
     let err = waiter.await.unwrap().unwrap_err();
     assert!(err.to_string().contains("access_denied"));
+}
+
+#[tokio::test]
+async fn forgejo_refresh_token_flow_posts_refresh_grant() {
+    let base = serve(|request| {
+        if request.starts_with("POST /login/oauth/access_token") {
+            let lower = request.to_ascii_lowercase();
+            assert!(lower.contains("grant_type=refresh_token"));
+            assert!(lower.contains("refresh_token=refresh-1"));
+            assert!(lower.contains("client_id=client-9"));
+            json_response(
+                r#"{"access_token":"new-access","refresh_token":"refresh-2","expires_in":7200,"token_type":"bearer"}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let host = base.trim_start_matches("http://").to_owned();
+    let http = reqwest::Client::new();
+    let tokens = jigit::oauth::refresh_forgejo_token(&http, &host, "client-9", "refresh-1")
+        .await
+        .unwrap();
+    assert_eq!(tokens.access_token, "new-access");
+    assert_eq!(tokens.refresh_token.as_deref(), Some("refresh-2"));
+    assert_eq!(tokens.expires_in, Some(7200));
 }

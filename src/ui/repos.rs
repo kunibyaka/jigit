@@ -3,6 +3,7 @@
 use super::JigitApp;
 use super::repository::RepositoryTab;
 use super::widgets::{badge, card, clickable_name, forge_dot, link_button, section_title};
+use crate::i18n::tr;
 use crate::model::{ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::Command;
@@ -300,16 +301,16 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
     ui.horizontal(|ui| {
         forge_dot(ui, p, &repo.forge);
         if clickable_name(ui, p, &repo.full_name, true)
-            .on_hover_text("Open repository code page")
+            .on_hover_text(tr("Open repository code page"))
             .clicked()
         {
             app.open_repository(&repo.account_id, &repo.full_name);
         }
         if repo.private {
-            badge(ui, p, "private", p.canvas, p.muted);
+            badge(ui, p, tr("private"), p.canvas, p.muted);
         }
         if repo.fork {
-            badge(ui, p, "fork", p.canvas, p.muted);
+            badge(ui, p, tr("fork"), p.canvas, p.muted);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let tracked = app.is_tracked(&repo.account_id, &repo.full_name);
@@ -348,9 +349,13 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
                 .color(p.muted),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, "Open", &repo.html_url);
+            link_button(ui, p, tr("Open"), &repo.html_url);
             if ui
-                .button(RichText::new("Issues & PRs").small().color(p.brand_strong))
+                .button(
+                    RichText::new(tr("Issues & PRs"))
+                        .small()
+                        .color(p.brand_strong),
+                )
                 .clicked()
             {
                 app.open_repository_at(
@@ -361,7 +366,7 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
                 );
             }
             if ui
-                .button(RichText::new("Code").small().color(p.brand_strong))
+                .button(RichText::new(tr("Code")).small().color(p.brand_strong))
                 .clicked()
             {
                 app.open_repository(&repo.account_id, &repo.full_name);
@@ -405,7 +410,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .filter(|account| !app.is_demo(&account.id) && app.loading.contains(&account.id))
         .map(|account| account.label())
         .collect();
-    ui.label(RichText::new("Repositories").heading().color(p.text));
+    ui.label(RichText::new(tr("Repositories")).heading().color(p.text));
     ui.label(
         RichText::new(
             "Filter your loaded repositories, or search public repositories on connected forges.",
@@ -424,9 +429,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if ui
             .add_enabled(
                 !live_accounts.is_empty() && !app.new_repo.busy,
-                primary_button(p, "New repository"),
+                primary_button(p, tr("New repository")),
             )
-            .on_hover_text("Create a repository on one of your connected accounts")
+            .on_hover_text(tr("Create a repository on one of your connected accounts"))
             .clicked()
         {
             app.new_repo.open = !app.new_repo.open;
@@ -440,14 +445,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
         if live_accounts.is_empty() {
             ui.label(
-                RichText::new("Connect an account to create repositories.")
+                RichText::new(tr("Connect an account to create repositories."))
                     .small()
                     .color(p.muted),
             );
         }
         if app.new_repo.busy {
             ui.spinner();
-            ui.label(RichText::new("Creating...").small().color(p.muted));
+            ui.label(RichText::new(tr("Creating...")).small().color(p.muted));
         }
     });
     if app.new_repo.open && !live_accounts.is_empty() {
@@ -468,7 +473,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                let label = ui.label(RichText::new("Account").small().strong().color(p.muted));
+                let label = ui.label(RichText::new(tr("Account")).small().strong().color(p.muted));
                 egui::ComboBox::new("new_repo_account", "")
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
@@ -482,23 +487,28 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     })
                     .response
                     .labelled_by(label.id);
-                let label = ui.label(RichText::new("Name").small().strong().color(p.muted));
+                let label = ui.label(RichText::new(tr("Name")).small().strong().color(p.muted));
                 ui.add(
                     egui::TextEdit::singleline(&mut app.new_repo.name)
-                        .hint_text("my-project")
+                        .hint_text(tr("my-project"))
                         .desired_width(200.0),
                 )
                 .labelled_by(label.id);
                 ui.checkbox(
                     &mut app.new_repo.private,
-                    RichText::new("Private").color(p.text),
+                    RichText::new(tr("Private")).color(p.text),
                 );
             });
             ui.add_space(4.0);
-            let label = ui.label(RichText::new("Description").small().strong().color(p.muted));
+            let label = ui.label(
+                RichText::new(tr("Description"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut app.new_repo.description)
-                    .hint_text("Optional short description")
+                    .hint_text(tr("Optional short description"))
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label.id);
@@ -507,13 +517,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 if ui
                     .add_enabled(
                         !app.new_repo.busy && !app.new_repo.name.trim().is_empty(),
-                        primary_button(p, "Create repository"),
+                        primary_button(p, tr("Create repository")),
                     )
                     .clicked()
                 {
                     submit = true;
                 }
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     cancel = true;
                 }
             });
@@ -543,11 +553,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Search field: instant local filtering plus an explicit forge-wide search.
     ui.horizontal(|ui| {
-        let label = ui.label(RichText::new("Search").small().strong().color(p.muted));
+        let label = ui.label(RichText::new(tr("Search")).small().strong().color(p.muted));
         let response = ui
             .add(
                 egui::TextEdit::singleline(&mut app.search)
-                    .hint_text("Name, description or language…")
+                    .hint_text(tr("Name, description or language…"))
                     .desired_width(340.0),
             )
             .labelled_by(label.id);
@@ -562,7 +572,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if response.lost_focus() {
             app.persist_ui_prefs();
         }
-        if !app.search.is_empty() && ui.add(subtle_button(p, "Clear")).clicked() {
+        if !app.search.is_empty() && ui.add(subtle_button(p, tr("Clear"))).clicked() {
             app.search.clear();
             app.repo_search.reset();
             app.persist_ui_prefs();
@@ -576,7 +586,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         let forge_search = ui
             .add_enabled(
                 can_search_forge,
-                primary_button(p, "Search connected forges"),
+                primary_button(p, tr("Search connected forges")),
             )
             .on_hover_text(
                 "Search public repositories across your connected GitHub and Codeberg hosts, \
@@ -600,7 +610,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .add(
                 subtle_button(
                     p,
-                    RichText::new("All forges").color(if all { p.on_brand } else { p.text }),
+                    RichText::new(tr("All forges")).color(if all { p.on_brand } else { p.text }),
                 )
                 .fill(if all { p.brand } else { p.panel }),
             )
@@ -637,19 +647,22 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut selected = app.repo_sort;
-            egui::ComboBox::new("repo_sort", RichText::new("Sort by").small().color(p.muted))
-                .selected_text(selected.label())
-                .show_ui(ui, |ui| {
-                    for sort in [
-                        RepoSort::Updated,
-                        RepoSort::Name,
-                        RepoSort::Stars,
-                        RepoSort::Forks,
-                        RepoSort::Issues,
-                    ] {
-                        ui.selectable_value(&mut selected, sort, sort.label());
-                    }
-                });
+            egui::ComboBox::new(
+                "repo_sort",
+                RichText::new(tr("Sort by")).small().color(p.muted),
+            )
+            .selected_text(selected.label())
+            .show_ui(ui, |ui| {
+                for sort in [
+                    RepoSort::Updated,
+                    RepoSort::Name,
+                    RepoSort::Stars,
+                    RepoSort::Forks,
+                    RepoSort::Issues,
+                ] {
+                    ui.selectable_value(&mut selected, sort, sort.label());
+                }
+            });
             if selected != app.repo_sort {
                 app.repo_sort = selected;
                 app.persist_ui_prefs();
@@ -737,7 +750,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                 });
                 ui.label(
-                    RichText::new("Fetching repositories from the forge. This can take a moment for large accounts.")
+                    RichText::new(tr("Fetching repositories from the forge. This can take a moment for large accounts."))
                         .small()
                         .color(p.muted),
                 );
@@ -747,7 +760,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         } else {
             card(ui, p, |ui| {
                 ui.label(
-                    RichText::new("No repositories match the current filters.").color(p.muted),
+                    RichText::new(tr("No repositories match the current filters.")).color(p.muted),
                 );
             });
         }
@@ -784,7 +797,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Searching connected forges...")
+                    RichText::new(tr("Searching connected forges..."))
                         .small()
                         .color(p.muted),
                 );

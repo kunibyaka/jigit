@@ -18,11 +18,12 @@ pub enum ShortcutAction {
     Refresh,
     Search,
     CopyRepoLink,
+    CommandPalette,
     Back,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Dashboard,
         Self::Repositories,
         Self::Issues,
@@ -34,6 +35,7 @@ impl ShortcutAction {
         Self::Refresh,
         Self::Search,
         Self::CopyRepoLink,
+        Self::CommandPalette,
         Self::Back,
     ];
 
@@ -50,6 +52,7 @@ impl ShortcutAction {
             Self::Refresh => "Refresh all accounts",
             Self::Search => "Focus search",
             Self::CopyRepoLink => "Copy current repository link",
+            Self::CommandPalette => "Open command palette",
             Self::Back => "Go back / clear search",
         }
     }
@@ -67,6 +70,7 @@ impl ShortcutAction {
             Self::Refresh => "Ctrl+R",
             Self::Search => "Ctrl+F",
             Self::CopyRepoLink => "Ctrl+Shift+C",
+            Self::CommandPalette => "Ctrl+K",
             Self::Back => "Esc",
         }
     }

@@ -3,6 +3,7 @@
 pub mod demo;
 pub mod forge;
 pub mod git;
+pub mod i18n;
 pub mod imaging;
 pub mod intern;
 pub mod model;

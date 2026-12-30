@@ -19,6 +19,9 @@ pub fn accounts() -> Vec<Account> {
             display_name: Some("Mira Solis".into()),
             avatar_url: None,
             created_at: now - Duration::days(40),
+            token_scopes: Vec::new(),
+            oauth_client_id: None,
+            oauth_expires_at: None,
         },
         Account {
             id: Account::make_id(&ForgeKind::CODEBERG.into(), "codeberg.org", "mira"),
@@ -28,6 +31,9 @@ pub fn accounts() -> Vec<Account> {
             display_name: Some("Mira Solis".into()),
             avatar_url: None,
             created_at: now - Duration::days(21),
+            token_scopes: Vec::new(),
+            oauth_client_id: None,
+            oauth_expires_at: None,
         },
     ]
 }
@@ -957,6 +963,7 @@ pub fn demo_remote_user() -> RemoteUser {
         username: "mira".into(),
         display_name: Some("Mira Solis".into()),
         avatar_url: None,
+        token_scopes: Vec::new(),
     }
 }
 

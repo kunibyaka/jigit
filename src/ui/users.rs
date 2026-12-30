@@ -2,6 +2,7 @@
 
 use super::JigitApp;
 use crate::demo;
+use crate::i18n::tr;
 use crate::model::{ActivityDay, UserOverview};
 use crate::theme::Palette;
 use crate::worker::{Command, user_key};
@@ -151,7 +152,7 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
     let total: u32 = activity.iter().map(|day| day.count).sum();
     super::widgets::card(ui, p, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Activity").strong().color(p.text));
+            ui.label(RichText::new(tr("Activity")).strong().color(p.text));
             ui.label(
                 RichText::new(format!("{total} contributions in the last year"))
                     .small()
@@ -202,13 +203,13 @@ pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[Activity
             });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Less").small().color(p.muted));
+            ui.label(RichText::new(tr("Less")).small().color(p.muted));
             for level in 0..=5 {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(11.0), egui::Sense::hover());
                 ui.painter()
                     .rect_filled(rect, 2.0, activity_level_color(p, level));
             }
-            ui.label(RichText::new("More").small().color(p.muted));
+            ui.label(RichText::new(tr("More")).small().color(p.muted));
         });
     });
 }

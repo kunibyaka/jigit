@@ -15,10 +15,10 @@
 - **Repository browser.** Sorting, forge-wide search, and URL search: paste a repository link and open it directly in Jigit.
 - **Code & README.** File tree with last-commit info, syntax-highlighted text and image viewer, file history, rendered Markdown (alerts, footnotes, images), language breakdown and fork upstream navigation.
 - **Commits & releases.** Full commit history with additions/deletions, in-app diff viewer, total commit count, lazy-loaded releases with Markdown notes, asset downloads, and release create/edit/delete plus asset upload.
-- **Issues & pull requests.** Search, status/label filters, progressive loading, detail pages with timelines, avatars, comments, labels, assignees, milestones, reviews, merge, and pull request Files changed / Commits tabs.
-- **Profiles & repo actions.** Click any owner, commit author or commenter to view their profile and repositories (users and organizations). Track repositories, star/watch/fork, and create or delete repositories. GitHub, Codeberg/Forgejo and generic Gitea hosts are supported.
+- **Issues & pull requests.** Search, status/label filters, progressive loading, detail pages with timelines, CI checks, avatars, comments, labels, assignees, milestones, reviews with inline comments in the diff, merge, and pull request Files changed / Commits tabs.
+- **Profiles & repo actions.** Click any owner, commit author or commenter to view their profile and repositories (users and organizations). Track repositories, star/watch/fork, and create or delete repositories. GitHub, Codeberg/Forgejo, generic Gitea and GitLab are supported; token scopes are shown and Forgejo OAuth tokens refresh automatically.
 - **Downloads tab.** Live speed, progress, pause/resume, cancellation, source repository/release links, retry and open-file actions.
-- **Made to feel right.** Five themes, remappable shortcuts, optional Vim mode, offline workspace cache, configurable refresh/cache/proxy/desktop notifications, accessible controls, and secrets stored in the OS keyring.
+- **Made to feel right.** Five themes, **Ctrl+K command palette**, English/Russian interface, remappable shortcuts, optional Vim mode, offline workspace cache, configurable refresh/cache/proxy/desktop notifications, accessible controls, and secrets stored in the OS keyring.
 
 ## Run
 

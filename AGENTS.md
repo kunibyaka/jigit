@@ -38,10 +38,10 @@ cargo build --release
 
 ## Scope for now
 
-Ship the **GitHub** and **Codeberg/Forgejo** adapters plus a generic **Gitea**
-registration that reuses the Forgejo-family implementation with its own kind
-and default host. Design interfaces so GitLab or other backends can be added
-later, but do not add half-finished adapters ahead of the core features.
+Ship the **GitHub**, **Codeberg/Forgejo**, generic **Gitea** (Forgejo-family
+implementation with its own kind and default host) and **GitLab** adapters.
+Design interfaces so other backends can be added later, but do not add
+half-finished adapters ahead of the core features.
 
 ## Running and configuration
 
@@ -78,7 +78,17 @@ cargo run --release
 - **OAuth:** GitHub Device Authorization Flow; Forgejo/Codeberg Authorization
   Code + PKCE with a loopback listener (default
   `http://127.0.0.1:53682/callback`). Both require an OAuth app client ID you
-  register; no client secret is stored.
+  register; no client secret is stored. Forgejo refresh tokens live in
+  `TokenStore` (`<account>#oauth_refresh`), the client ID and expiry live in
+  account metadata, and `Command::RefreshOAuthToken` refreshes expired tokens
+  automatically before sync. The worker deletes the refresh token together
+  with the account.
+- **Token scopes:** GitHub `verify` captures classic PAT scopes from
+  `X-OAuth-Scopes`; the Accounts page lists them and warns about missing
+  `repo`/`public_repo`, `read:user` or `notifications`. Fine-grained PATs omit
+  the header and are not flagged. GitLab uses bearer tokens; issues and merge
+  requests share numeric IIDs, so the adapter remembers seen MR IIDs to route
+  comments/labels/assignees to the right endpoint.
 
 ## UI map
 
@@ -89,6 +99,11 @@ cargo run --release
 - `src/ui/repos.rs` — repository list, sorting, local filtering, forge-wide
   search, and the **New repository** form; pasting a repository URL into search
   opens it directly in Jigit.
+- `src/ui/palette.rs` — **Command palette** (`Ctrl+K`): fuzzy search across
+  pages, compose actions, themes, accounts, repositories and quick toggles.
+- `src/i18n.rs` — runtime localization (`Language::{English, Russian}` stored in
+  `AppConfig.language`). UI literals call `tr("English")` and fall back to
+  English when no Russian entry exists; Settings has a language switcher.
 - `src/ui/repository.rs` — repository page with **Code**, **Issues**,
   **Pull requests**, **Releases** and **Commits** tabs; syntax-highlighted
   file reader with image previews and file history; Markdown README; language
@@ -140,7 +155,8 @@ src/
   forge/
     mod.rs         ForgeAdapter trait, ForgeRegistry, HTTP helpers, caches
     github.rs      GitHub REST API implementation
-    codeberg.rs    Codeberg / Forgejo REST API implementation
+    codeberg.rs    Codeberg / Forgejo / Gitea REST API implementation
+    gitlab.rs      GitLab REST API v4 implementation
   git.rs           local git inspection and branch push for pull requests
   oauth.rs         GitHub device flow and Forgejo PKCE + loopback callback
   storage.rs       account metadata, UI prefs + keyring token store
@@ -215,14 +231,21 @@ src/
   repository images with the account token so private README images work.
 - **Issue/PR depth:** detail pages load timelines lazily; pull requests have
   Overview, Files changed and Commits tabs; draft pull requests show a Draft
-  badge. GitHub timeline/PR files/commits and Forgejo timeline/PR files come
-  from their REST endpoints; unsupported endpoints degrade to a muted message.
+  badge. GitHub timeline/PR files/commits/checks, Forgejo timeline/PR
+  files/checks and GitLab PR commits/files/pipelines come from their REST
+  endpoints; unsupported endpoints degrade to a muted message. PR Overview
+  shows CI **Checks** with state badges and details links. Files changed lets
+  reviewers add inline comments per file/line to the pending review; they are
+  listed on the file and submitted from the review composer.
 - **Repo actions & offline cache:** star/watch/fork and repository
   create/delete are adapter methods callable from the Repositories/Repository
   pages. Demo mode mutates local state instead of network. Successful
   workspaces are saved to `cache/<account>.json` and loaded on the next launch
   before the background refresh finishes.
-- **Settings & notifications:** `AppConfig` stores refresh interval (min 30 s),
+- **Scrolling:** `theme::install` raises egui's wheel notch scroll speed from
+  40 to 64 points (`InputOptions::line_scroll_speed`) so wheel scrolling matches
+  native desktop apps.
+- **Settings & notifications:** `AppConfig` stores language, refresh interval (min 30 s),
   response-cache entries/MiB (0 disables; applied at startup), optional proxy
   URL (applied at startup), and desktop notifications via `notify-send`.
 - **Memory profiling:** launch the release binary with an isolated

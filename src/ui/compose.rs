@@ -3,6 +3,7 @@
 use super::JigitApp;
 use super::widgets::{badge, card, status_line};
 use crate::git::LocalRepoInfo;
+use crate::i18n::tr;
 use crate::model::{Issue, PullRequest};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::LocalPushRequest;
@@ -74,7 +75,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .color(p.text),
     );
     ui.label(
-        RichText::new("Pick an account and repository, then write the details.").color(p.muted),
+        RichText::new(tr(
+            "Pick an account and repository, then write the details.",
+        ))
+        .color(p.muted),
     );
     ui.add_space(10.0);
 
@@ -105,7 +109,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let accounts = app.all_accounts();
     if accounts.is_empty() {
         card(ui, p, |ui| {
-            ui.label(RichText::new("Connect an account first.").color(p.muted));
+            ui.label(RichText::new(tr("Connect an account first.")).color(p.muted));
         });
         return;
     }
@@ -122,7 +126,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     card(ui, p, |ui| {
         egui::ComboBox::new(
             "compose_account",
-            RichText::new("Account").small().strong().color(p.muted),
+            RichText::new(tr("Account")).small().strong().color(p.muted),
         )
         .selected_text(
             accounts
@@ -159,7 +163,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             };
             egui::ComboBox::new(
                 "compose_repo",
-                RichText::new("Repository").small().strong().color(p.muted),
+                RichText::new(tr("Repository"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
             )
             .selected_text(selected)
             .show_ui(ui, |ui| {
@@ -174,28 +181,33 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add_space(4.0);
         }
         let repo_label = ui.label(
-            RichText::new("Repository (owner/name)")
+            RichText::new(tr("Repository (owner/name)"))
                 .small()
                 .strong()
                 .color(p.muted),
         );
-        ui.add(egui::TextEdit::singleline(&mut app.compose.repo).hint_text("owner/repository"))
+        ui.add(egui::TextEdit::singleline(&mut app.compose.repo).hint_text(tr("owner/repository")))
             .labelled_by(repo_label.id);
 
         ui.add_space(8.0);
-        let title_label = ui.label(RichText::new("Title").small().strong().color(p.muted));
+        let title_label = ui.label(RichText::new(tr("Title")).small().strong().color(p.muted));
         ui.add(
             egui::TextEdit::singleline(&mut app.compose.title)
-                .hint_text("A concise, descriptive title"),
+                .hint_text(tr("A concise, descriptive title")),
         )
         .labelled_by(title_label.id);
 
         ui.add_space(8.0);
-        let desc_label = ui.label(RichText::new("Description").small().strong().color(p.muted));
+        let desc_label = ui.label(
+            RichText::new(tr("Description"))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
         ui.add(
             egui::TextEdit::multiline(&mut app.compose.body)
                 .desired_rows(5)
-                .hint_text("Markdown is supported by both forges"),
+                .hint_text(tr("Markdown is supported by both forges")),
         )
         .labelled_by(desc_label.id);
 
@@ -208,16 +220,24 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     "feature/my-change"
                 };
                 ui.vertical(|ui| {
-                    let head_label =
-                        ui.label(RichText::new("Head branch").small().strong().color(p.muted));
+                    let head_label = ui.label(
+                        RichText::new(tr("Head branch"))
+                            .small()
+                            .strong()
+                            .color(p.muted),
+                    );
                     ui.add(egui::TextEdit::singleline(&mut app.compose.head).hint_text(head_hint))
                         .labelled_by(head_label.id);
                 });
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    let base_label =
-                        ui.label(RichText::new("Base branch").small().strong().color(p.muted));
-                    ui.add(egui::TextEdit::singleline(&mut app.compose.base).hint_text("main"))
+                    let base_label = ui.label(
+                        RichText::new(tr("Base branch"))
+                            .small()
+                            .strong()
+                            .color(p.muted),
+                    );
+                    ui.add(egui::TextEdit::singleline(&mut app.compose.base).hint_text(tr("main")))
                         .labelled_by(base_label.id);
                 });
             });
@@ -231,7 +251,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         let path_label = ui.label(
-                            RichText::new("Local repository path")
+                            RichText::new(tr("Local repository path"))
                                 .small()
                                 .strong()
                                 .color(p.muted),
@@ -239,7 +259,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         let path_response = ui
                             .add(
                                 egui::TextEdit::singleline(&mut app.compose.local_path)
-                                    .hint_text("/path/to/repository")
+                                    .hint_text(tr("/path/to/repository"))
                                     .desired_width(320.0),
                             )
                             .labelled_by(path_label.id);
@@ -250,10 +270,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         let remote_label =
-                            ui.label(RichText::new("Remote").small().strong().color(p.muted));
+                            ui.label(RichText::new(tr("Remote")).small().strong().color(p.muted));
                         ui.add(
                             egui::TextEdit::singleline(&mut app.compose.remote)
-                                .hint_text("origin")
+                                .hint_text(tr("origin"))
                                 .desired_width(110.0),
                         )
                         .labelled_by(remote_label.id);
@@ -274,7 +294,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         app.probe_local_repo();
                     }
                     ui.label(
-                        RichText::new("Leave Head blank for the checked-out branch.")
+                        RichText::new(tr("Leave Head blank for the checked-out branch."))
                             .small()
                             .color(p.muted),
                     );
@@ -297,14 +317,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                         p.warning,
                                     );
                                 } else {
-                                    badge(ui, p, "clean", p.success_soft, p.success);
+                                    badge(ui, p, tr("clean"), p.success_soft, p.success);
                                 }
                             });
                             if info.remotes.is_empty() {
                                 ui.label(
-                                    RichText::new("No remotes are configured in this repository.")
-                                        .small()
-                                        .color(p.danger),
+                                    RichText::new(tr(
+                                        "No remotes are configured in this repository.",
+                                    ))
+                                    .small()
+                                    .color(p.danger),
                                 );
                             } else if !app.compose.remote.trim().is_empty()
                                 && !info
@@ -368,7 +390,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     if !app.created_items.is_empty() {
         ui.add_space(16.0);
-        super::widgets::section_title(ui, p, "Created in this session", None);
+        super::widgets::section_title(ui, p, tr("Created in this session"), None);
         ui.add_space(6.0);
         card(ui, p, |ui| {
             for item in &app.created_items {

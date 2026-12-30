@@ -10,6 +10,7 @@ pub mod items;
 pub mod markdown;
 pub mod notifications;
 pub mod owner;
+pub mod palette;
 pub mod repos;
 pub mod repository;
 pub mod settings;
@@ -19,6 +20,7 @@ pub mod widgets;
 
 use crate::demo;
 use crate::forge::ForgeRegistry;
+use crate::i18n::tr;
 use crate::model::{Account, ForgeCapabilities, ForgeKind, Notification, Repo, Workspace};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::storage::{AppConfig, TrackedRepo};
@@ -170,6 +172,7 @@ pub struct JigitApp {
     pub dashboard_overviews: HashMap<String, users::ProfileSlot>,
     pub settings: settings::SettingsState,
     pub owner: owner::OwnerState,
+    pub palette: palette::PaletteState,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
@@ -181,6 +184,7 @@ pub struct JigitApp {
 impl JigitApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
+        crate::i18n::set_language(config.language);
         theme::install(&cc.egui_ctx, config.theme);
         let registry = ForgeRegistry::with_cache_limits(
             config.cache_max_entries,
@@ -242,6 +246,7 @@ impl JigitApp {
             dashboard_overviews: HashMap::new(),
             settings: settings::SettingsState::default(),
             owner: owner::OwnerState::default(),
+            palette: palette::PaletteState::default(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
@@ -848,7 +853,14 @@ impl JigitApp {
             ShortcutAction::Refresh => self.refresh_all(),
             ShortcutAction::Search => self.focus_search = true,
             ShortcutAction::CopyRepoLink => self.copy_repository_link(ctx),
-            ShortcutAction::Back => self.go_back(),
+            ShortcutAction::CommandPalette => self.open_palette(),
+            ShortcutAction::Back => {
+                if self.palette.open {
+                    self.close_palette();
+                } else {
+                    self.go_back();
+                }
+            }
         }
     }
 
@@ -1085,6 +1097,19 @@ impl JigitApp {
 
     pub fn refresh_account(&mut self, account: &Account) {
         self.account_errors.remove(&account.id);
+        if account.oauth_client_id.is_some()
+            && account
+                .oauth_expires_at
+                .is_some_and(|expires| expires <= Utc::now() + chrono::Duration::seconds(60))
+        {
+            if !self.loading.contains(&account.id) {
+                self.loading.push(account.id.clone());
+            }
+            self.worker.send(Command::RefreshOAuthToken {
+                account: account.clone(),
+            });
+            return;
+        }
         self.loading.push(account.id.clone());
         self.worker.send(Command::LoadWorkspace {
             account: account.clone(),
@@ -1249,6 +1274,42 @@ impl JigitApp {
                         }
                     }
                 }
+                Event::OAuthTokenRefreshed {
+                    account_id,
+                    expires_at,
+                    result,
+                } => match result {
+                    Ok(()) => {
+                        let account = self
+                            .config
+                            .accounts
+                            .iter_mut()
+                            .find(|account| account.id == account_id)
+                            .map(|account| {
+                                account.oauth_expires_at = expires_at;
+                                account.clone()
+                            });
+                        self.save_config();
+                        match account {
+                            Some(account) => self.refresh_account(&account),
+                            None => self.loading.retain(|id| id != &account_id),
+                        }
+                    }
+                    Err(err) => {
+                        self.loading.retain(|id| id != &account_id);
+                        if let Some(account) = self
+                            .config
+                            .accounts
+                            .iter_mut()
+                            .find(|account| account.id == account_id)
+                        {
+                            // Stop retrying automatically until the user reconnects.
+                            account.oauth_expires_at = None;
+                        }
+                        self.save_config();
+                        self.set_status(format!("OAuth token refresh failed: {err}"), true);
+                    }
+                },
                 Event::DeviceCodeReady(info) => {
                     self.set_status(
                         format!("Enter code {} at {}", info.user_code, info.verification_uri),
@@ -1620,6 +1681,13 @@ impl JigitApp {
                 } => {
                     self.apply_pull_files(key, number, result);
                 }
+                Event::PullChecksLoaded {
+                    key,
+                    number,
+                    result,
+                } => {
+                    self.apply_pull_checks(key, number, result);
+                }
                 Event::TimelineLoaded {
                     key,
                     number,
@@ -1720,6 +1788,7 @@ impl eframe::App for JigitApp {
         self.maybe_auto_refresh(ui.ctx());
         self.render_sidebar(ui, &p);
         self.render_main(ui, &p);
+        palette::show(self, ui.ctx());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1734,13 +1803,17 @@ impl JigitApp {
             .show(ui, |ui| {
                 if self.onboarding_form_open {
                     ui.horizontal(|ui| {
-                        if ui.add(theme::subtle_button(p, "Back")).clicked() {
+                        if ui.add(theme::subtle_button(p, tr("Back"))).clicked() {
                             self.onboarding_form_open = false;
                         }
-                        ui.label(RichText::new("Connect an account").strong().color(p.text));
+                        ui.label(
+                            RichText::new(tr("Connect an account"))
+                                .strong()
+                                .color(p.text),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(theme::subtle_button(p, "Use demo workspace"))
+                                .add(theme::subtle_button(p, tr("Use demo workspace")))
                                 .clicked()
                             {
                                 self.enable_demo();
@@ -1760,9 +1833,10 @@ impl JigitApp {
                     ui.add_space((ui.available_height() * 0.2).max(36.0));
                     widgets::logo(ui, p, 64.0);
                     ui.add_space(14.0);
-                    ui.label(RichText::new("jigit").size(32.0).strong().color(p.text));
+                    ui.label(RichText::new(tr("jigit")).size(32.0).strong().color(p.text));
                     ui.label(
-                        RichText::new("One desktop client for GitHub and Codeberg.").color(p.muted),
+                        RichText::new(tr("One desktop client for GitHub and Codeberg."))
+                            .color(p.muted),
                     );
                     ui.add_space(28.0);
                     let width = (ui.available_width() - 80.0).clamp(320.0, 760.0);
@@ -1770,7 +1844,7 @@ impl JigitApp {
                         [width, 92.0],
                         theme::primary_button(
                             p,
-                            RichText::new("+ Add account").size(24.0).strong(),
+                            RichText::new(tr("+ Add account")).size(24.0).strong(),
                         ),
                     );
                     if button.clicked() {
@@ -1816,7 +1890,7 @@ impl JigitApp {
             )
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new("WORKSPACE")
+                    RichText::new(tr("WORKSPACE"))
                         .small()
                         .strong()
                         .color(p.sidebar_muted),
@@ -1927,7 +2001,7 @@ impl JigitApp {
                     }
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ACCOUNTS")
+                        RichText::new(tr("ACCOUNTS"))
                             .small()
                             .strong()
                             .color(p.sidebar_muted),
@@ -1947,8 +2021,8 @@ impl JigitApp {
                     .inner_margin(egui::Margin::symmetric(24, 12))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("jigit").small().color(p.muted));
-                            ui.label(RichText::new("/").small().color(p.border));
+                            ui.label(RichText::new(tr("jigit")).small().color(p.muted));
+                            ui.label(RichText::new(tr("/")).small().color(p.border));
                             ui.label(
                                 RichText::new(self.view.label())
                                     .size(16.0)
@@ -1960,15 +2034,15 @@ impl JigitApp {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .add(theme::primary_button(p, "New"))
-                                        .on_hover_text("Create an issue or pull request")
+                                        .add(theme::primary_button(p, tr("New")))
+                                        .on_hover_text(tr("Create an issue or pull request"))
                                         .clicked()
                                     {
                                         self.compose.mode = compose::ComposeMode::Issue;
                                         self.set_view(View::Compose);
                                     }
                                     if ui
-                                        .add(theme::subtle_button(p, "Refresh"))
+                                        .add(theme::subtle_button(p, tr("Refresh")))
                                         .on_hover_text(
                                             "Refresh all connected accounts (Ctrl+R or F5)",
                                         )
@@ -1979,7 +2053,7 @@ impl JigitApp {
                                     let search = ui
                                         .add(
                                             egui::TextEdit::singleline(&mut self.search)
-                                                .hint_text("Search…")
+                                                .hint_text(tr("Search…"))
                                                 .desired_width(220.0),
                                         )
                                         .accessible_name("Search repositories and notifications")
@@ -2222,7 +2296,7 @@ fn nav_item(
             );
         }
         let galley = painter.layout_no_wrap(
-            label.to_owned(),
+            tr(label).to_owned(),
             egui::FontId::proportional(14.0),
             text_color,
         );

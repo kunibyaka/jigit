@@ -43,8 +43,38 @@ struct DeviceCodeResponse {
 #[derive(Debug, Deserialize)]
 struct TokenResponse {
     access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
     error: Option<String>,
     error_description: Option<String>,
+}
+
+/// Tokens returned by the Forgejo/Codeberg Authorization Code + PKCE flow.
+#[derive(Clone, Debug)]
+pub struct ForgejoTokens {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_in: Option<u64>,
+}
+
+fn parse_forgejo_tokens(raw: TokenResponse) -> Result<ForgejoTokens, ForgeError> {
+    if let Some(error) = raw.error.as_deref() {
+        return Err(ForgeError::OAuth(error_detail(
+            error,
+            raw.error_description.as_deref(),
+        )));
+    }
+    let access_token = raw
+        .access_token
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| {
+            ForgeError::OAuth("token response did not include an access token".into())
+        })?;
+    Ok(ForgejoTokens {
+        access_token,
+        refresh_token: raw.refresh_token.filter(|token| !token.is_empty()),
+        expires_in: raw.expires_in,
+    })
 }
 
 fn error_detail(error: &str, description: Option<&str>) -> String {
@@ -216,7 +246,7 @@ pub async fn exchange_forgejo_code(
     code: &str,
     redirect_uri: &str,
     code_verifier: &str,
-) -> Result<String, ForgeError> {
+) -> Result<ForgejoTokens, ForgeError> {
     let url = format!(
         "{}/login/oauth/access_token",
         oauth_base(host, "codeberg.org")
@@ -236,15 +266,34 @@ pub async fn exchange_forgejo_code(
         .await?;
     let response = check_response(response).await?;
     let raw: TokenResponse = response.json().await?;
-    if let Some(error) = raw.error.as_deref() {
-        return Err(ForgeError::OAuth(error_detail(
-            error,
-            raw.error_description.as_deref(),
-        )));
-    }
-    raw.access_token
-        .filter(|token| !token.is_empty())
-        .ok_or_else(|| ForgeError::OAuth("token response did not include an access token".into()))
+    parse_forgejo_tokens(raw)
+}
+
+/// Use a stored refresh token to obtain a new Forgejo/Codeberg access token.
+pub async fn refresh_forgejo_token(
+    http: &Client,
+    host: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<ForgejoTokens, ForgeError> {
+    let url = format!(
+        "{}/login/oauth/access_token",
+        oauth_base(host, "codeberg.org")
+    );
+    let params = [
+        ("client_id", client_id),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+    ];
+    let response = http
+        .post(&url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .form(&params)
+        .send()
+        .await?;
+    let response = check_response(response).await?;
+    let raw: TokenResponse = response.json().await?;
+    parse_forgejo_tokens(raw)
 }
 
 /// Bind the loopback callback listener. Returns the listener and the redirect

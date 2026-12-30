@@ -20,6 +20,7 @@ impl ForgeKind {
     pub const GITHUB: &'static str = "github";
     pub const CODEBERG: &'static str = "codeberg";
     pub const GITEA: &'static str = "gitea";
+    pub const GITLAB: &'static str = "gitlab";
 
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into().trim().to_ascii_lowercase())
@@ -77,6 +78,9 @@ pub struct RemoteUser {
     pub username: String,
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
+    /// OAuth/PAT scopes reported by the forge during verification, when available.
+    #[serde(default)]
+    pub token_scopes: Vec<String>,
 }
 
 /// A single configured login. Multiple accounts may share a forge and host if
@@ -90,6 +94,15 @@ pub struct Account {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// Token scopes reported when the account was verified (empty if unknown).
+    #[serde(default)]
+    pub token_scopes: Vec<String>,
+    /// OAuth app client ID used to obtain the token (required for refresh).
+    #[serde(default)]
+    pub oauth_client_id: Option<String>,
+    /// Expiry of the OAuth access token, when the forge reported one.
+    #[serde(default)]
+    pub oauth_expires_at: Option<DateTime<Utc>>,
 }
 
 impl Account {
@@ -103,6 +116,9 @@ impl Account {
             display_name: user.display_name,
             avatar_url: user.avatar_url,
             created_at: Utc::now(),
+            token_scopes: user.token_scopes,
+            oauth_client_id: None,
+            oauth_expires_at: None,
         }
     }
 
@@ -196,6 +212,18 @@ pub struct Comment {
     pub body: String,
     pub created_at: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
+}
+
+/// Normalized CI check / commit status attached to a pull request.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CheckStatus {
+    pub name: String,
+    /// Normalized state: success, failure, pending, neutral, cancelled.
+    pub state: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// Which personal repository flags are active for the signed-in account.
@@ -628,6 +656,7 @@ mod tests {
             username: "alice".into(),
             display_name: None,
             avatar_url: None,
+            token_scopes: Vec::new(),
         };
         let gh = Account::from_remote(ForgeKind::GITHUB.into(), "github.com".into(), user.clone());
         let cb = Account::from_remote(ForgeKind::CODEBERG.into(), "codeberg.org".into(), user);

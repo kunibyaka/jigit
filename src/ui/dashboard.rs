@@ -3,6 +3,7 @@
 use super::JigitApp;
 use super::widgets::{card, clickable_name, forge_dot, link_button, section_title, status_line};
 use crate::demo;
+use crate::i18n::tr;
 use crate::model::{Account, ActivityDay, UserOverview};
 use crate::theme::{Palette, subtle_button};
 use crate::worker::user_key;
@@ -24,7 +25,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
     let Some(account) = app.active_account() else {
         card(ui, p, |ui| {
-            ui.label(RichText::new("No account selected.").color(p.muted));
+            ui.label(RichText::new(tr("No account selected.")).color(p.muted));
         });
         return;
     };
@@ -107,7 +108,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 card(ui, p, |ui| {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Loading profile and activity...").color(p.muted));
+                        ui.label(RichText::new(tr("Loading profile and activity...")).color(p.muted));
                     });
                 });
                 ui.add_space(12.0);
@@ -115,7 +116,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             if let Some(error) = &error {
                 status_line(ui, p, &format!("Could not load profile: {error}"), true);
                 ui.add_space(8.0);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_dashboard_profile();
                 }
                 ui.add_space(12.0);
@@ -167,7 +168,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     Some(&format!("{} loaded", repos.len())),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(subtle_button(p, "Browse all")).clicked() {
+                    if ui.add(subtle_button(p, tr("Browse all"))).clicked() {
                         app.set_view(super::View::Repositories);
                     }
                 });
@@ -179,7 +180,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(
-                                RichText::new("Loading repositories...")
+                                RichText::new(tr("Loading repositories..."))
                                     .color(p.muted),
                             );
                         });
@@ -199,7 +200,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     ui.horizontal(|ui| {
                         forge_dot(ui, p, &repo.forge);
                         if clickable_name(ui, p, &repo.full_name, true)
-                            .on_hover_text("Open repository")
+                            .on_hover_text(tr("Open repository"))
                             .clicked()
                         {
                             app.open_repository(&repo.account_id, &repo.full_name);
@@ -208,7 +209,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.label(RichText::new(language).small().color(p.muted));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            link_button(ui, p, "Open on forge", &repo.html_url);
+                            link_button(ui, p, tr("Open on forge"), &repo.html_url);
                             ui.label(
                                 RichText::new(format!("{} stars", repo.stars))
                                     .small()
@@ -224,7 +225,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add_space(18.0);
 
             if let Some(overview) = &profile {
-                section_title(ui, p, "Activity", Some("last 12 months"));
+                section_title(ui, p, tr("Activity"), Some("last 12 months"));
                 ui.add_space(6.0);
                 super::users::activity_card(ui, p, &overview.activity);
             }
@@ -255,7 +256,12 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         })
         .count();
 
-    ui.label(RichText::new("Oh, hi!").size(28.0).strong().color(p.text));
+    ui.label(
+        RichText::new(tr("Oh, hi!"))
+            .size(28.0)
+            .strong()
+            .color(p.text),
+    );
     ui.label(
         RichText::new(format!(
             "All accounts · {} connected · {} loaded repositories",
@@ -344,8 +350,10 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     card(ui, p, |ui| {
         if repos.is_empty() {
             ui.label(
-                RichText::new("No repositories loaded yet. Press Refresh to sync accounts.")
-                    .color(p.muted),
+                RichText::new(tr(
+                    "No repositories loaded yet. Press Refresh to sync accounts.",
+                ))
+                .color(p.muted),
             );
         }
         for (index, repo) in repos.iter().enumerate() {
@@ -355,13 +363,13 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.horizontal(|ui| {
                 forge_dot(ui, p, &repo.forge);
                 if clickable_name(ui, p, &repo.full_name, true)
-                    .on_hover_text("Open repository")
+                    .on_hover_text(tr("Open repository"))
                     .clicked()
                 {
                     app.open_repository(&repo.account_id, &repo.full_name);
                 }
                 if repo.private {
-                    super::widgets::badge(ui, p, "private", p.canvas, p.muted);
+                    super::widgets::badge(ui, p, tr("private"), p.canvas, p.muted);
                 }
                 if let Some(language) = &repo.language {
                     ui.label(RichText::new(language).small().color(p.muted));
@@ -374,7 +382,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                 .color(p.muted),
                         );
                     }
-                    link_button(ui, p, "Open on forge", &repo.html_url);
+                    link_button(ui, p, tr("Open on forge"), &repo.html_url);
                     ui.label(
                         RichText::new(format!("{} stars", repo.stars))
                             .small()
@@ -409,7 +417,7 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .map(|(date, count)| ActivityDay { date, count })
         .collect();
     activity.sort_by_key(|day| day.date);
-    section_title(ui, p, "Activity", Some("combined across all accounts"));
+    section_title(ui, p, tr("Activity"), Some("combined across all accounts"));
     ui.add_space(6.0);
     if any_overview {
         super::users::activity_card(ui, p, &activity);
@@ -417,12 +425,12 @@ fn show_all_accounts(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Loading account activity...").color(p.muted));
+                ui.label(RichText::new(tr("Loading account activity...")).color(p.muted));
             });
         });
     } else {
         card(ui, p, |ui| {
-            ui.label(RichText::new("No activity data loaded yet.").color(p.muted));
+            ui.label(RichText::new(tr("No activity data loaded yet.")).color(p.muted));
         });
     }
 }
@@ -485,14 +493,14 @@ fn account_summary_card(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
-                    .add(subtle_button(p, "Open profile card"))
-                    .on_hover_text("Select this account for the Dashboard")
+                    .add(subtle_button(p, tr("Open profile card")))
+                    .on_hover_text(tr("Select this account for the Dashboard"))
                     .clicked()
                 {
                     selected = true;
                 }
                 if let Some(overview) = overview {
-                    link_button(ui, p, "Open on forge", &overview.profile.html_url);
+                    link_button(ui, p, tr("Open on forge"), &overview.profile.html_url);
                 }
             });
         });
@@ -570,7 +578,7 @@ fn profile_card(
                             ui.label(
                                 RichText::new(format!("@{}", account.username)).color(p.muted),
                             );
-                            ui.label(RichText::new("·").color(p.muted));
+                            ui.label(RichText::new(tr("·")).color(p.muted));
                             ui.label(RichText::new(account.forge.as_str()).color(p.muted));
                         });
                     });
@@ -591,13 +599,13 @@ fn profile_card(
                                     .small()
                                     .color(p.muted),
                             );
-                            ui.label(RichText::new("·").small().color(p.muted));
+                            ui.label(RichText::new(tr("·")).small().color(p.muted));
                             ui.label(
                                 RichText::new(format!("{} following", profile.following))
                                     .small()
                                     .color(p.muted),
                             );
-                            ui.label(RichText::new("·").small().color(p.muted));
+                            ui.label(RichText::new(tr("·")).small().color(p.muted));
                             ui.label(
                                 RichText::new(format!("{} repositories", profile.public_repos))
                                     .small()
@@ -605,7 +613,7 @@ fn profile_card(
                             );
                         });
                         ui.add_space(6.0);
-                        link_button(ui, p, "Open profile on forge", &profile.html_url);
+                        link_button(ui, p, tr("Open profile on forge"), &profile.html_url);
                         if let Some(created) = profile.created_at {
                             ui.label(
                                 RichText::new(format!("Joined {}", created.format("%b %d, %Y")))

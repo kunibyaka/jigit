@@ -7,11 +7,11 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
-    Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
-    ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
-    OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
-    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    SubjectType, TimelineEvent, UserOverview, UserProfile,
+    Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
+    Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
+    Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
+    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
+    ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -168,11 +168,26 @@ impl ForgeAdapter for GithubAdapter {
         );
         let response =
             send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        // Classic PATs report scopes in `X-OAuth-Scopes`; fine-grained tokens
+        // omit the header (scopes are per-repository and cannot be listed).
+        let token_scopes = response
+            .headers()
+            .get("x-oauth-scopes")
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|scope| scope.trim().to_owned())
+                    .filter(|scope| !scope.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let user: GhUser = response.json().await?;
         Ok(RemoteUser {
             username: user.login,
             display_name: user.name,
             avatar_url: user.avatar_url,
+            token_scopes,
         })
     }
 
@@ -1161,6 +1176,140 @@ impl ForgeAdapter for GithubAdapter {
         send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
         self.cache.clear();
         Ok(())
+    }
+
+    async fn pull_request_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_url = format!("{repo_url}/pulls/{number}");
+        let pr_response =
+            send_with_retry(|| self.request(http, Method::GET, pr_url.clone(), token)).await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let head_ref = pr
+            .get("head")
+            .and_then(|head| head.get("ref"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if head_ref.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut checks = Vec::new();
+        let runs_url = format!("{repo_url}/commits/{head_ref}/check-runs?per_page=100");
+        let status_url = format!("{repo_url}/commits/{head_ref}/status");
+        let (runs, statuses) = futures_util::future::join(
+            async {
+                let response =
+                    send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token))
+                        .await?;
+                let raw: serde_json::Value = response.json().await?;
+                Ok::<_, ForgeError>(raw)
+            },
+            async {
+                let response =
+                    send_with_retry(|| self.request(http, Method::GET, status_url.clone(), token))
+                        .await?;
+                let raw: serde_json::Value = response.json().await?;
+                Ok::<_, ForgeError>(raw)
+            },
+        )
+        .await;
+        if let Ok(raw) = &runs
+            && let Some(items) = raw.get("check_runs").and_then(|value| value.as_array())
+        {
+            for run in items {
+                let name = run
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("check")
+                    .to_owned();
+                let status = run
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("queued");
+                let conclusion = run
+                    .get("conclusion")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let state = if status != "completed" {
+                    "pending"
+                } else {
+                    match conclusion {
+                        "success" => "success",
+                        "failure" | "timed_out" | "action_required" | "startup_failure" => {
+                            "failure"
+                        }
+                        "cancelled" => "cancelled",
+                        "neutral" | "skipped" | "stale" => "neutral",
+                        _ => "pending",
+                    }
+                };
+                let description = run
+                    .get("output")
+                    .and_then(|output| output.get("title").or_else(|| output.get("summary")))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
+                checks.push(CheckStatus {
+                    name,
+                    state: state.to_owned(),
+                    description: if description.is_empty() {
+                        conclusion.to_owned()
+                    } else {
+                        description
+                    },
+                    url: run
+                        .get("html_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                });
+            }
+        }
+        if let Ok(raw) = &statuses
+            && let Some(items) = raw.get("statuses").and_then(|value| value.as_array())
+        {
+            for item in items {
+                let state = match item
+                    .get("state")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                {
+                    "success" => "success",
+                    "failure" | "error" => "failure",
+                    "pending" => "pending",
+                    _ => "neutral",
+                };
+                checks.push(CheckStatus {
+                    name: item
+                        .get("context")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("status")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: item
+                        .get("description")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    url: item
+                        .get("target_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                });
+            }
+        }
+        if runs.is_err() && statuses.is_err() {
+            return Err(runs.err().unwrap_or_else(|| statuses.err().unwrap()));
+        }
+        Ok(checks)
     }
 
     async fn list_notifications(
@@ -2367,6 +2516,9 @@ mod tests {
             display_name: None,
             avatar_url: None,
             created_at: Utc::now(),
+            token_scopes: Vec::new(),
+            oauth_client_id: None,
+            oauth_expires_at: None,
         };
         assert_eq!(
             adapter.owned_repo_url(&account, "alice/demo").unwrap(),

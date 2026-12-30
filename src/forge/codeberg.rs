@@ -11,11 +11,11 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
-    Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
-    ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
-    OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
-    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    SubjectType, TimelineEvent, UserOverview, UserProfile,
+    Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
+    Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
+    Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
+    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
+    ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -191,6 +191,7 @@ impl ForgeAdapter for CodebergAdapter {
             username: user.login,
             display_name: user.full_name,
             avatar_url: user.avatar_url,
+            token_scopes: Vec::new(),
         })
     }
 
@@ -1269,6 +1270,78 @@ impl ForgeAdapter for CodebergAdapter {
         send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
         self.cache.clear();
         Ok(())
+    }
+
+    async fn pull_request_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_url = format!("{repo_url}/pulls/{number}");
+        let pr_response =
+            send_with_retry(|| self.request(http, Method::GET, pr_url.clone(), token)).await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let head_ref = pr
+            .get("head")
+            .and_then(|head| head.get("ref"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if head_ref.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{repo_url}/commits/{head_ref}/status");
+        let response =
+            match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+                Ok(response) => response,
+                Err(ForgeError::Api { status: 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+        let raw: serde_json::Value = response.json().await?;
+        let items = raw
+            .get("statuses")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .map(|item| {
+                let state = match item
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                {
+                    "success" => "success",
+                    "failure" | "error" => "failure",
+                    "pending" | "running" => "pending",
+                    "cancelled" => "cancelled",
+                    "skipped" => "neutral",
+                    _ => "neutral",
+                };
+                CheckStatus {
+                    name: item
+                        .get("context")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("status")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: item
+                        .get("description")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    url: item
+                        .get("target_url")
+                        .and_then(|value| value.as_str())
+                        .filter(|url| !url.is_empty())
+                        .map(str::to_owned),
+                }
+            })
+            .collect())
     }
 
     async fn list_notifications(
@@ -2547,6 +2620,9 @@ mod tests {
             display_name: None,
             avatar_url: None,
             created_at: Utc::now(),
+            token_scopes: Vec::new(),
+            oauth_client_id: None,
+            oauth_expires_at: None,
         };
         assert_eq!(
             adapter.owned_repo_url(&account, "alice/demo").unwrap(),

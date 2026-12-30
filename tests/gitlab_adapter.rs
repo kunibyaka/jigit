@@ -1,0 +1,240 @@
+//! Local loopback tests for the GitLab adapter (no external credentials).
+
+use jigit::forge::{ForgeAdapter, github::GithubAdapter, gitlab::GitlabAdapter};
+use jigit::model::{Account, ForgeKind, ItemState};
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+async fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            let header_end = pos + 4;
+            let headers = String::from_utf8_lossy(&buf[..pos]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if buf.len() >= header_end + content_length {
+                break;
+            }
+        }
+        if buf.len() > 1024 * 1024 {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+async fn serve(handler: impl Fn(String) -> String + Send + Sync + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handler = Arc::new(handler);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let handler = Arc::clone(&handler);
+            tokio::spawn(async move {
+                let request = read_http_request(&mut stream).await;
+                let response = handler(request);
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn json_response(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn account_for(base: &str, forge: &str) -> Account {
+    Account {
+        id: format!("{forge}:test"),
+        forge: ForgeKind::from(forge),
+        host: base.trim_start_matches("http://").to_owned(),
+        username: "alice".into(),
+        display_name: None,
+        avatar_url: None,
+        created_at: chrono::Utc::now(),
+        token_scopes: Vec::new(),
+        oauth_client_id: None,
+        oauth_expires_at: None,
+    }
+}
+
+#[tokio::test]
+async fn gitlab_lists_repositories_issues_and_merge_requests() {
+    let base = serve(|request| {
+        let line = request.lines().next().unwrap_or_default();
+        let target = line.split_whitespace().nth(1).unwrap_or_default();
+        assert!(
+            request.to_ascii_lowercase().contains("bearer test-token"),
+            "GitLab request should carry the bearer token"
+        );
+        if target.starts_with("/api/v4/projects?membership=true") {
+            json_response(
+                r#"[{"id":7,"path_with_namespace":"group/project","description":"Demo","visibility":"private","default_branch":"main","forks_count":3,"star_count":9,"open_issues_count":2,"last_activity_at":"2026-01-02T03:04:05Z","web_url":"http://gitlab.test/group/project"}]"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/issues") {
+            json_response(
+                r#"[{"id":1,"iid":4,"title":"Broken build","description":"Body","state":"opened","author":{"id":1,"username":"alice","name":"Alice","avatar_url":"https://img.test/a.png"},"labels":["bug"],"assignees":[{"id":2,"username":"bob"}],"milestone":{"id":3,"title":"v1"},"user_notes_count":5,"web_url":"http://gitlab.test/group/project/-/issues/4","created_at":"2026-01-03T00:00:00Z"}]"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/merge_requests") {
+            json_response(
+                r#"[{"iid":5,"title":"Draft: Add tests","description":"PR body","state":"opened","draft":true,"source_branch":"feature","target_branch":"main","author":{"id":1,"username":"alice"},"labels":[],"assignees":[],"web_url":"http://gitlab.test/group/project/-/merge_requests/5","created_at":"2026-01-04T00:00:00Z"}]"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+
+    let repos = adapter
+        .list_repos(&http, &account, "test-token")
+        .await
+        .unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].full_name, "group/project");
+    assert!(repos[0].private);
+    assert_eq!(repos[0].stars, 9);
+    assert_eq!(repos[0].default_branch, "main");
+
+    let issues = adapter
+        .list_issues(&http, &account, "test-token", "group/project")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].number, 4);
+    assert_eq!(issues[0].author, "alice");
+    assert_eq!(issues[0].labels, vec!["bug"]);
+    assert_eq!(issues[0].assignees, vec!["bob"]);
+    assert_eq!(issues[0].comments, 5);
+
+    let pulls = adapter
+        .list_pull_requests(&http, &account, "test-token", "group/project")
+        .await
+        .unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(pulls[0].number, 5);
+    assert_eq!(pulls[0].state, ItemState::Draft);
+    assert!(pulls[0].draft);
+    assert_eq!(pulls[0].head, "feature");
+    assert_eq!(pulls[0].base, "main");
+}
+
+#[tokio::test]
+async fn gitlab_reads_files_diffs_and_pipelines() {
+    // base64("fn main() {}\n")
+    let encoded = "Zm4gbWFpbigpIHt9Cg==";
+    let base = serve(move |request| {
+        let line = request.lines().next().unwrap_or_default();
+        let target = line.split_whitespace().nth(1).unwrap_or_default();
+        if target.starts_with("/api/v4/projects/group%2Fproject?") || target == "/api/v4/projects/group%2Fproject" {
+            json_response(
+                r#"{"id":7,"path_with_namespace":"group/project","description":null,"visibility":"public","default_branch":"main","star_count":0,"forks_count":0,"open_issues_count":0,"web_url":"http://gitlab.test/group/project"}"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/repository/files/src%2Fmain.rs?ref=main") {
+            json_response(&format!(
+                r#"{{"file_path":"src/main.rs","size":13,"content":"{encoded}"}}"#
+            ))
+        } else if target == "/api/v4/projects/group%2Fproject/merge_requests/5" {
+            json_response(
+                r#"{"iid":5,"title":"Feature","state":"opened","source_branch":"feature","target_branch":"main","author":{"id":1,"username":"alice"},"labels":[],"assignees":[],"web_url":"http://gitlab.test/group/project/-/merge_requests/5"}"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/pipelines?ref=feature") {
+            json_response(
+                r#"[{"id":12,"status":"success","web_url":"http://gitlab.test/group/project/-/pipelines/12"},{"id":11,"status":"failed","web_url":"http://gitlab.test/group/project/-/pipelines/11"}]"#,
+            )
+        } else if target == "/api/v4/projects/group%2Fproject/merge_requests/5/changes" {
+            json_response(
+                r#"{"changes":[{"old_path":"src/main.rs","new_path":"src/main.rs","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1,2 @@\n-fn main() {}\n+fn main() {}\n+// ok\n"}]}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        }
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+
+    let file = adapter
+        .repo_file(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            "main",
+            "src/main.rs",
+        )
+        .await
+        .unwrap();
+    assert_eq!(file.path, "src/main.rs");
+    assert_eq!(file.content.as_deref(), Some("fn main() {}\n"));
+    assert_eq!(
+        file.html_url.as_deref(),
+        Some("http://gitlab.test/group/project/-/blob/main/src/main.rs")
+    );
+
+    let files = adapter
+        .pull_request_files(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].additions, 2);
+    assert_eq!(files[0].deletions, 1);
+    assert!(files[0].patch.as_deref().unwrap().contains("+// ok"));
+
+    let checks = adapter
+        .pull_request_checks(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0].name, "Pipeline #12");
+    assert_eq!(checks[0].state, "success");
+    assert_eq!(checks[1].state, "failure");
+}
+
+#[tokio::test]
+async fn github_verify_reports_classic_token_scopes() {
+    let base = serve(|_request| {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-OAuth-Scopes: repo, read:user, notifications\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            r#"{"login":"alice","name":"Alice","avatar_url":null}"#.len(),
+            r#"{"login":"alice","name":"Alice","avatar_url":null}"#
+        )
+    })
+    .await;
+    let adapter = GithubAdapter::new();
+    let host = base.trim_start_matches("http://").to_owned();
+    let user = adapter
+        .verify(&reqwest::Client::new(), &host, "token")
+        .await
+        .unwrap();
+    assert_eq!(user.username, "alice");
+    assert_eq!(
+        user.token_scopes,
+        vec!["repo", "read:user", "notifications"]
+    );
+}

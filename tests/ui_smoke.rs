@@ -370,6 +370,27 @@ fn all_views_render_with_demo_data() {
         maybe_save(&frame, name);
     }
 
+    // Command palette overlay.
+    h.state_mut().view = View::Dashboard;
+    h.state_mut().open_palette();
+    h.run();
+    let palette_img = h.render().expect("render command palette");
+    maybe_save(&palette_img, "command-palette.png");
+    h.state_mut().close_palette();
+    h.run();
+
+    // Russian localization smoke check: Settings page renders translated strings.
+    h.state_mut().config.language = jigit::i18n::Language::Russian;
+    jigit::i18n::set_language(jigit::i18n::Language::Russian);
+    h.state_mut().view = View::Settings;
+    h.run();
+    let russian_settings = h.render().expect("render Russian settings");
+    maybe_save(&russian_settings, "settings-ru.png");
+    h.state_mut().config.language = jigit::i18n::Language::English;
+    jigit::i18n::set_language(jigit::i18n::Language::English);
+    h.state_mut().view = View::Dashboard;
+    h.run();
+
     // Cross-repository Issues / Pull requests over a tracked repo.
     h.state_mut().toggle_tracked(&account_id, "acme/relay");
     h.state_mut().search.clear();

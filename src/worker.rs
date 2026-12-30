@@ -9,10 +9,10 @@ use crate::forge::{
 };
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage, ItemUpdate, Label,
-    LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Repo, RepoCommit, RepoFile,
-    RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, TimelineEvent,
-    UserOverview, Workspace,
+    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage,
+    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Repo,
+    RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
+    ReviewEvent, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -36,6 +36,9 @@ pub enum Command {
         forge: ForgeKind,
         host: String,
         token: String,
+    },
+    RefreshOAuthToken {
+        account: Account,
     },
     LoadWorkspace {
         account: Account,
@@ -277,6 +280,11 @@ pub enum Command {
         repo: String,
         number: u64,
     },
+    LoadPullChecks {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -338,6 +346,11 @@ pub enum Command {
 #[derive(Debug)]
 pub enum Event {
     AccountVerified(Result<Account, String>),
+    OAuthTokenRefreshed {
+        account_id: String,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        result: Result<(), String>,
+    },
     WorkspaceLoaded {
         account_id: String,
         result: Result<Workspace, String>,
@@ -559,6 +572,11 @@ pub enum Event {
         number: u64,
         result: Result<Vec<TimelineEvent>, String>,
     },
+    PullChecksLoaded {
+        key: String,
+        number: u64,
+        result: Result<Vec<CheckStatus>, String>,
+    },
     RepoFlagsLoaded {
         key: String,
         result: Result<RepoFlags, String>,
@@ -730,6 +748,10 @@ pub fn user_key(account_id: &str, username: &str) -> String {
     )
 }
 
+fn oauth_refresh_key(account_id: &str) -> String {
+    format!("{account_id}#oauth_refresh")
+}
+
 async fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError> {
     let tokens = tokens.clone();
     let account_id = account_id.to_owned();
@@ -830,7 +852,7 @@ async fn handle_command(
                     std::time::Duration::from_secs(300),
                 )
                 .await?;
-                let token = crate::oauth::exchange_forgejo_code(
+                let oauth_tokens = crate::oauth::exchange_forgejo_code(
                     http,
                     &host,
                     &client_id,
@@ -839,13 +861,66 @@ async fn handle_command(
                     &verifier,
                 )
                 .await?;
-                let user = adapter.verify(http, &host, &token).await?;
-                let account = Account::from_remote(kind, host, user);
-                store_token(tokens, &account.id, &token).await?;
+                let user = adapter
+                    .verify(http, &host, &oauth_tokens.access_token)
+                    .await?;
+                let mut account = Account::from_remote(kind, host, user);
+                account.oauth_client_id = Some(client_id.clone());
+                account.oauth_expires_at = oauth_tokens
+                    .expires_in
+                    .map(|seconds| chrono::Utc::now() + chrono::Duration::seconds(seconds as i64));
+                store_token(tokens, &account.id, &oauth_tokens.access_token).await?;
+                if let Some(refresh) = &oauth_tokens.refresh_token {
+                    store_token(tokens, &oauth_refresh_key(&account.id), refresh).await?;
+                }
                 Ok::<_, ForgeError>(account)
             }
             .await;
             Event::AccountVerified(result.map_err(|e| e.to_string()))
+        }
+        Command::RefreshOAuthToken { account } => {
+            let result = async {
+                let client_id = account
+                    .oauth_client_id
+                    .clone()
+                    .ok_or_else(|| ForgeError::OAuth("missing OAuth client ID".into()))?;
+                let tokens_store = tokens.clone();
+                let refresh_key = oauth_refresh_key(&account.id);
+                let refresh_token =
+                    tokio::task::spawn_blocking(move || tokens_store.get(&refresh_key))
+                        .await
+                        .map_err(|err| ForgeError::OAuth(format!("token lookup failed: {err}")))?
+                        .ok_or_else(|| ForgeError::OAuth("refresh token is not stored".into()))?;
+                let refreshed = crate::oauth::refresh_forgejo_token(
+                    http,
+                    &account.host,
+                    &client_id,
+                    &refresh_token,
+                )
+                .await?;
+                store_token(tokens, &account.id, &refreshed.access_token).await?;
+                if let Some(refresh) = &refreshed.refresh_token {
+                    store_token(tokens, &oauth_refresh_key(&account.id), refresh).await?;
+                }
+                Ok::<_, ForgeError>(
+                    refreshed.expires_in.map(|seconds| {
+                        chrono::Utc::now() + chrono::Duration::seconds(seconds as i64)
+                    }),
+                )
+            }
+            .await;
+            match result {
+                Ok(expires_at) => Event::OAuthTokenRefreshed {
+                    account_id: account.id,
+                    expires_at,
+                    result: Ok(()),
+                },
+                Err(err) => Event::OAuthTokenRefreshed {
+                    account_id: account.id,
+                    expires_at: None,
+                    result: Err(err.to_string()),
+                },
+            }
         }
         Command::VerifyAccount { forge, host, token } => {
             let result = async {
@@ -1881,6 +1956,26 @@ async fn handle_command(
                 result: result.map_err(|e| e.to_string()),
             }
         }
+        Command::LoadPullChecks {
+            account,
+            repo,
+            number,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_checks(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::PullChecksLoaded {
+                key,
+                number,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
         Command::LoadRepoFlags { account, repo } => {
             let key = repo_items_key(&account.id, &repo);
             let result = async {
@@ -2138,8 +2233,10 @@ async fn handle_command(
             let tokens = tokens.clone();
             let id = account_id.clone();
             let cache_id = account_id.clone();
+            let refresh_key = oauth_refresh_key(&account_id);
             let result = tokio::task::spawn_blocking(move || {
                 let _ = crate::storage::remove_workspace_cache(&cache_id);
+                let _ = tokens.delete(&refresh_key);
                 tokens.delete(&id)
             })
             .await

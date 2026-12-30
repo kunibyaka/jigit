@@ -6,10 +6,12 @@ use super::widgets::{
     full_row_button, link_button, state_badge, status_line,
 };
 use crate::demo;
+use crate::i18n::tr;
 use crate::model::{
-    COMMITS_PER_PAGE, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemState,
-    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit, RepoFile,
-    RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, TimelineEvent,
+    COMMITS_PER_PAGE, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
+    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit,
+    RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent,
+    TimelineEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -134,6 +136,13 @@ pub enum PullDetailTab {
     Overview,
     Files,
     Commits,
+}
+
+#[derive(Clone, Default)]
+pub struct InlineReviewForm {
+    pub path: String,
+    pub line: String,
+    pub body: String,
 }
 
 #[derive(Clone, Default)]
@@ -272,6 +281,10 @@ pub struct RepositoryState {
     pub pull_files: HashMap<String, Vec<CommitDiffFile>>,
     pub pull_files_loading: Vec<String>,
     pub pull_files_errors: HashMap<String, String>,
+    pub pull_checks: HashMap<String, Vec<CheckStatus>>,
+    pub pull_checks_loading: Vec<String>,
+    pub pull_checks_errors: HashMap<String, String>,
+    pub inline_review_form: Option<InlineReviewForm>,
     pub repo_flags: HashMap<String, RepoFlags>,
     pub repo_flags_loading: Vec<String>,
     pub repo_flags_busy: bool,
@@ -347,6 +360,10 @@ impl RepositoryState {
         self.pull_files.clear();
         self.pull_files_loading.clear();
         self.pull_files_errors.clear();
+        self.pull_checks.clear();
+        self.pull_checks_loading.clear();
+        self.pull_checks_errors.clear();
+        self.inline_review_form = None;
         self.repo_flags.clear();
         self.repo_flags_loading.clear();
         self.repo_flags_busy = false;
@@ -438,6 +455,7 @@ impl RepositoryState {
         self.milestone_draft = None;
         self.merge_open = false;
         self.pull_detail_tab = PullDetailTab::Overview;
+        self.inline_review_form = None;
         self.reset_review_composer();
     }
 
@@ -1072,6 +1090,69 @@ impl JigitApp {
             }
             Err(err) => {
                 self.repository_view.pull_commits_errors.insert(key, err);
+            }
+        }
+    }
+
+    fn ensure_pull_checks(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.pull_checks.contains_key(&key)
+            || self.repository_view.pull_checks_loading.contains(&key)
+            || self.repository_view.pull_checks_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.pull_checks.insert(
+                key,
+                vec![
+                    CheckStatus {
+                        name: "build".into(),
+                        state: "success".into(),
+                        description: "All jobs passed".into(),
+                        url: None,
+                    },
+                    CheckStatus {
+                        name: "lint".into(),
+                        state: "pending".into(),
+                        description: "Running clippy".into(),
+                        url: None,
+                    },
+                ],
+            );
+            return;
+        }
+        self.repository_view.pull_checks_loading.push(key);
+        self.worker.send(Command::LoadPullChecks {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn apply_pull_checks(
+        &mut self,
+        key: String,
+        _number: u64,
+        result: Result<Vec<CheckStatus>, String>,
+    ) {
+        self.repository_view
+            .pull_checks_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(checks) => {
+                self.repository_view.pull_checks_errors.remove(&key);
+                self.repository_view.pull_checks.insert(key, checks);
+            }
+            Err(err) => {
+                self.repository_view.pull_checks_errors.insert(key, err);
             }
         }
     }
@@ -3286,10 +3367,10 @@ impl JigitApp {
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let Some(selection) = app.repository_view.selection.clone() else {
         card(ui, p, |ui| {
-            ui.label(RichText::new("No repository selected.").color(p.muted));
+            ui.label(RichText::new(tr("No repository selected.")).color(p.muted));
         });
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "< Back")).clicked() {
+        if ui.add(subtle_button(p, tr("< Back"))).clicked() {
             app.go_back();
         }
         return;
@@ -3346,8 +3427,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     );
     ui.horizontal(|ui| {
         if ui
-            .add(subtle_button(p, "< Back"))
-            .on_hover_text("Go back inside the repository or return to the repository list")
+            .add(subtle_button(p, tr("< Back")))
+            .on_hover_text(tr("Go back inside the repository or return to the repository list"))
             .clicked()
         {
             app.go_back();
@@ -3372,17 +3453,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         );
         if let Some(repo) = &repo {
             if repo.private {
-                badge(ui, p, "private", p.canvas, p.muted);
+                badge(ui, p, tr("private"), p.canvas, p.muted);
             }
             if repo.fork {
-                badge(ui, p, "fork", p.canvas, p.muted);
+                badge(ui, p, tr("fork"), p.canvas, p.muted);
             }
         }
         if let Some(upstream) = &upstream {
             let target = upstream.full_name.clone();
             if ui
                 .add(subtle_button(p, format!("Upstream: {}", upstream.full_name)))
-                .on_hover_text("Open the upstream repository inside Jigit")
+                .on_hover_text(tr("Open the upstream repository inside Jigit"))
                 .clicked()
             {
                 app.open_repository(&selection.account_id, &target);
@@ -3402,7 +3483,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(url) = &repository_link
                 && ui
-                    .add(subtle_button(p, "Copy link"))
+                    .add(subtle_button(p, tr("Copy link")))
                     .on_hover_text(&copy_hint)
                     .clicked()
             {
@@ -3410,10 +3491,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 app.set_status(format!("Repository link copied: {url}"), false);
             }
             if let Some(repo) = &repo {
-                link_button(ui, p, "Open on forge", &repo.html_url);
+                link_button(ui, p, tr("Open on forge"), &repo.html_url);
             }
             if let Some(upstream) = &upstream {
-                link_button(ui, p, "Open upstream", &upstream.html_url);
+                link_button(ui, p, tr("Open upstream"), &upstream.html_url);
             }
         });
     });
@@ -3434,7 +3515,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             };
             if ui
                 .add_enabled(!busy, subtle_button(p, star_label))
-                .on_hover_text("Star or unstar this repository")
+                .on_hover_text(tr("Star or unstar this repository"))
                 .clicked()
             {
                 app.toggle_star(&key);
@@ -3442,32 +3523,34 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             let watch_label = if flags.watched { "Watching" } else { "Watch" };
             if ui
                 .add_enabled(!busy, subtle_button(p, watch_label))
-                .on_hover_text("Watch or stop watching this repository")
+                .on_hover_text(tr("Watch or stop watching this repository"))
                 .clicked()
             {
                 app.toggle_watch(&key);
             }
             if ui
-                .add_enabled(!busy, subtle_button(p, "Fork"))
-                .on_hover_text("Fork this repository into your account")
+                .add_enabled(!busy, subtle_button(p, tr("Fork")))
+                .on_hover_text(tr("Fork this repository into your account"))
                 .clicked()
             {
                 app.fork_repository(&key);
             }
             if app.repository_view.delete_repo_confirm {
                 if ui
-                    .add_enabled(!busy, subtle_button(p, "Confirm delete repository"))
-                    .on_hover_text("Permanently delete this repository on the forge")
+                    .add_enabled(!busy, subtle_button(p, tr("Confirm delete repository")))
+                    .on_hover_text(tr("Permanently delete this repository on the forge"))
                     .clicked()
                 {
                     app.delete_repository(&key);
                 }
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     app.repository_view.delete_repo_confirm = false;
                 }
             } else if ui
-                .add_enabled(!busy, subtle_button(p, "Delete repository"))
-                .on_hover_text("Delete this repository on the forge (asks for confirmation)")
+                .add_enabled(!busy, subtle_button(p, tr("Delete repository")))
+                .on_hover_text(tr(
+                    "Delete this repository on the forge (asks for confirmation)",
+                ))
                 .clicked()
             {
                 app.repository_view.delete_repo_confirm = true;
@@ -3486,7 +3569,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .color(p.muted),
             );
             if let Some(count) = commit_count {
-                ui.label(RichText::new("·").small().color(p.muted));
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
                 ui.label(
                     RichText::new(format!(
                         "{count} {}",
@@ -3496,20 +3579,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .color(p.muted),
                 );
             }
-            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(RichText::new(tr("·")).small().color(p.muted));
             ui.label(
                 RichText::new(format!("{} stars", repo.stars))
                     .small()
                     .color(p.muted),
             );
-            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(RichText::new(tr("·")).small().color(p.muted));
             ui.label(
                 RichText::new(format!("{} forks", repo.forks))
                     .small()
                     .color(p.muted),
             );
             if let Some(language) = &repo.language {
-                ui.label(RichText::new("·").small().color(p.muted));
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
                 ui.label(RichText::new(language).small().color(p.muted));
             }
         });
@@ -3668,7 +3751,7 @@ fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
         status_line(ui, p, &format!("Could not load issues: {error}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repository_load();
         }
         return;
@@ -3689,7 +3772,7 @@ fn pulls_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             true,
         );
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repository_load();
         }
         return;
@@ -3709,7 +3792,7 @@ fn browser_overview(
     if let Some(error) = app.repository_view.browser.error.clone() {
         status_line(ui, p, &format!("Could not load repository: {error}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repo_browser();
         }
         return None;
@@ -3722,7 +3805,7 @@ fn browser_overview(
             card(ui, p, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading repository...").color(p.muted));
+                    ui.label(RichText::new(tr("Loading repository...")).color(p.muted));
                 });
             });
             None
@@ -3859,7 +3942,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             if let Some(file) = &app.repository_view.browser.file
                 && let Some(url) = &file.html_url
             {
-                link_button(ui, p, "Open on forge", url);
+                link_button(ui, p, tr("Open on forge"), url);
             }
         });
     });
@@ -3868,7 +3951,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
     if let Some(error) = app.repository_view.browser.file_error.clone() {
         status_line(ui, p, &format!("Could not load file: {error}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_repo_file();
         }
         return;
@@ -3878,7 +3961,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Loading file...").color(p.muted));
+                ui.label(RichText::new(tr("Loading file...")).color(p.muted));
             });
         });
         return;
@@ -3890,8 +3973,8 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         }
         if let Some(content) = &file.content
             && ui
-                .add(subtle_button(p, "Copy"))
-                .on_hover_text("Copy file contents")
+                .add(subtle_button(p, tr("Copy")))
+                .on_hover_text(tr("Copy file contents"))
                 .clicked()
         {
             ui.ctx().copy_text(content.to_string());
@@ -3904,7 +3987,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         };
         if ui
             .add(subtle_button(p, history_label))
-            .on_hover_text("Show commits that touched this file")
+            .on_hover_text(tr("Show commits that touched this file"))
             .clicked()
         {
             let browser = &mut app.repository_view.browser;
@@ -3926,7 +4009,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             if let Some(error) = app.repository_view.browser.file_raw_error.clone() {
                 status_line(ui, p, &format!("Could not load image: {error}"), true);
                 ui.add_space(6.0);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     let browser = &mut app.repository_view.browser;
                     browser.file_raw_error = None;
                     browser.file_raw_loading = false;
@@ -3936,7 +4019,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             let Some(texture) = app.repository_view.file_image.clone() else {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading image preview...").color(p.muted));
+                    ui.label(RichText::new(tr("Loading image preview...")).color(p.muted));
                 });
                 return;
             };
@@ -3999,7 +4082,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             return;
         };
         if content.is_empty() {
-            ui.label(RichText::new("This file is empty.").color(p.muted));
+            ui.label(RichText::new(tr("This file is empty.")).color(p.muted));
             return;
         }
         if is_markdown {
@@ -4070,7 +4153,7 @@ fn file_history_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, _pat
         ui.spinner();
     } else if let Some(error) = app.repository_view.browser.file_history_error.clone()
         && ui
-            .add(subtle_button(p, "Retry history"))
+            .add(subtle_button(p, tr("Retry history")))
             .on_hover_text(format!("Could not load history: {error}"))
             .clicked()
     {
@@ -4085,7 +4168,7 @@ fn file_history_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             card(ui, p, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading file history...").color(p.muted));
+                    ui.label(RichText::new(tr("Loading file history...")).color(p.muted));
                 });
             });
         }
@@ -4094,7 +4177,7 @@ fn file_history_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         ui.label(
-            RichText::new("File history")
+            RichText::new(tr("File history"))
                 .small()
                 .strong()
                 .color(p.muted),
@@ -4102,7 +4185,7 @@ fn file_history_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(4.0);
         if commits.is_empty() {
             ui.label(
-                RichText::new("No commits touching this file were returned.")
+                RichText::new(tr("No commits touching this file were returned."))
                     .small()
                     .color(p.muted),
             );
@@ -4130,13 +4213,13 @@ fn file_history_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 );
                 let short: String = commit.sha.chars().take(7).collect();
                 if clickable_name(ui, p, &short, true)
-                    .on_hover_text("Open commit details")
+                    .on_hover_text(tr("Open commit details"))
                     .clicked()
                 {
                     app.open_commit_detail(commit.sha.clone());
                 }
                 if clickable_name(ui, p, &commit.message, false)
-                    .on_hover_text("Open commit details")
+                    .on_hover_text(tr("Open commit details"))
                     .clicked()
                 {
                     app.open_commit_detail(commit.sha.clone());
@@ -4178,7 +4261,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         let mut selected = current_branch.clone();
         egui::ComboBox::new(
             "repo_branch",
-            RichText::new("Branch").small().strong().color(p.muted),
+            RichText::new(tr("Branch")).small().strong().color(p.muted),
         )
         .selected_text(&selected)
         .show_ui(ui, |ui| {
@@ -4191,7 +4274,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         }
         if !overview.path.is_empty() {
             ui.add_space(6.0);
-            if ui.add(subtle_button(p, "Root")).clicked() {
+            if ui.add(subtle_button(p, tr("Root"))).clicked() {
                 app.open_repo_path(String::new());
             }
             let mut accumulated = String::new();
@@ -4200,7 +4283,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     accumulated.push('/');
                 }
                 accumulated.push_str(segment);
-                ui.label(RichText::new("/").color(p.muted));
+                ui.label(RichText::new(tr("/")).color(p.muted));
                 let target = accumulated.clone();
                 if ui.add(subtle_button(p, segment)).clicked() {
                     app.open_repo_path(target);
@@ -4239,7 +4322,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
                     let clicked = clickable_name_colored(ui, p, &commit.message, p.text, false)
-                        .on_hover_text("View commit changes")
+                        .on_hover_text(tr("View commit changes"))
                         .clicked();
                     if clicked {
                         app.open_commit_detail(commit.sha.clone());
@@ -4261,7 +4344,8 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     card(ui, p, |ui| {
         if overview.entries.is_empty() {
             ui.label(
-                RichText::new("No files in this directory on the selected branch.").color(p.muted),
+                RichText::new(tr("No files in this directory on the selected branch."))
+                    .color(p.muted),
             );
         }
         let row_width = ui.available_width();
@@ -4275,7 +4359,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.set_min_width(name_width);
-                        ui.label(RichText::new("Name").small().strong().color(p.muted));
+                        ui.label(RichText::new(tr("Name")).small().strong().color(p.muted));
                     },
                 );
                 ui.add_space(24.0);
@@ -4284,7 +4368,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.set_min_width(commit_width);
-                        ui.label(RichText::new("Last commit").small().strong().color(p.muted));
+                        ui.label(
+                            RichText::new(tr("Last commit"))
+                                .small()
+                                .strong()
+                                .color(p.muted),
+                        );
                     },
                 );
             });
@@ -4296,9 +4385,9 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             }
             ui.horizontal(|ui| {
                 if entry.is_dir {
-                    badge(ui, p, "dir", p.brand_soft, p.brand_strong);
+                    badge(ui, p, tr("dir"), p.brand_soft, p.brand_strong);
                 } else {
-                    badge(ui, p, "file", p.canvas, p.muted);
+                    badge(ui, p, tr("file"), p.canvas, p.muted);
                 }
                 let name_clicked =
                     clickable_name_sized(ui, p, &entry.name, p.text, true, name_width)
@@ -4361,7 +4450,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     if entry.is_dir {
                         if let Some(url) = &entry.html_url {
                             if ui
-                                .add_sized([68.0, 26.0], subtle_button(p, "Open"))
+                                .add_sized([68.0, 26.0], subtle_button(p, tr("Open")))
                                 .on_hover_text(url)
                                 .clicked()
                             {
@@ -4371,8 +4460,8 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             ui.add_space(68.0);
                         }
                     } else if ui
-                        .add_sized([68.0, 26.0], subtle_button(p, "View"))
-                        .on_hover_text("Read this file in Jigit")
+                        .add_sized([68.0, 26.0], subtle_button(p, tr("View")))
+                        .on_hover_text(tr("Read this file in Jigit"))
                         .clicked()
                     {
                         app.open_repo_file(entry.path.clone());
@@ -4412,7 +4501,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 ui.label(RichText::new(&readme.path).strong().color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(url) = &readme.html_url {
-                        link_button(ui, p, "Open on forge", url);
+                        link_button(ui, p, tr("Open on forge"), url);
                     }
                 });
             });
@@ -4429,7 +4518,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         });
     } else if overview.path.is_empty() {
         card(ui, p, |ui| {
-            ui.label(RichText::new("No README found on this branch.").color(p.muted));
+            ui.label(RichText::new(tr("No README found on this branch.")).color(p.muted));
         });
     }
 }
@@ -4440,8 +4529,8 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     ui.horizontal(|ui| {
         if app.repository_view.release_form.is_none()
             && ui
-                .add_enabled(!busy, subtle_button(p, "New release"))
-                .on_hover_text("Publish a new release on the forge")
+                .add_enabled(!busy, subtle_button(p, tr("New release")))
+                .on_hover_text(tr("Publish a new release on the forge"))
                 .clicked()
         {
             app.open_release_form(None);
@@ -4449,7 +4538,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         if busy {
             ui.spinner();
             ui.label(
-                RichText::new("Applying release change...")
+                RichText::new(tr("Applying release change..."))
                     .small()
                     .color(p.muted),
             );
@@ -4464,7 +4553,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     if let Some(error) = app.repository_view.release_errors.get(key).cloned() {
         status_line(ui, p, &format!("Could not load releases: {error}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.repository_view.release_errors.remove(key);
         }
         return;
@@ -4473,7 +4562,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Loading releases...").color(p.muted));
+                ui.label(RichText::new(tr("Loading releases...")).color(p.muted));
             });
         });
         return;
@@ -4499,8 +4588,10 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     if releases_len == 0 {
         card(ui, p, |ui| {
             ui.label(
-                RichText::new("No releases published yet. Use \"New release\" to publish one.")
-                    .color(p.muted),
+                RichText::new(tr(
+                    "No releases published yet. Use \"New release\" to publish one.",
+                ))
+                .color(p.muted),
             );
         });
         return;
@@ -4534,11 +4625,11 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             .color(p.text),
                     );
                     if release.prerelease {
-                        badge(ui, p, "pre-release", p.gold_soft, p.warning);
+                        badge(ui, p, tr("pre-release"), p.gold_soft, p.warning);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(url) = &release.html_url {
-                            link_button(ui, p, "Open on forge", url);
+                            link_button(ui, p, tr("Open on forge"), url);
                         }
                         if let Some(date) = release.published_at {
                             ui.label(
@@ -4552,26 +4643,26 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                             == Some(release.id.as_str());
                         if confirming {
                             if ui
-                                .add_enabled(!busy, subtle_button(p, "Confirm delete"))
+                                .add_enabled(!busy, subtle_button(p, tr("Confirm delete")))
                                 .clicked()
                             {
                                 app.delete_release(key, &release.id);
                             }
-                            if ui.add(subtle_button(p, "Cancel")).clicked() {
+                            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                                 app.repository_view.release_delete_confirm = None;
                             }
                         } else {
                             if ui
-                                .add_enabled(!busy, subtle_button(p, "Delete"))
-                                .on_hover_text("Delete this release and its assets")
+                                .add_enabled(!busy, subtle_button(p, tr("Delete")))
+                                .on_hover_text(tr("Delete this release and its assets"))
                                 .clicked()
                             {
                                 app.repository_view.release_delete_confirm =
                                     Some(release.id.clone());
                             }
                             if ui
-                                .add_enabled(!busy, subtle_button(p, "Edit"))
-                                .on_hover_text("Edit this release")
+                                .add_enabled(!busy, subtle_button(p, tr("Edit")))
+                                .on_hover_text(tr("Edit this release"))
                                 .clicked()
                             {
                                 app.open_release_form(Some(&release));
@@ -4596,7 +4687,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     );
                 } else {
                     ui.label(
-                        RichText::new("No release notes were provided.")
+                        RichText::new(tr("No release notes were provided."))
                             .small()
                             .color(p.muted),
                     );
@@ -4604,14 +4695,14 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(8.0);
-                ui.label(RichText::new("Assets").small().strong().color(p.muted));
+                ui.label(RichText::new(tr("Assets")).small().strong().color(p.muted));
                 ui.add_space(4.0);
                 if release.assets.is_empty()
                     && release.source_zip.is_none()
                     && release.source_tar.is_none()
                 {
                     ui.label(
-                        RichText::new("No downloadable assets attached to this release.")
+                        RichText::new(tr("No downloadable assets attached to this release."))
                             .small()
                             .color(p.muted),
                     );
@@ -4625,7 +4716,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     };
                     if !asset.download_url.is_empty()
                         && full_row_button(ui, p, &asset.name, &meta, "Download")
-                            .on_hover_text("Download asset into your Downloads folder")
+                            .on_hover_text(tr("Download asset into your Downloads folder"))
                             .clicked()
                     {
                         app.download_release_asset(&asset.download_url, &asset.name, &release.tag);
@@ -4660,25 +4751,32 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     == Some(release.id.as_str());
                 if attaching {
                     ui.horizontal(|ui| {
-                        let label =
-                            ui.label(RichText::new("File path").small().strong().color(p.muted));
+                        let label = ui.label(
+                            RichText::new(tr("File path"))
+                                .small()
+                                .strong()
+                                .color(p.muted),
+                        );
                         ui.add(
                             egui::TextEdit::singleline(&mut app.repository_view.release_asset_path)
-                                .hint_text("/path/to/asset.zip")
+                                .hint_text(tr("/path/to/asset.zip"))
                                 .desired_width(340.0),
                         )
                         .labelled_by(label.id);
-                        if ui.add_enabled(!busy, subtle_button(p, "Upload")).clicked() {
+                        if ui
+                            .add_enabled(!busy, subtle_button(p, tr("Upload")))
+                            .clicked()
+                        {
                             app.upload_release_asset(key, &release.id);
                         }
-                        if ui.add(subtle_button(p, "Cancel")).clicked() {
+                        if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                             app.repository_view.release_asset_target = None;
                             app.repository_view.release_asset_path.clear();
                         }
                     });
                 } else if ui
-                    .add_enabled(!busy, subtle_button(p, "Attach file..."))
-                    .on_hover_text("Upload a local file as a release asset (up to 64 MB)")
+                    .add_enabled(!busy, subtle_button(p, tr("Attach file...")))
+                    .on_hover_text(tr("Upload a local file as a release asset (up to 64 MB)"))
                     .clicked()
                 {
                     app.repository_view.release_asset_target = Some(release.id.clone());
@@ -4709,26 +4807,26 @@ fn release_form_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &s
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            let label = ui.label(RichText::new("Tag").small().strong().color(p.muted));
+            let label = ui.label(RichText::new(tr("Tag")).small().strong().color(p.muted));
             ui.add(
                 egui::TextEdit::singleline(&mut form.tag)
-                    .hint_text("v1.0.0")
+                    .hint_text(tr("v1.0.0"))
                     .desired_width(150.0),
             )
             .labelled_by(label.id);
-            let label = ui.label(RichText::new("Title").small().strong().color(p.muted));
+            let label = ui.label(RichText::new(tr("Title")).small().strong().color(p.muted));
             ui.add(
                 egui::TextEdit::singleline(&mut form.name)
-                    .hint_text("Release title")
+                    .hint_text(tr("Release title"))
                     .desired_width(280.0),
             )
             .labelled_by(label.id);
         });
         ui.add_space(4.0);
-        let label = ui.label(RichText::new("Notes").small().strong().color(p.muted));
+        let label = ui.label(RichText::new(tr("Notes")).small().strong().color(p.muted));
         ui.add(
             egui::TextEdit::multiline(&mut form.body)
-                .hint_text("Markdown release notes...")
+                .hint_text(tr("Markdown release notes..."))
                 .desired_rows(4)
                 .desired_width(f32::INFINITY),
         )
@@ -4736,7 +4834,7 @@ fn release_form_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &s
         ui.add_space(4.0);
         ui.checkbox(
             &mut form.prerelease,
-            RichText::new("Pre-release").color(p.text),
+            RichText::new(tr("Pre-release")).color(p.text),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -4756,7 +4854,7 @@ fn release_form_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &s
             {
                 save = true;
             }
-            if ui.add(subtle_button(p, "Cancel")).clicked() {
+            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                 cancel = true;
             }
         });
@@ -4802,7 +4900,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Loading commits...").color(p.muted));
+                ui.label(RichText::new(tr("Loading commits...")).color(p.muted));
             });
         });
         return;
@@ -4812,14 +4910,14 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     {
         status_line(ui, p, &format!("Could not load commits: {error}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_commit_list();
         }
         return;
     }
     if commit_count == 0 {
         card(ui, p, |ui| {
-            ui.label(RichText::new("No commits found on this branch.").color(p.muted));
+            ui.label(RichText::new(tr("No commits found on this branch.")).color(p.muted));
         });
         return;
     }
@@ -4886,7 +4984,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                 let short: String = commit.sha.chars().take(7).collect();
                                 badge(ui, p, &short, p.canvas, p.muted);
                                 if clickable_name_colored(ui, p, &commit.message, p.text, true)
-                                    .on_hover_text("View commit changes")
+                                    .on_hover_text(tr("View commit changes"))
                                     .clicked()
                                 {
                                     app.open_commit_detail(commit.sha.clone());
@@ -4906,7 +5004,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                     app.open_owner_profile(&account_id, &commit.author);
                                 }
                                 if let Some(date) = commit.date {
-                                    ui.label(RichText::new("·").small().color(p.muted));
+                                    ui.label(RichText::new(tr("·")).small().color(p.muted));
                                     ui.label(
                                         RichText::new(super::relative_time(date))
                                             .small()
@@ -4934,8 +5032,8 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(subtle_button(p, "Full diff"))
-                                .on_hover_text("Open the full commit diff page")
+                                .add(subtle_button(p, tr("Full diff")))
+                                .on_hover_text(tr("Open the full commit diff page"))
                                 .clicked()
                             {
                                 app.open_commit_detail(commit.sha.clone());
@@ -4953,18 +5051,18 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     .small()
                     .color(p.danger),
             );
-            if ui.add(subtle_button(p, "Retry")).clicked() {
+            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                 app.retry_commit_list();
             }
         } else if loading_more {
             ui.spinner();
             ui.label(
-                RichText::new("Loading more commits...")
+                RichText::new(tr("Loading more commits..."))
                     .small()
                     .color(p.muted),
             );
         } else if has_more {
-            if ui.add(subtle_button(p, "Load more commits")).clicked() {
+            if ui.add(subtle_button(p, tr("Load more commits"))).clicked() {
                 app.load_more_commits();
             }
             ui.label(
@@ -5016,11 +5114,16 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let mut retry = false;
     let mut open_owner: Option<String> = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Commit").size(18.0).strong().color(p.text));
+        ui.label(
+            RichText::new(tr("Commit"))
+                .size(18.0)
+                .strong()
+                .color(p.text),
+        );
         badge(ui, p, &short, p.canvas, p.muted);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(url) = &html_url {
-                link_button(ui, p, "Open on forge", url);
+                link_button(ui, p, tr("Open on forge"), url);
             }
         });
     });
@@ -5028,7 +5131,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     if let Some(err) = error {
         status_line(ui, p, &format!("Could not load commit: {err}"), true);
         ui.add_space(8.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             retry = true;
         }
         if retry {
@@ -5047,7 +5150,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Loading commit changes...").color(p.muted));
+                ui.label(RichText::new(tr("Loading commit changes...")).color(p.muted));
             });
         });
         return;
@@ -5132,7 +5235,9 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     if detail.files.is_empty() {
         card(ui, p, |ui| {
-            ui.label(RichText::new("This commit does not list any changed files.").color(p.muted));
+            ui.label(
+                RichText::new(tr("This commit does not list any changed files.")).color(p.muted),
+            );
         });
         return;
     }
@@ -5419,7 +5524,10 @@ fn action_buttons(
         match state {
             ItemState::Closed => {
                 if ui
-                    .add_enabled(!app.repository_view.action_busy, subtle_button(p, "Reopen"))
+                    .add_enabled(
+                        !app.repository_view.action_busy,
+                        subtle_button(p, tr("Reopen")),
+                    )
                     .clicked()
                 {
                     app.set_item_state(account_id, repo, number, is_pull, ItemState::Open);
@@ -5428,7 +5536,10 @@ fn action_buttons(
             ItemState::Merged => {}
             _ => {
                 if ui
-                    .add_enabled(!app.repository_view.action_busy, subtle_button(p, "Close"))
+                    .add_enabled(
+                        !app.repository_view.action_busy,
+                        subtle_button(p, tr("Close")),
+                    )
                     .clicked()
                 {
                     app.set_item_state(account_id, repo, number, is_pull, ItemState::Closed);
@@ -5488,7 +5599,7 @@ fn label_editor(
     let key = repo_items_key(account_id, repo);
     ui.add_space(8.0);
     ui.label(
-        RichText::new("Repository labels")
+        RichText::new(tr("Repository labels"))
             .small()
             .strong()
             .color(p.muted),
@@ -5497,7 +5608,7 @@ fn label_editor(
         Some(labels) => {
             if labels.is_empty() {
                 ui.label(
-                    RichText::new("This repository has no labels.")
+                    RichText::new(tr("This repository has no labels."))
                         .small()
                         .color(p.muted),
                 );
@@ -5536,13 +5647,13 @@ fn label_editor(
                 if ui
                     .add_enabled(
                         !app.repository_view.labels_busy,
-                        primary_button(p, "Save labels"),
+                        primary_button(p, tr("Save labels")),
                     )
                     .clicked()
                 {
                     app.submit_labels(account_id, repo, number, is_pull);
                 }
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     app.repository_view.editing_labels = false;
                 }
             });
@@ -5556,16 +5667,20 @@ fn label_editor(
             {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading labels...").small().color(p.muted));
+                    ui.label(
+                        RichText::new(tr("Loading labels..."))
+                            .small()
+                            .color(p.muted),
+                    );
                 });
             } else if let Some(error) = app.repository_view.label_errors.get(&key).cloned() {
                 status_line(ui, p, &format!("Could not load labels: {error}"), true);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_labels(account_id, repo);
                 }
             } else {
                 ui.label(
-                    RichText::new("No labels loaded yet.")
+                    RichText::new(tr("No labels loaded yet."))
                         .small()
                         .color(p.muted),
                 );
@@ -5585,12 +5700,17 @@ fn assignee_editor(
 ) {
     let key = repo_items_key(account_id, repo);
     ui.add_space(8.0);
-    ui.label(RichText::new("Assignees").small().strong().color(p.muted));
+    ui.label(
+        RichText::new(tr("Assignees"))
+            .small()
+            .strong()
+            .color(p.muted),
+    );
     match app.repository_view.assignees.get(&key).cloned() {
         Some(candidates) => {
             if candidates.is_empty() {
                 ui.label(
-                    RichText::new("No assignable users returned by the forge.")
+                    RichText::new(tr("No assignable users returned by the forge."))
                         .small()
                         .color(p.muted),
                 );
@@ -5624,13 +5744,13 @@ fn assignee_editor(
                 if ui
                     .add_enabled(
                         !app.repository_view.meta_busy,
-                        primary_button(p, "Save assignees"),
+                        primary_button(p, tr("Save assignees")),
                     )
                     .clicked()
                 {
                     app.submit_assignees(account_id, repo, number, is_pull);
                 }
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     app.repository_view.editing_assignees = false;
                 }
             });
@@ -5644,16 +5764,20 @@ fn assignee_editor(
             {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading assignees...").small().color(p.muted));
+                    ui.label(
+                        RichText::new(tr("Loading assignees..."))
+                            .small()
+                            .color(p.muted),
+                    );
                 });
             } else if let Some(error) = app.repository_view.assignee_errors.get(&key).cloned() {
                 status_line(ui, p, &format!("Could not load assignees: {error}"), true);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_assignees(account_id, repo);
                 }
             } else {
                 ui.label(
-                    RichText::new("No assignees loaded yet.")
+                    RichText::new(tr("No assignees loaded yet."))
                         .small()
                         .color(p.muted),
                 );
@@ -5673,12 +5797,17 @@ fn milestone_editor(
 ) {
     let key = repo_items_key(account_id, repo);
     ui.add_space(8.0);
-    ui.label(RichText::new("Milestone").small().strong().color(p.muted));
+    ui.label(
+        RichText::new(tr("Milestone"))
+            .small()
+            .strong()
+            .color(p.muted),
+    );
     match app.repository_view.milestones.get(&key).cloned() {
         Some(milestones) => {
             if milestones.is_empty() {
                 ui.label(
-                    RichText::new("This repository has no open milestones.")
+                    RichText::new(tr("This repository has no open milestones."))
                         .small()
                         .color(p.muted),
                 );
@@ -5723,13 +5852,13 @@ fn milestone_editor(
                 if ui
                     .add_enabled(
                         !app.repository_view.meta_busy,
-                        primary_button(p, "Save milestone"),
+                        primary_button(p, tr("Save milestone")),
                     )
                     .clicked()
                 {
                     app.submit_milestone(account_id, repo, number, is_pull);
                 }
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     app.repository_view.editing_milestone = false;
                 }
             });
@@ -5744,19 +5873,19 @@ fn milestone_editor(
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
-                        RichText::new("Loading milestones...")
+                        RichText::new(tr("Loading milestones..."))
                             .small()
                             .color(p.muted),
                     );
                 });
             } else if let Some(error) = app.repository_view.milestone_errors.get(&key).cloned() {
                 status_line(ui, p, &format!("Could not load milestones: {error}"), true);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_milestones(account_id, repo);
                 }
             } else {
                 ui.label(
-                    RichText::new("No milestones loaded yet.")
+                    RichText::new(tr("No milestones loaded yet."))
                         .small()
                         .color(p.muted),
                 );
@@ -5784,7 +5913,7 @@ fn item_meta_line(
     }
     ui.horizontal(|ui| {
         if !assignees.is_empty() {
-            ui.label(RichText::new("Assigned to").small().color(p.muted));
+            ui.label(RichText::new(tr("Assigned to")).small().color(p.muted));
             for login in assignees {
                 user_label(ui, p, login);
             }
@@ -5810,13 +5939,18 @@ fn edit_form(
     number: u64,
     is_pull: bool,
 ) {
-    let title_label = ui.label(RichText::new("Title").small().strong().color(p.muted));
+    let title_label = ui.label(RichText::new(tr("Title")).small().strong().color(p.muted));
     ui.add(egui::TextEdit::singleline(
         &mut app.repository_view.edit_title,
     ))
     .labelled_by(title_label.id);
     ui.add_space(6.0);
-    let body_label = ui.label(RichText::new("Description").small().strong().color(p.muted));
+    let body_label = ui.label(
+        RichText::new(tr("Description"))
+            .small()
+            .strong()
+            .color(p.muted),
+    );
     ui.add(egui::TextEdit::multiline(&mut app.repository_view.edit_body).desired_rows(5))
         .labelled_by(body_label.id);
     ui.add_space(6.0);
@@ -5824,12 +5958,12 @@ fn edit_form(
         !app.repository_view.edit_title.trim().is_empty() && !app.repository_view.action_busy;
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(can_save, primary_button(p, "Save changes"))
+            .add_enabled(can_save, primary_button(p, tr("Save changes")))
             .clicked()
         {
             app.submit_edit(account_id, repo, number, is_pull);
         }
-        if ui.add(subtle_button(p, "Cancel")).clicked() {
+        if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
             app.repository_view.editing = false;
         }
     });
@@ -5842,7 +5976,7 @@ fn body_view(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, body: Option<&s
             super::markdown::render_markdown(app, ui, p, body);
         }
         None => {
-            ui.label(RichText::new("No description provided.").color(p.muted));
+            ui.label(RichText::new(tr("No description provided.")).color(p.muted));
         }
     }
 }
@@ -5867,7 +6001,7 @@ fn comment_section(
     match app.repository_view.comments.get(&key).cloned() {
         Some(comments) => {
             if comments.is_empty() {
-                ui.label(RichText::new("No comments yet.").small().color(p.muted));
+                ui.label(RichText::new(tr("No comments yet.")).small().color(p.muted));
             }
             let forge = app.forge_for(account_id);
             for comment in &comments {
@@ -5915,11 +6049,15 @@ fn comment_section(
             {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading comments...").small().color(p.muted));
+                    ui.label(
+                        RichText::new(tr("Loading comments..."))
+                            .small()
+                            .color(p.muted),
+                    );
                 });
             } else if let Some(error) = app.repository_view.comment_errors.get(&key).cloned() {
                 status_line(ui, p, &format!("Could not load comments: {error}"), true);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_comments(account_id, repo, number);
                 }
             }
@@ -5927,7 +6065,7 @@ fn comment_section(
     }
     ui.add_space(8.0);
     let draft_label = ui.label(
-        RichText::new("Add a comment")
+        RichText::new(tr("Add a comment"))
             .small()
             .strong()
             .color(p.muted),
@@ -5935,14 +6073,14 @@ fn comment_section(
     ui.add(
         egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
             .desired_rows(3)
-            .hint_text("Write a comment..."),
+            .hint_text(tr("Write a comment...")),
     )
     .labelled_by(draft_label.id);
     ui.add_space(4.0);
     let can_send = !app.repository_view.comment_draft.trim().is_empty()
         && !app.repository_view.comment_pending;
     if ui
-        .add_enabled(can_send, subtle_button(p, "Comment"))
+        .add_enabled(can_send, subtle_button(p, tr("Comment")))
         .clicked()
     {
         app.submit_comment(account_id, repo, number);
@@ -5952,15 +6090,15 @@ fn comment_section(
 fn review_badge(ui: &mut egui::Ui, p: &Palette, state: &str) {
     let upper = state.to_ascii_uppercase();
     if upper.contains("APPROV") {
-        badge(ui, p, "approved", p.success_soft, p.success);
+        badge(ui, p, tr("approved"), p.success_soft, p.success);
     } else if upper.contains("CHANGE") {
-        badge(ui, p, "changes requested", p.danger_soft, p.danger);
+        badge(ui, p, tr("changes requested"), p.danger_soft, p.danger);
     } else if upper.contains("COMMENT") {
-        badge(ui, p, "commented", p.canvas, p.muted);
+        badge(ui, p, tr("commented"), p.canvas, p.muted);
     } else if upper.contains("DISMISS") {
-        badge(ui, p, "dismissed", p.canvas, p.muted);
+        badge(ui, p, tr("dismissed"), p.canvas, p.muted);
     } else if upper.contains("PENDING") {
-        badge(ui, p, "pending", p.gold_soft, p.warning);
+        badge(ui, p, tr("pending"), p.gold_soft, p.warning);
     } else {
         badge(ui, p, &state.to_ascii_lowercase(), p.canvas, p.muted);
     }
@@ -5986,7 +6124,7 @@ fn review_section(
     match app.repository_view.reviews.get(&key).cloned() {
         Some(reviews) => {
             if reviews.is_empty() {
-                ui.label(RichText::new("No reviews yet.").small().color(p.muted));
+                ui.label(RichText::new(tr("No reviews yet.")).small().color(p.muted));
             }
             for review in &reviews {
                 ui.add_space(6.0);
@@ -6020,11 +6158,15 @@ fn review_section(
             {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading reviews...").small().color(p.muted));
+                    ui.label(
+                        RichText::new(tr("Loading reviews..."))
+                            .small()
+                            .color(p.muted),
+                    );
                 });
             } else if let Some(error) = app.repository_view.review_errors.get(&key).cloned() {
                 status_line(ui, p, &format!("Could not load reviews: {error}"), true);
-                if ui.add(subtle_button(p, "Retry")).clicked() {
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
                     app.retry_reviews(account_id, repo, number);
                 }
             }
@@ -6032,7 +6174,7 @@ fn review_section(
     }
     ui.add_space(8.0);
     if app.repository_view.review_open {
-        ui.label(RichText::new("Verdict").small().strong().color(p.muted));
+        ui.label(RichText::new(tr("Verdict")).small().strong().color(p.muted));
         ui.horizontal(|ui| {
             for event in [
                 ReviewEvent::Comment,
@@ -6060,16 +6202,16 @@ fn review_section(
             }
         });
         ui.add_space(6.0);
-        let summary_label = ui.label(RichText::new("Summary").small().strong().color(p.muted));
+        let summary_label = ui.label(RichText::new(tr("Summary")).small().strong().color(p.muted));
         ui.add(
             egui::TextEdit::multiline(&mut app.repository_view.review_body)
                 .desired_rows(3)
-                .hint_text("Leave a review summary..."),
+                .hint_text(tr("Leave a review summary...")),
         )
         .labelled_by(summary_label.id);
         ui.add_space(8.0);
         ui.label(
-            RichText::new("Inline comments (optional)")
+            RichText::new(tr("Inline comments (optional)"))
                 .small()
                 .strong()
                 .color(p.muted),
@@ -6088,7 +6230,7 @@ fn review_section(
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(RichText::new("Remove").small().color(p.danger))
+                            .button(RichText::new(tr("Remove")).small().color(p.danger))
                             .clicked()
                         {
                             remove_index = Some(index);
@@ -6102,29 +6244,29 @@ fn review_section(
         }
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                let path_label = ui.label(RichText::new("File path").small().color(p.muted));
+                let path_label = ui.label(RichText::new(tr("File path")).small().color(p.muted));
                 ui.add(
                     egui::TextEdit::singleline(&mut app.repository_view.review_path)
-                        .hint_text("src/main.rs")
+                        .hint_text(tr("src/main.rs"))
                         .desired_width(190.0),
                 )
                 .labelled_by(path_label.id);
             });
             ui.add_space(6.0);
             ui.vertical(|ui| {
-                let line_label = ui.label(RichText::new("Line").small().color(p.muted));
+                let line_label = ui.label(RichText::new(tr("Line")).small().color(p.muted));
                 ui.add(
                     egui::TextEdit::singleline(&mut app.repository_view.review_line)
-                        .hint_text("42")
+                        .hint_text(tr("42"))
                         .desired_width(55.0),
                 )
                 .labelled_by(line_label.id);
             });
         });
-        let comment_label = ui.label(RichText::new("Comment").small().color(p.muted));
+        let comment_label = ui.label(RichText::new(tr("Comment")).small().color(p.muted));
         ui.add(
             egui::TextEdit::singleline(&mut app.repository_view.review_comment_body)
-                .hint_text("Comment on this line..."),
+                .hint_text(tr("Comment on this line...")),
         )
         .labelled_by(comment_label.id);
         let can_add = !app.repository_view.review_path.trim().is_empty()
@@ -6136,7 +6278,7 @@ fn review_section(
                 .is_ok_and(|line| line > 0)
             && !app.repository_view.review_comment_body.trim().is_empty();
         if ui
-            .add_enabled(can_add, subtle_button(p, "Add inline comment"))
+            .add_enabled(can_add, subtle_button(p, tr("Add inline comment")))
             .clicked()
         {
             app.add_inline_comment();
@@ -6148,16 +6290,16 @@ fn review_section(
                 || !app.repository_view.review_comments.is_empty());
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(can_submit, primary_button(p, "Submit review"))
+                .add_enabled(can_submit, primary_button(p, tr("Submit review")))
                 .clicked()
             {
                 app.submit_review(account_id, repo, number);
             }
-            if ui.add(subtle_button(p, "Cancel")).clicked() {
+            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                 app.repository_view.reset_review_composer();
             }
         });
-    } else if ui.add(subtle_button(p, "Write a review...")).clicked() {
+    } else if ui.add(subtle_button(p, tr("Write a review..."))).clicked() {
         app.repository_view.review_open = true;
     }
 }
@@ -6235,7 +6377,7 @@ fn filter_bar(
         let _ = search;
         egui::ComboBox::new(
             format!("{id_prefix}_status_filter"),
-            RichText::new("Status").small().color(p.muted),
+            RichText::new(tr("Status")).small().color(p.muted),
         )
         .selected_text(filters.status.label())
         .show_ui(ui, |ui| {
@@ -6255,7 +6397,7 @@ fn filter_bar(
         let label_text = filters.label.as_deref().unwrap_or("All labels");
         egui::ComboBox::new(
             format!("{id_prefix}_label_filter"),
-            RichText::new("Label").small().color(p.muted),
+            RichText::new(tr("Label")).small().color(p.muted),
         )
         .selected_text(label_text)
         .show_ui(ui, |ui| {
@@ -6266,7 +6408,7 @@ fn filter_bar(
         });
         egui::ComboBox::new(
             format!("{id_prefix}_sort"),
-            RichText::new("Sort").small().color(p.muted),
+            RichText::new(tr("Sort")).small().color(p.muted),
         )
         .selected_text(filters.sort.label())
         .show_ui(ui, |ui| {
@@ -6274,7 +6416,7 @@ fn filter_bar(
                 ui.selectable_value(&mut filters.sort, sort, sort.label());
             }
         });
-        if filters.is_active() && ui.add(subtle_button(p, "Clear filters")).clicked() {
+        if filters.is_active() && ui.add(subtle_button(p, tr("Clear filters"))).clicked() {
             *filters = ItemFilters::default();
         }
     });
@@ -6300,7 +6442,7 @@ fn item_author_row(
         app.open_owner_profile(account_id, author);
     }
     if let Some(created) = created_at {
-        ui.label(RichText::new("·").small().color(p.muted));
+        ui.label(RichText::new(tr("·")).small().color(p.muted));
         ui.label(
             RichText::new(super::relative_time(created))
                 .small()
@@ -6323,12 +6465,12 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
             card(ui, p, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading issues...").color(p.muted));
+                    ui.label(RichText::new(tr("Loading issues...")).color(p.muted));
                 });
             });
         } else {
             card(ui, p, |ui| {
-                ui.label(RichText::new("No issues in this repository yet.").color(p.muted));
+                ui.label(RichText::new(tr("No issues in this repository yet.")).color(p.muted));
             });
         }
         return;
@@ -6410,14 +6552,14 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
         );
         if loading_more {
             ui.spinner();
-            ui.label(RichText::new("Loading more...").small().color(p.muted));
+            ui.label(RichText::new(tr("Loading more...")).small().color(p.muted));
         }
     });
     ui.add_space(6.0);
     if filtered.is_empty() {
         card(ui, p, |ui| {
             ui.label(
-                RichText::new("No issues match the current search and filters.").color(p.muted),
+                RichText::new(tr("No issues match the current search and filters.")).color(p.muted),
             );
         });
     } else {
@@ -6451,7 +6593,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
                         p.text,
                         true,
                     )
-                    .on_hover_text("Open issue")
+                    .on_hover_text(tr("Open issue"))
                     .clicked()
                     {
                         app.repository_view.selected_item = Some(issue.id.clone());
@@ -6502,7 +6644,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
 fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, "Open on forge", &issue.html_url);
+            link_button(ui, p, tr("Open on forge"), &issue.html_url);
         });
     });
     ui.add_space(4.0);
@@ -6529,7 +6671,7 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
                 28.0,
             );
             ui.add_space(2.0);
-            ui.label(RichText::new("opened by").small().color(p.muted));
+            ui.label(RichText::new(tr("opened by")).small().color(p.muted));
             if clickable_name(ui, p, &format!("@{}", issue.author), true)
                 .on_hover_text(format!("View {}'s profile", issue.author))
                 .clicked()
@@ -6663,12 +6805,14 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
             card(ui, p, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading pull requests...").color(p.muted));
+                    ui.label(RichText::new(tr("Loading pull requests...")).color(p.muted));
                 });
             });
         } else {
             card(ui, p, |ui| {
-                ui.label(RichText::new("No pull requests in this repository yet.").color(p.muted));
+                ui.label(
+                    RichText::new(tr("No pull requests in this repository yet.")).color(p.muted),
+                );
             });
         }
         return;
@@ -6751,14 +6895,14 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
         );
         if loading_more {
             ui.spinner();
-            ui.label(RichText::new("Loading more...").small().color(p.muted));
+            ui.label(RichText::new(tr("Loading more...")).small().color(p.muted));
         }
     });
     ui.add_space(6.0);
     if filtered.is_empty() {
         card(ui, p, |ui| {
             ui.label(
-                RichText::new("No pull requests match the current search and filters.")
+                RichText::new(tr("No pull requests match the current search and filters."))
                     .color(p.muted),
             );
         });
@@ -6793,7 +6937,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
                         p.text,
                         true,
                     )
-                    .on_hover_text("Open pull request")
+                    .on_hover_text(tr("Open pull request"))
                     .clicked()
                     {
                         app.repository_view.selected_item = Some(pull.id.clone());
@@ -6865,7 +7009,7 @@ fn more_items_footer(
             true,
         );
         ui.add_space(4.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             retry = true;
         }
     } else if loading_more || has_more.is_some() {
@@ -6884,7 +7028,7 @@ fn more_items_footer(
 fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &PullRequest) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, "Open on forge", &pull.html_url);
+            link_button(ui, p, tr("Open on forge"), &pull.html_url);
         });
     });
     ui.add_space(4.0);
@@ -6911,7 +7055,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 28.0,
             );
             ui.add_space(2.0);
-            ui.label(RichText::new("opened by").small().color(p.muted));
+            ui.label(RichText::new(tr("opened by")).small().color(p.muted));
             if clickable_name(ui, p, &format!("@{}", pull.author), true)
                 .on_hover_text(format!("View {}'s profile", pull.author))
                 .clicked()
@@ -6999,7 +7143,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             ui.add_space(8.0);
             if app.repository_view.merge_open {
                 ui.label(
-                    RichText::new("Merge method")
+                    RichText::new(tr("Merge method"))
                         .small()
                         .strong()
                         .color(p.muted),
@@ -7035,20 +7179,20 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     if ui
                         .add_enabled(
                             !app.repository_view.action_busy,
-                            primary_button(p, "Confirm merge"),
+                            primary_button(p, tr("Confirm merge")),
                         )
                         .clicked()
                     {
                         app.submit_merge(&pull.account_id, &pull.repo_full_name, pull.number);
                     }
-                    if ui.add(subtle_button(p, "Cancel")).clicked() {
+                    if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                         app.repository_view.merge_open = false;
                     }
                 });
             } else if ui
                 .add_enabled(
                     !app.repository_view.action_busy,
-                    subtle_button(p, "Merge pull request..."),
+                    subtle_button(p, tr("Merge pull request...")),
                 )
                 .clicked()
             {
@@ -7097,6 +7241,15 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 } else {
                     body_view(app, ui, p, pull.body.as_deref());
                 }
+                app.ensure_pull_checks(&pull.account_id, &pull.repo_full_name, pull.number);
+                pull_checks_section(
+                    app,
+                    ui,
+                    p,
+                    &pull.account_id,
+                    &pull.repo_full_name,
+                    pull.number,
+                );
                 app.ensure_timeline(&pull.account_id, &pull.repo_full_name, pull.number);
                 timeline_section(
                     app,
@@ -7124,9 +7277,9 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 );
                 ui.add_space(12.0);
                 if pull.state == ItemState::Merged {
-                    ui.label(RichText::new("Merged").small().color(p.muted));
+                    ui.label(RichText::new(tr("Merged")).small().color(p.muted));
                 } else if pull.state == ItemState::Draft {
-                    ui.label(RichText::new("Draft").small().color(p.muted));
+                    ui.label(RichText::new(tr("Draft")).small().color(p.muted));
                 }
             }
             PullDetailTab::Files => {
@@ -7155,6 +7308,87 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
     });
 }
 
+fn pull_checks_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let key = comments_key(account_id, repo, number);
+    if app
+        .repository_view
+        .pull_checks_loading
+        .iter()
+        .any(|id| id == &key)
+    {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(tr("Loading checks..."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        return;
+    }
+    if let Some(error) = app.repository_view.pull_checks_errors.get(&key).cloned() {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(format!("Checks unavailable: {error}"))
+                .small()
+                .color(p.muted),
+        );
+        return;
+    }
+    let Some(checks) = app.repository_view.pull_checks.get(&key).cloned() else {
+        return;
+    };
+    if checks.is_empty() {
+        return;
+    }
+    let passed = checks
+        .iter()
+        .filter(|check| check.state == "success")
+        .count();
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!("Checks · {passed}/{} passing", checks.len()))
+            .small()
+            .strong()
+            .color(p.muted),
+    );
+    ui.add_space(2.0);
+    for check in &checks {
+        let (bg, fg) = match check.state.as_str() {
+            "success" => (p.success_soft, p.success),
+            "failure" => (p.danger_soft, p.danger),
+            "pending" => (p.gold_soft, p.warning),
+            "cancelled" => (p.canvas, p.muted),
+            _ => (p.brand_soft, p.brand_strong),
+        };
+        ui.horizontal_wrapped(|ui| {
+            badge(ui, p, &check.state, bg, fg);
+            ui.label(RichText::new(&check.name).strong().color(p.text));
+            if !check.description.is_empty() {
+                ui.label(RichText::new(&check.description).small().color(p.muted));
+            }
+            if let Some(url) = &check.url
+                && ui
+                    .add(subtle_button(p, tr("Details")))
+                    .on_hover_text(url)
+                    .clicked()
+            {
+                let _ = open::that(url);
+            }
+        });
+    }
+}
+
 fn timeline_section(
     app: &mut JigitApp,
     ui: &mut egui::Ui,
@@ -7173,7 +7407,11 @@ fn timeline_section(
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Loading activity...").small().color(p.muted));
+            ui.label(
+                RichText::new(tr("Loading activity..."))
+                    .small()
+                    .color(p.muted),
+            );
         });
         return;
     }
@@ -7195,7 +7433,12 @@ fn timeline_section(
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
-    ui.label(RichText::new("Activity").small().strong().color(p.muted));
+    ui.label(
+        RichText::new(tr("Activity"))
+            .small()
+            .strong()
+            .color(p.muted),
+    );
     ui.add_space(2.0);
     let forge = app.forge_for(account_id);
     for event in &events {
@@ -7245,7 +7488,7 @@ fn pull_files_section(
             true,
         );
         ui.add_space(6.0);
-        ui.add(subtle_button(p, "Retry")).clicked()
+        ui.add(subtle_button(p, tr("Retry"))).clicked()
     } else {
         false
     };
@@ -7262,7 +7505,7 @@ fn pull_files_section(
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                RichText::new("Loading changed files...")
+                RichText::new(tr("Loading changed files..."))
                     .small()
                     .color(p.muted),
             );
@@ -7274,7 +7517,7 @@ fn pull_files_section(
     };
     if files.is_empty() {
         ui.label(
-            RichText::new("No changed files are available for this pull request.")
+            RichText::new(tr("No changed files are available for this pull request."))
                 .small()
                 .color(p.muted),
         );
@@ -7295,6 +7538,24 @@ fn pull_files_section(
         .color(p.muted),
     );
     ui.add_space(6.0);
+    let pending_total = app.repository_view.review_comments.len();
+    if pending_total > 0 {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                let label = if pending_total == 1 {
+                    "1 inline comment pending in the review composer.".to_owned()
+                } else {
+                    format!("{pending_total} inline comments pending in the review composer.")
+                };
+                ui.label(RichText::new(label).small().color(p.text));
+                if ui.add(subtle_button(p, tr("Review & submit"))).clicked() {
+                    app.repository_view.pull_detail_tab = PullDetailTab::Overview;
+                    app.repository_view.review_open = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
     for (index, file) in files.iter().enumerate() {
         if index > 0 {
             ui.add_space(10.0);
@@ -7328,10 +7589,116 @@ fn pull_files_section(
             diff_view(ui, p, patch, index);
         } else {
             ui.label(
-                RichText::new("Diff preview is not available for this file.")
+                RichText::new(tr("Diff preview is not available for this file."))
                     .small()
                     .color(p.muted),
             );
+        }
+        let pending: Vec<(usize, ReviewCommentInput)> = app
+            .repository_view
+            .review_comments
+            .iter()
+            .cloned()
+            .enumerate()
+            .filter(|(_, comment)| comment.path == file.path)
+            .collect();
+        if !pending.is_empty() {
+            ui.add_space(4.0);
+            for (comment_index, comment) in pending.into_iter().rev() {
+                ui.horizontal_wrapped(|ui| {
+                    badge(
+                        ui,
+                        p,
+                        &format!("line {}", comment.line),
+                        p.brand_soft,
+                        p.brand_strong,
+                    );
+                    ui.label(RichText::new(&comment.body).small().color(p.text));
+                    if ui.add(subtle_button(p, tr("Remove"))).clicked() {
+                        app.repository_view.review_comments.remove(comment_index);
+                    }
+                });
+            }
+        }
+        let editing_this = app
+            .repository_view
+            .inline_review_form
+            .as_ref()
+            .is_some_and(|form| form.path == file.path);
+        if editing_this {
+            let mut form = app
+                .repository_view
+                .inline_review_form
+                .clone()
+                .unwrap_or_default();
+            let mut submit = false;
+            let mut cancel = false;
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(RichText::new(tr("Line")).small().strong().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.line)
+                        .desired_width(56.0)
+                        .hint_text(tr("42")),
+                )
+                .labelled_by(label.id);
+                let label = ui.label(RichText::new(tr("Comment")).small().strong().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.body)
+                        .hint_text(tr("Leave a review comment for this line"))
+                        .desired_width(360.0),
+                )
+                .labelled_by(label.id);
+                if ui.add(subtle_button(p, tr("Add to review"))).clicked() {
+                    submit = true;
+                }
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                    cancel = true;
+                }
+            });
+            if cancel {
+                app.repository_view.inline_review_form = None;
+            } else if submit {
+                let line = form
+                    .line
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|line| *line > 0);
+                let body = form.body.trim().to_owned();
+                if let Some(line) = line
+                    && !body.is_empty()
+                {
+                    app.repository_view
+                        .review_comments
+                        .push(ReviewCommentInput {
+                            path: file.path.clone(),
+                            line,
+                            body,
+                        });
+                    app.repository_view.review_open = true;
+                    app.repository_view.inline_review_form = None;
+                    app.set_status(
+                        "Inline comment added. Submit it from the review composer.",
+                        false,
+                    );
+                } else {
+                    app.set_status("Enter a line number and comment text.", true);
+                    app.repository_view.inline_review_form = Some(form);
+                }
+            } else {
+                app.repository_view.inline_review_form = Some(form);
+            }
+        } else if ui
+            .add(subtle_button(p, tr("Comment on line...")))
+            .on_hover_text(tr("Add an inline review comment to this file"))
+            .clicked()
+        {
+            app.repository_view.inline_review_form = Some(InlineReviewForm {
+                path: file.path.clone(),
+                line: "1".into(),
+                body: String::new(),
+            });
         }
     }
 }
@@ -7353,7 +7720,7 @@ fn pull_commits_section(
             true,
         );
         ui.add_space(6.0);
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.repository_view.pull_commits_errors.remove(&key);
         }
         return;
@@ -7366,7 +7733,11 @@ fn pull_commits_section(
     {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Loading commits...").small().color(p.muted));
+            ui.label(
+                RichText::new(tr("Loading commits..."))
+                    .small()
+                    .color(p.muted),
+            );
         });
         return;
     }
@@ -7375,7 +7746,7 @@ fn pull_commits_section(
     };
     if commits.is_empty() {
         ui.label(
-            RichText::new("No commits are available for this pull request.")
+            RichText::new(tr("No commits are available for this pull request."))
                 .small()
                 .color(p.muted),
         );
@@ -7398,13 +7769,13 @@ fn pull_commits_section(
             );
             let short: String = commit.sha.chars().take(7).collect();
             if clickable_name(ui, p, &short, true)
-                .on_hover_text("Open commit details")
+                .on_hover_text(tr("Open commit details"))
                 .clicked()
             {
                 app.open_commit_detail(commit.sha.clone());
             }
             if clickable_name(ui, p, &commit.message, false)
-                .on_hover_text("Open commit details")
+                .on_hover_text(tr("Open commit details"))
                 .clicked()
             {
                 app.open_commit_detail(commit.sha.clone());

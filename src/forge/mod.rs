@@ -7,12 +7,13 @@
 
 pub mod codeberg;
 pub mod github;
+pub mod gitlab;
 
 use crate::model::{
-    Account, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind, Issue, ItemPage,
-    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile,
-    PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, Review,
-    ReviewCommentInput, ReviewEvent, TimelineEvent, UserOverview,
+    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind,
+    Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
+    Notification, OwnerProfile, PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview,
+    RepoRelease, Review, ReviewCommentInput, ReviewEvent, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -489,6 +490,18 @@ pub trait ForgeAdapter: Send + Sync {
         ))
     }
 
+    /// CI checks / commit statuses for the head of a pull request.
+    async fn pull_request_checks(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// Activity timeline for an issue or pull request.
     async fn issue_timeline(
         &self,
@@ -682,7 +695,8 @@ impl ForgeRegistry {
         };
         registry.register(github::GithubAdapter::with_cache(cache.clone()));
         registry.register(codeberg::CodebergAdapter::with_cache(cache.clone()));
-        registry.register(codeberg::CodebergAdapter::gitea_with_cache(cache));
+        registry.register(codeberg::CodebergAdapter::gitea_with_cache(cache.clone()));
+        registry.register(gitlab::GitlabAdapter::with_cache(cache));
         registry
     }
 
@@ -1332,11 +1346,14 @@ mod tests {
     #[test]
     fn registry_has_github_and_codeberg() {
         let registry = ForgeRegistry::with_defaults();
-        assert_eq!(registry.kinds(), vec!["codeberg", "gitea", "github"]);
+        assert_eq!(
+            registry.kinds(),
+            vec!["codeberg", "gitea", "github", "gitlab"]
+        );
         assert!(registry.get(&ForgeKind::GITHUB.into()).is_some());
         assert!(registry.get(&ForgeKind::CODEBERG.into()).is_some());
         assert!(registry.get(&ForgeKind::GITEA.into()).is_some());
-        assert!(registry.get(&"gitlab".into()).is_none());
+        assert!(registry.get(&ForgeKind::GITLAB.into()).is_some());
         let limited = ForgeRegistry::with_cache_limits(0, 0);
         assert!(limited.get(&ForgeKind::GITHUB.into()).is_some());
     }

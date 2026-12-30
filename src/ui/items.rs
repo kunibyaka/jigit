@@ -4,6 +4,7 @@ use super::JigitApp;
 use super::repository::RepositoryTab;
 use super::widgets::{badge, card, clickable_name, link_button, state_badge, status_line};
 use crate::demo;
+use crate::i18n::tr;
 use crate::model::ItemState;
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, repo_items_key};
@@ -111,7 +112,7 @@ fn tracked_header(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, title: &st
         ui.label(RichText::new(title).heading().color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add(primary_button(p, "Track repositories"))
+                .add(primary_button(p, tr("Track repositories")))
                 .on_hover_text(
                     "Pick repositories whose issues and pull requests should appear here",
                 )
@@ -156,7 +157,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             };
             ui.label(RichText::new(message).color(p.muted));
             ui.add_space(8.0);
-            if ui.add(subtle_button(p, "Go to Repositories")).clicked() {
+            if ui.add(subtle_button(p, tr("Go to Repositories"))).clicked() {
                 app.set_view(super::View::Repositories);
             }
         });
@@ -238,7 +239,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             status_line(ui, p, &format!("Could not load items: {error}"), true);
             ui.add_space(6.0);
         }
-        if ui.add(subtle_button(p, "Retry")).clicked() {
+        if ui.add(subtle_button(p, tr("Retry"))).clicked() {
             app.retry_tracked_items();
         }
         ui.add_space(8.0);
@@ -277,7 +278,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             ui.horizontal(|ui| {
                 state_badge(ui, p, row.state);
                 if clickable_name(ui, p, &format!("#{} {}", row.number, row.title), true)
-                    .on_hover_text("Open in repository")
+                    .on_hover_text(tr("Open in repository"))
                     .clicked()
                 {
                     app.open_repository_at(
@@ -294,7 +295,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&row.repo).small().color(p.muted));
-                ui.label(RichText::new("·").small().color(p.muted));
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
                 ui.label(
                     RichText::new(format!("@{}", row.author))
                         .small()
@@ -318,7 +319,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                     badge(ui, p, label, p.canvas, p.muted);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    link_button(ui, p, "Open on forge", &row.html_url);
+                    link_button(ui, p, tr("Open on forge"), &row.html_url);
                 });
             });
         }

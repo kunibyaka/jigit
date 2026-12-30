@@ -6,6 +6,7 @@
 //! regular rich-text document instead of separating every token into widgets.
 
 use super::JigitApp;
+use crate::i18n::tr;
 use crate::model::ForgeKind;
 use crate::theme::Palette;
 use egui::text::{LayoutJob, TextFormat};
@@ -1266,7 +1267,7 @@ fn render_table_grid(
                                     true,
                                 );
                             } else {
-                                ui.label(" ");
+                                ui.label(tr(" "));
                             }
                         },
                     );

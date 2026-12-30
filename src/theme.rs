@@ -258,6 +258,11 @@ pub const fn hex(rgb: u32) -> Color32 {
 
 /// Install Fjord visuals for both egui themes and activate `mode`.
 pub fn install(ctx: &egui::Context, mode: ThemeMode) {
+    // egui's default wheel notch scrolls 40 pt, which feels sluggish on
+    // desktop compared with native toolkits; speed it up moderately.
+    ctx.options_mut(|options| {
+        options.input_options.line_scroll_speed = 64.0;
+    });
     for egui_theme in [egui::Theme::Light, egui::Theme::Dark] {
         let theme = if egui_theme == mode.egui_theme() {
             mode

@@ -2,6 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{badge, card, section_title, status_line};
+use crate::i18n::{self, Language, tr};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Palette, ThemeMode, primary_button, subtle_button};
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
@@ -25,11 +26,13 @@ impl JigitApp {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new("Settings").heading().color(p.text));
-    ui.label(RichText::new("Appearance and interface preferences for this device.").color(p.muted));
+    ui.label(RichText::new(tr("Settings")).heading().color(p.text));
+    ui.label(
+        RichText::new(tr("Appearance and interface preferences for this device.")).color(p.muted),
+    );
     ui.add_space(16.0);
 
-    section_title(ui, p, "Theme", Some("pick a color theme for Jigit"));
+    section_title(ui, p, tr("Theme"), Some("pick a color theme for Jigit"));
     ui.add_space(8.0);
 
     let gap = 14.0;
@@ -83,10 +86,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    badge(ui, p, "open", p.success_soft, p.success);
-                    badge(ui, p, "merged", p.brand_soft, p.brand_strong);
-                    badge(ui, p, "closed", p.danger_soft, p.danger);
-                    badge(ui, p, "warning", p.gold_soft, p.warning);
+                    badge(ui, p, tr("open"), p.success_soft, p.success);
+                    badge(ui, p, tr("merged"), p.brand_soft, p.brand_strong);
+                    badge(ui, p, tr("closed"), p.danger_soft, p.danger);
+                    badge(ui, p, tr("warning"), p.gold_soft, p.warning);
                 });
             });
         });
@@ -102,9 +105,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let _ = ui.add(primary_button(p, "Primary action"));
-            let _ = ui.add(subtle_button(p, "Secondary"));
-            ui.label(RichText::new("Muted hint text").small().color(p.muted));
+            let _ = ui.add(primary_button(p, tr("Primary action")));
+            let _ = ui.add(subtle_button(p, tr("Secondary")));
+            ui.label(RichText::new(tr("Muted hint text")).small().color(p.muted));
         });
     });
     ui.add_space(18.0);
@@ -121,7 +124,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         let mut changed = false;
         let mut limits_changed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Auto-refresh interval").color(p.text));
+            ui.label(RichText::new(tr("Auto-refresh interval")).color(p.text));
             let mut secs = app.config.auto_refresh_secs;
             if ui
                 .add(
@@ -129,33 +132,37 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         .range(30..=3600)
                         .suffix(" s"),
                 )
-                .on_hover_text("How often connected accounts refresh in the background")
+                .on_hover_text(tr("How often connected accounts refresh in the background"))
                 .changed()
             {
                 app.config.auto_refresh_secs = secs.clamp(30, 3600);
                 changed = true;
             }
-            ui.label(RichText::new("minimum 30 seconds").small().color(p.muted));
+            ui.label(
+                RichText::new(tr("minimum 30 seconds"))
+                    .small()
+                    .color(p.muted),
+            );
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("HTTP cache pages").color(p.text));
+            ui.label(RichText::new(tr("HTTP cache pages")).color(p.text));
             let mut entries = app.config.cache_max_entries;
             if ui
                 .add(egui::DragValue::new(&mut entries).range(0..=4096))
-                .on_hover_text("Maximum cached API responses; 0 disables the cache")
+                .on_hover_text(tr("Maximum cached API responses; 0 disables the cache"))
                 .changed()
             {
                 app.config.cache_max_entries = entries.min(4096);
                 changed = true;
                 limits_changed = true;
             }
-            ui.label(RichText::new("·").small().color(p.muted));
-            ui.label(RichText::new("Cache size (MiB)").color(p.text));
+            ui.label(RichText::new(tr("·")).small().color(p.muted));
+            ui.label(RichText::new(tr("Cache size (MiB)")).color(p.text));
             let mut megabytes = app.config.cache_max_mb;
             if ui
                 .add(egui::DragValue::new(&mut megabytes).range(0..=128))
-                .on_hover_text("Maximum memory used by cached API response bodies")
+                .on_hover_text(tr("Maximum memory used by cached API response bodies"))
                 .changed()
             {
                 app.config.cache_max_mb = megabytes.min(128);
@@ -165,23 +172,25 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Image cache entries").color(p.text));
+            ui.label(RichText::new(tr("Image cache entries")).color(p.text));
             let mut image_entries = app.config.image_cache_entries;
             if ui
                 .add(egui::DragValue::new(&mut image_entries).range(8..=256))
-                .on_hover_text("Decoded avatar and Markdown image textures kept in memory")
+                .on_hover_text(tr(
+                    "Decoded avatar and Markdown image textures kept in memory",
+                ))
                 .changed()
             {
                 app.config.image_cache_entries = image_entries.clamp(8, 256);
                 changed = true;
                 limits_changed = true;
             }
-            ui.label(RichText::new("·").small().color(p.muted));
-            ui.label(RichText::new("Image cache size (MiB)").color(p.text));
+            ui.label(RichText::new(tr("·")).small().color(p.muted));
+            ui.label(RichText::new(tr("Image cache size (MiB)")).color(p.text));
             let mut image_mb = app.config.image_cache_mb;
             if ui
                 .add(egui::DragValue::new(&mut image_mb).range(1..=64))
-                .on_hover_text("Maximum texture memory for cached images")
+                .on_hover_text(tr("Maximum texture memory for cached images"))
                 .changed()
             {
                 app.config.image_cache_mb = image_mb.clamp(1, 64);
@@ -189,19 +198,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 limits_changed = true;
             }
             ui.label(
-                RichText::new("visible images are never evicted mid-frame")
+                RichText::new(tr("visible images are never evicted mid-frame"))
                     .small()
                     .color(p.muted),
             );
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let label = ui.label(RichText::new("Proxy URL").color(p.text));
+            let label = ui.label(RichText::new(tr("Proxy URL")).color(p.text));
             let mut proxy = app.config.proxy.clone();
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut proxy)
-                        .hint_text("http://127.0.0.1:7890")
+                        .hint_text(tr("http://127.0.0.1:7890"))
                         .desired_width(300.0),
                 )
                 .labelled_by(label.id)
@@ -214,7 +223,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 changed = true;
             }
             ui.label(
-                RichText::new("applies after restart")
+                RichText::new(tr("applies after restart"))
                     .small()
                     .color(p.muted),
             );
@@ -224,9 +233,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if ui
             .checkbox(
                 &mut desktop,
-                RichText::new("Desktop notifications for new unread items").color(p.text),
+                RichText::new(tr("Desktop notifications for new unread items")).color(p.text),
             )
-            .on_hover_text("Uses notify-send when a background refresh finds new notifications")
+            .on_hover_text(tr(
+                "Uses notify-send when a background refresh finds new notifications",
+            ))
             .changed()
         {
             app.config.desktop_notifications = desktop;
@@ -248,6 +259,39 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     });
     ui.add_space(18.0);
 
+    section_title(ui, p, tr("Language"), Some("interface language"));
+    ui.add_space(8.0);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Interface language")).color(p.text));
+            for language in Language::ALL {
+                let selected = app.config.language == language;
+                if ui
+                    .add(
+                        subtle_button(
+                            p,
+                            RichText::new(language.label()).color(if selected {
+                                p.on_brand
+                            } else {
+                                p.text
+                            }),
+                        )
+                        .fill(if selected { p.brand } else { p.panel }),
+                    )
+                    .clicked()
+                    && !selected
+                {
+                    app.config.language = language;
+                    i18n::set_language(language);
+                    app.highlight_cache.clear();
+                    app.save_config();
+                }
+            }
+        });
+    });
+    ui.add_space(18.0);
+
     section_title(
         ui,
         p,
@@ -261,9 +305,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if ui
             .checkbox(
                 &mut vim_mode,
-                RichText::new("Enable Vim mode").color(p.text),
+                RichText::new(tr("Enable Vim mode")).color(p.text),
             )
-            .on_hover_text("Vim-style scrolling keys when no text field is focused")
+            .on_hover_text(tr("Vim-style scrolling keys when no text field is focused"))
             .changed()
         {
             app.config.vim_mode = vim_mode;
@@ -305,7 +349,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     );
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.add(subtle_button(p, "Reset all to defaults")).clicked() {
+        if ui
+            .add(subtle_button(p, tr("Reset all to defaults")))
+            .clicked()
+        {
             app.config.keybindings.reset_all();
             app.settings.capturing = None;
             app.settings.error = None;
@@ -313,7 +360,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.set_status("Keyboard shortcuts reset to defaults.", false);
         }
         ui.label(
-            RichText::new("Esc can be bound too; use Cancel to stop recording.")
+            RichText::new(tr("Esc can be bound too; use Cancel to stop recording."))
                 .small()
                 .color(p.muted),
         );
@@ -331,7 +378,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .strong()
                     .color(p.brand_strong),
                 );
-                if ui.add(subtle_button(p, "Cancel")).clicked() {
+                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                     cancel = true;
                 }
             });
@@ -362,7 +409,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             ui.set_min_width(170.0);
                             if capturing {
                                 ui.label(
-                                    RichText::new("Press keys…")
+                                    RichText::new(tr("Press keys…"))
                                         .monospace()
                                         .small()
                                         .color(p.brand_strong),
@@ -379,16 +426,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                     ui.horizontal(|ui| {
                         if capturing {
-                            if ui.add(subtle_button(p, "Cancel")).clicked() {
+                            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
                                 app.settings.capturing = None;
                                 app.settings.error = None;
                             }
-                        } else if ui.add(subtle_button(p, "Change")).clicked() {
+                        } else if ui.add(subtle_button(p, tr("Change"))).clicked() {
                             app.settings.capturing = Some(action);
                             app.settings.error = None;
                         }
                         if !app.config.keybindings.is_default(action)
-                            && ui.add(subtle_button(p, "Reset")).clicked()
+                            && ui.add(subtle_button(p, tr("Reset"))).clicked()
                         {
                             app.config.keybindings.reset_action(action);
                             app.settings.capturing = None;
@@ -430,7 +477,7 @@ fn theme_card(
                         ui.label(RichText::new(theme.label()).strong().color(p.text));
                         if selected {
                             let bg = if selected { p.panel } else { p.brand_soft };
-                            badge(ui, p, "Active", bg, p.brand_strong);
+                            badge(ui, p, tr("Active"), bg, p.brand_strong);
                         }
                     });
                     ui.label(RichText::new(theme.description()).small().color(p.muted));

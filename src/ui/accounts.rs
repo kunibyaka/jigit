@@ -2,6 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{avatar, badge, card};
+use crate::i18n::tr;
 use crate::model::ForgeKind;
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::Command;
@@ -38,10 +39,12 @@ impl Default for AccountForm {
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let kinds = app.registry.kinds();
-    ui.label(RichText::new("Accounts").heading().color(p.text));
+    ui.label(RichText::new(tr("Accounts")).heading().color(p.text));
     ui.label(
-        RichText::new("Tokens are stored in your OS keyring, never in accounts.json.")
-            .color(p.muted),
+        RichText::new(tr(
+            "Tokens are stored in your OS keyring, never in accounts.json.",
+        ))
+        .color(p.muted),
     );
     ui.add_space(10.0);
 
@@ -56,7 +59,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         );
         ui.add_space(6.0);
         if accounts.is_empty() {
-            ui.label(RichText::new("No personal access tokens configured yet.").color(p.muted));
+            ui.label(RichText::new(tr("No personal access tokens configured yet.")).color(p.muted));
         }
         for (idx, account) in accounts.iter().enumerate() {
             if idx > 0 {
@@ -80,16 +83,43 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .small()
                             .color(p.muted),
                     );
+                    if !account.token_scopes.is_empty() {
+                        let missing = missing_token_scopes(account);
+                        let text = if missing.is_empty() {
+                            format!("Scopes: {}", account.token_scopes.join(", "))
+                        } else {
+                            format!(
+                                "Scopes: {} · missing: {}",
+                                account.token_scopes.join(", "),
+                                missing.join(", ")
+                            )
+                        };
+                        ui.label(RichText::new(text).small().color(if missing.is_empty() {
+                            p.muted
+                        } else {
+                            p.warning
+                        }));
+                    }
+                    if let Some(expires) = account.oauth_expires_at {
+                        ui.label(
+                            RichText::new(format!(
+                                "OAuth token expires {}",
+                                expires.format("%Y-%m-%d %H:%M UTC")
+                            ))
+                            .small()
+                            .color(p.muted),
+                        );
+                    }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button(RichText::new("Remove").small().color(p.danger))
+                        .button(RichText::new(tr("Remove")).small().color(p.danger))
                         .clicked()
                     {
                         app.remove_account(&account.id);
                     }
                     if ui
-                        .button(RichText::new("Refresh").small().color(p.brand_strong))
+                        .button(RichText::new(tr("Refresh")).small().color(p.brand_strong))
                         .clicked()
                     {
                         app.refresh_account(account);
@@ -100,14 +130,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if app.config.demo_enabled {
             ui.separator();
             ui.horizontal(|ui| {
-                badge(ui, p, "DEMO", p.gold_soft, p.warning);
+                badge(ui, p, tr("DEMO"), p.gold_soft, p.warning);
                 ui.label(
-                    RichText::new("Offline sample workspace with GitHub + Codeberg accounts")
-                        .small()
-                        .color(p.muted),
+                    RichText::new(tr(
+                        "Offline sample workspace with GitHub + Codeberg accounts",
+                    ))
+                    .small()
+                    .color(p.muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(subtle_button(p, "Unload demo")).clicked() {
+                    if ui.add(subtle_button(p, tr("Unload demo"))).clicked() {
                         app.disable_demo();
                     }
                 });
@@ -118,7 +150,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     // Add account form.
     card(ui, p, |ui| {
-        super::widgets::section_title(ui, p, "Add an account", Some("token or browser sign-in"));
+        super::widgets::section_title(
+            ui,
+            p,
+            tr("Add an account"),
+            Some("token or browser sign-in"),
+        );
         ui.add_space(6.0);
 
         let previous_forge = app.account_form.forge.clone();
@@ -127,7 +164,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
             egui::ComboBox::new(
                 "account_forge",
-                RichText::new("Forge").small().strong().color(p.muted),
+                RichText::new(tr("Forge")).small().strong().color(p.muted),
             )
             .selected_text(current_label)
             .show_ui(ui, |ui| {
@@ -153,7 +190,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let label = ui.label(RichText::new("Host").small().strong().color(p.muted));
+            let label = ui.label(RichText::new(tr("Host")).small().strong().color(p.muted));
             ui.text_edit_singleline(&mut app.account_form.host)
                 .labelled_by(label.id);
         });
@@ -175,10 +212,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let label = ui.label(RichText::new("Token").small().strong().color(p.muted));
+            let label = ui.label(RichText::new(tr("Token")).small().strong().color(p.muted));
             let mut edit = egui::TextEdit::singleline(&mut app.account_form.token)
                 .password(!app.account_form.token_visible)
-                .hint_text("ghp_… or a Codeberg token");
+                .hint_text(tr("ghp_… or a Codeberg token"));
             edit = edit.desired_width(ui.available_width() - 90.0);
             ui.add(edit).labelled_by(label.id);
             ui.checkbox(&mut app.account_form.token_visible, "Show");
@@ -197,7 +234,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
         let ready = !app.account_form.token.trim().is_empty() && mismatch.is_none();
         if ui
-            .add_enabled(ready, primary_button(p, "Verify & save"))
+            .add_enabled(ready, primary_button(p, tr("Verify & save")))
             .clicked()
         {
             app.verify_account_form();
@@ -209,7 +246,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.separator();
             ui.add_space(8.0);
             ui.label(
-                RichText::new("Or sign in through the browser")
+                RichText::new(tr("Or sign in through the browser"))
                     .strong()
                     .color(p.text),
             );
@@ -224,14 +261,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let label = ui.label(
-                    RichText::new("OAuth client ID")
+                    RichText::new(tr("OAuth client ID"))
                         .small()
                         .strong()
                         .color(p.muted),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut app.account_form.oauth_client_id)
-                        .hint_text("client ID from your OAuth app")
+                        .hint_text(tr("client ID from your OAuth app"))
                         .desired_width(320.0),
                 )
                 .labelled_by(label.id);
@@ -239,7 +276,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             if caps.oauth_pkce {
                 ui.horizontal(|ui| {
                     let label = ui.label(
-                        RichText::new("Loopback redirect port")
+                        RichText::new(tr("Loopback redirect port"))
                             .small()
                             .strong()
                             .color(p.muted),
@@ -267,7 +304,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                 } else {
                     ui.label(
-                        RichText::new("Enter a port between 1 and 65535.")
+                        RichText::new(tr("Enter a port between 1 and 65535."))
                             .small()
                             .color(p.danger),
                     );
@@ -311,7 +348,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         .inner_margin(egui::Margin::symmetric(12, 10))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("Enter this code on GitHub:")
+                                RichText::new(tr("Enter this code on GitHub:"))
                                     .small()
                                     .color(p.brand_strong),
                             );
@@ -327,12 +364,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                         .small()
                                         .color(p.brand_strong),
                                 );
-                                if ui.button("Open page").clicked() {
+                                if ui.button(tr("Open page")).clicked() {
                                     let _ = open::that(&info.verification_uri);
                                 }
                             });
                             ui.label(
-                                RichText::new("Waiting for authorization...")
+                                RichText::new(tr("Waiting for authorization..."))
                                     .small()
                                     .color(p.muted),
                             );
@@ -380,13 +417,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 if let Some(url) = app.account_form.oauth_url.clone() {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.add(subtle_button(p, "Open browser again")).clicked() {
+                        if ui.add(subtle_button(p, tr("Open browser again"))).clicked() {
                             let _ = open::that(&url);
                         }
                         ui.label(
-                            RichText::new("Finish authorization in the browser, then return here.")
-                                .small()
-                                .color(p.muted),
+                            RichText::new(tr(
+                                "Finish authorization in the browser, then return here.",
+                            ))
+                            .small()
+                            .color(p.muted),
                         );
                     });
                     ui.label(RichText::new(&url).small().color(p.brand_strong));
@@ -395,7 +434,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
 
         ui.add_space(10.0);
-        if !app.config.demo_enabled && ui.add(subtle_button(p, "Load demo workspace")).clicked() {
+        if !app.config.demo_enabled
+            && ui
+                .add(subtle_button(p, tr("Load demo workspace")))
+                .clicked()
+        {
             app.enable_demo();
         }
     });
@@ -444,9 +487,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
         ui.add_space(4.0);
         ui.label(
-            RichText::new("New backends implement ForgeAdapter and register with ForgeRegistry.")
-                .small()
-                .color(p.muted),
+            RichText::new(tr(
+                "New backends implement ForgeAdapter and register with ForgeRegistry.",
+            ))
+            .small()
+            .color(p.muted),
         );
     });
 }
@@ -487,4 +532,30 @@ impl JigitApp {
 
 fn yes(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
+}
+
+/// Human-readable scopes required for full functionality that a GitHub token
+/// does not currently advertise. Empty when the token is fine-grained (scopes
+/// unknown) or has everything.
+fn missing_token_scopes(account: &crate::model::Account) -> Vec<&'static str> {
+    if account.forge != crate::model::ForgeKind::GITHUB || account.token_scopes.is_empty() {
+        return Vec::new();
+    }
+    let has = |scope: &str| {
+        account
+            .token_scopes
+            .iter()
+            .any(|value| value.eq_ignore_ascii_case(scope))
+    };
+    let mut missing = Vec::new();
+    if !has("repo") && !has("public_repo") {
+        missing.push("repo");
+    }
+    if !has("read:user") && !has("user") {
+        missing.push("read:user");
+    }
+    if !has("notifications") {
+        missing.push("notifications");
+    }
+    missing
 }

@@ -191,6 +191,9 @@ async fn github_adapter_uses_api_host_and_paginates() {
         display_name: None,
         avatar_url: None,
         created_at: chrono::Utc::now(),
+        token_scopes: Vec::new(),
+        oauth_client_id: None,
+        oauth_expires_at: None,
     };
     let adapter = jigit::forge::github::GithubAdapter::new();
     let http = reqwest::Client::new();
@@ -298,6 +301,9 @@ async fn conditional_requests_reuse_cache_until_a_write_clears_it() {
         display_name: None,
         avatar_url: None,
         created_at: chrono::Utc::now(),
+        token_scopes: Vec::new(),
+        oauth_client_id: None,
+        oauth_expires_at: None,
     };
     let adapter = jigit::forge::github::GithubAdapter::new();
     let http = reqwest::Client::new();
@@ -447,6 +453,9 @@ fn local_account(forge: &str, base: &str, id: &str) -> Account {
         display_name: None,
         avatar_url: None,
         created_at: chrono::Utc::now(),
+        token_scopes: Vec::new(),
+        oauth_client_id: None,
+        oauth_expires_at: None,
     }
 }
 

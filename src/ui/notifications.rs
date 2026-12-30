@@ -2,6 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{card, forge_dot, link_button, subject_badge};
+use crate::i18n::tr;
 use crate::model::{ForgeKind, SubjectType};
 use crate::theme::{Palette, subtle_button};
 use egui::RichText;
@@ -48,12 +49,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let all_notes = app.combined_notifications_shared();
     let unread = all_notes.iter().filter(|n| n.unread).count();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Notifications").heading().color(p.text));
+        ui.label(RichText::new(tr("Notifications")).heading().color(p.text));
         if unread > 0 {
             super::widgets::badge(ui, p, &unread.to_string(), p.gold_soft, p.warning);
         }
     });
-    ui.label(RichText::new("One inbox for GitHub and Codeberg.").color(p.muted));
+    ui.label(RichText::new(tr("One inbox for GitHub and Codeberg.")).color(p.muted));
     ui.add_space(10.0);
 
     ui.horizontal(|ui| {
@@ -92,7 +93,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .add(
                 subtle_button(
                     p,
-                    RichText::new("All forges").color(if all { p.on_brand } else { p.text }),
+                    RichText::new(tr("All forges")).color(if all { p.on_brand } else { p.text }),
                 )
                 .fill(if all { p.brand } else { p.panel }),
             )
@@ -242,12 +243,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if note.unread
                         && ui
-                            .button(RichText::new("Mark read").small().color(p.brand_strong))
+                            .button(RichText::new(tr("Mark read")).small().color(p.brand_strong))
                             .clicked()
                     {
                         app.mark_notification_read(&note.account_id, &note.id);
                     }
-                    link_button(ui, p, "Open", &note.html_url);
+                    link_button(ui, p, tr("Open"), &note.html_url);
                 });
             });
             let _ = row;

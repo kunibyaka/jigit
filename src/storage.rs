@@ -4,6 +4,7 @@
 //! config directory. Tokens are kept in the OS keyring when available, with a
 //! `0600` file fallback for headless or misconfigured environments.
 
+use crate::i18n::Language;
 use crate::model::{Account, Workspace};
 use crate::shortcuts::KeyBindings;
 use crate::theme::ThemeMode;
@@ -62,6 +63,9 @@ pub struct AppConfig {
     /// Optional HTTP(S) proxy URL applied to all forge requests.
     #[serde(default)]
     pub proxy: String,
+    /// Interface language.
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for AppConfig {
@@ -80,6 +84,7 @@ impl Default for AppConfig {
             image_cache_mb: default_image_cache_mb(),
             desktop_notifications: false,
             proxy: String::new(),
+            language: Language::English,
         }
     }
 }
@@ -342,6 +347,7 @@ mod tests {
             username: "alice".into(),
             display_name: Some("Alice".into()),
             avatar_url: None,
+            token_scopes: Vec::new(),
         };
         let account = Account::from_remote(
             crate::model::ForgeKind::CODEBERG.into(),
@@ -395,7 +401,9 @@ mod tests {
             decoded.ui.active_account.as_deref(),
             Some("codeberg:codeberg.org:alice")
         );
-        assert!(!json.contains("token"));
+        assert!(!json.contains("access_token"));
+        assert!(!json.contains("refresh_token"));
+        assert!(!json.contains("secret"));
     }
 
     #[test]
