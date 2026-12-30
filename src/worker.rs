@@ -278,6 +278,8 @@ impl Worker {
             .name("jigit-worker".into())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .max_blocking_threads(2)
                     .enable_all()
                     .build()
                 {

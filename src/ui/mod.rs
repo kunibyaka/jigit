@@ -191,6 +191,24 @@ impl JigitApp {
         result
     }
 
+    pub fn find_repo(&self, account_id: &str, full_name: &str) -> Option<crate::model::Repo> {
+        if let Some(workspace) = self.workspaces.get(account_id)
+            && let Some(repo) = workspace
+                .repos
+                .iter()
+                .find(|repo| repo.account_id == account_id && repo.full_name == full_name)
+        {
+            return Some(repo.clone());
+        }
+        if self.is_demo(account_id) {
+            return demo::workspace()
+                .repos
+                .into_iter()
+                .find(|repo| repo.account_id == account_id && repo.full_name == full_name);
+        }
+        None
+    }
+
     pub fn combined_notifications(&self) -> Vec<crate::model::Notification> {
         let mut result = Vec::new();
         for account in self.all_accounts() {
@@ -209,6 +227,27 @@ impl JigitApp {
             }
         }
         result
+    }
+
+    /// Count unread notifications without cloning every workspace list.
+    pub fn unread_notification_count(&self) -> usize {
+        let mut count = 0;
+        for account in self.all_accounts() {
+            if let Some(workspace) = self.workspaces.get(&account.id) {
+                count += workspace
+                    .notifications
+                    .iter()
+                    .filter(|note| note.unread)
+                    .count();
+            } else if self.is_demo(&account.id) {
+                count += demo::workspace()
+                    .notifications
+                    .iter()
+                    .filter(|note| note.unread)
+                    .count();
+            }
+        }
+        count
     }
 
     pub fn active_forge_count(&self) -> usize {
@@ -673,11 +712,7 @@ impl eframe::App for JigitApp {
 
 impl JigitApp {
     fn render_sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let unread = self
-            .combined_notifications()
-            .iter()
-            .filter(|n| n.unread)
-            .count();
+        let unread = self.unread_notification_count();
         let accounts = self.all_accounts();
 
         egui::Panel::left("jigit_sidebar")

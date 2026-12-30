@@ -1055,10 +1055,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         return;
     };
     let key = repo_items_key(&selection.account_id, &selection.full_name);
-    let repo = app
-        .combined_repos()
-        .into_iter()
-        .find(|r| r.account_id == selection.account_id && r.full_name == selection.full_name);
+    let repo = app.find_repo(&selection.account_id, &selection.full_name);
     app.ensure_repo_items(false);
 
     ui.horizontal(|ui| {

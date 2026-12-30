@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use reqwest::{Client, header};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
@@ -475,15 +475,28 @@ struct CachedPage {
     total: Option<usize>,
 }
 
+/// Maximum number of pages kept per adapter cache.
+pub const MAX_CACHE_ENTRIES: usize = 128;
+/// Maximum total response body bytes kept per adapter cache.
+pub const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Default)]
+struct CacheInner {
+    entries: HashMap<String, CachedPage>,
+    order: VecDeque<String>,
+    total_bytes: usize,
+}
+
 /// In-memory conditional-GET cache keyed by full request URL.
 ///
 /// Adapters keep one instance per forge. A cached page is revalidated with
 /// `If-None-Match`; a `304 Not Modified` answer reuses the stored body and
-/// pagination headers instead of consuming the rate limit. Any successful
-/// write clears the cache.
+/// pagination headers instead of consuming the rate limit. The cache is
+/// bounded by entry count and total body bytes, evicting the oldest pages.
+/// Any successful write clears the cache.
 #[derive(Default)]
 pub struct ResponseCache {
-    entries: Mutex<HashMap<String, CachedPage>>,
+    inner: Mutex<CacheInner>,
 }
 
 impl ResponseCache {
@@ -491,36 +504,56 @@ impl ResponseCache {
         Self::default()
     }
 
-    fn lookup(&self, url: &str) -> Option<CachedPage> {
-        self.entries
+    fn with_inner<R>(&self, f: impl FnOnce(&mut CacheInner) -> R) -> R {
+        let mut inner = self
+            .inner
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(url)
-            .cloned()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut inner)
+    }
+
+    fn lookup(&self, url: &str) -> Option<CachedPage> {
+        self.with_inner(|inner| inner.entries.get(url).cloned())
     }
 
     fn store(&self, url: &str, page: CachedPage) {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(url.to_owned(), page);
+        let bytes = page.body.len();
+        self.with_inner(|inner| {
+            if let Some(previous) = inner.entries.insert(url.to_owned(), page) {
+                inner.total_bytes = inner.total_bytes.saturating_sub(previous.body.len());
+            } else {
+                inner.order.push_back(url.to_owned());
+            }
+            inner.total_bytes += bytes;
+            while inner.entries.len() > MAX_CACHE_ENTRIES || inner.total_bytes > MAX_CACHE_BYTES {
+                let Some(oldest) = inner.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = inner.entries.remove(&oldest) {
+                    inner.total_bytes = inner.total_bytes.saturating_sub(removed.body.len());
+                }
+            }
+        });
     }
 
     /// Drop every cached page. Called after any write so stale lists are not
     /// served on the next refresh.
     pub fn clear(&self) {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        self.with_inner(|inner| {
+            inner.entries.clear();
+            inner.order.clear();
+            inner.total_bytes = 0;
+        });
     }
 
     /// Number of cached pages; used by tests.
     pub fn len(&self) -> usize {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .len()
+        self.with_inner(|inner| inner.entries.len())
+    }
+
+    /// Total cached response body bytes; used by tests.
+    pub fn bytes(&self) -> usize {
+        self.with_inner(|inner| inner.total_bytes)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -855,5 +888,45 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(item_update_payload(&merged), serde_json::json!({}));
+    }
+
+    #[test]
+    fn response_cache_evicts_by_entries_and_bytes() {
+        let cache = ResponseCache::new();
+        for index in 0..(MAX_CACHE_ENTRIES + 5) {
+            cache.store(
+                &format!("https://forge/page/{index}"),
+                CachedPage {
+                    etag: "e".into(),
+                    body: vec![1; 16],
+                    link: None,
+                    total: None,
+                },
+            );
+        }
+        assert_eq!(cache.len(), MAX_CACHE_ENTRIES);
+        assert_eq!(cache.bytes(), MAX_CACHE_ENTRIES * 16);
+        assert!(cache.lookup("https://forge/page/0").is_none());
+        assert!(
+            cache
+                .lookup(&format!("https://forge/page/{}", MAX_CACHE_ENTRIES + 4))
+                .is_some()
+        );
+
+        cache.clear();
+        assert!(cache.is_empty());
+        assert_eq!(cache.bytes(), 0);
+
+        cache.store(
+            "https://forge/huge",
+            CachedPage {
+                etag: "e".into(),
+                body: vec![0; MAX_CACHE_BYTES + 1],
+                link: None,
+                total: None,
+            },
+        );
+        assert!(cache.is_empty());
+        assert_eq!(cache.bytes(), 0);
     }
 }
