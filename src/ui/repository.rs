@@ -2925,7 +2925,7 @@ impl JigitApp {
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
                 author: account.username.clone(),
-                avatar_url: account.avatar_url.clone(),
+                avatar_url: crate::intern::intern_opt(account.avatar_url.as_deref()),
                 body,
                 created_at: Some(Utc::now()),
                 html_url: None,

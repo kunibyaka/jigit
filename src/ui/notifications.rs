@@ -165,7 +165,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .clicked()
             {
                 if has_custom_filter {
-                    let ids: Vec<(String, String)> = notes
+                    let ids: Vec<(std::sync::Arc<str>, String)> = notes
                         .iter()
                         .filter(|n| n.unread)
                         .map(|n| (n.account_id.clone(), n.id.clone()))
@@ -224,7 +224,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         subject_badge(ui, p, note.subject_type);
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&note.repo_full_name).small().color(p.muted));
+                        ui.label(
+                            RichText::new(note.repo_full_name.as_ref())
+                                .small()
+                                .color(p.muted),
+                        );
                         ui.label(RichText::new(&note.reason).small().color(p.muted));
                         if let Some(dt) = note.updated_at {
                             ui.label(

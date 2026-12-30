@@ -233,8 +233,8 @@ fn notification(
 ) -> Notification {
     Notification {
         id: format!("{}:{html_url}", account.id),
-        account_id: account.id.clone(),
-        repo_full_name: repo_full_name.to_owned(),
+        account_id: crate::intern::intern(&account.id),
+        repo_full_name: crate::intern::intern(repo_full_name),
         subject_title: subject_title.to_owned(),
         subject_type,
         reason: reason.to_owned(),
@@ -247,8 +247,8 @@ fn notification(
 pub fn demo_issue(repo_full_name: &str, title: &str, body: &str, account_id: &str) -> Issue {
     Issue {
         id: format!("demo-issue:{}:{}", account_id, title),
-        account_id: account_id.to_owned(),
-        repo_full_name: repo_full_name.to_owned(),
+        account_id: crate::intern::intern(account_id),
+        repo_full_name: crate::intern::intern(repo_full_name),
         number: 42,
         title: title.to_owned(),
         body: (!body.is_empty()).then(|| body.to_owned()),
@@ -275,8 +275,8 @@ pub fn demo_pull(
 ) -> PullRequest {
     PullRequest {
         id: format!("demo-pr:{}:{}", account_id, title),
-        account_id: account_id.to_owned(),
-        repo_full_name: repo_full_name.to_owned(),
+        account_id: crate::intern::intern(account_id),
+        repo_full_name: crate::intern::intern(repo_full_name),
         number: 43,
         title: title.to_owned(),
         body: (!body.is_empty()).then(|| body.to_owned()),
@@ -349,8 +349,8 @@ pub fn issues_for(account: &Account, repo_full_name: &str) -> Vec<Issue> {
             let html_url = format!("{}/{repo_full_name}/issues/{number}", account.web_base());
             Issue {
                 id: html_url.clone(),
-                account_id: account.id.clone(),
-                repo_full_name: repo_full_name.to_owned(),
+                account_id: crate::intern::intern(&account.id),
+                repo_full_name: crate::intern::intern(repo_full_name),
                 number,
                 title: title.to_owned(),
                 body: (!body.is_empty()).then(|| body.to_owned()),
@@ -506,8 +506,8 @@ pub fn pulls_for(account: &Account, repo_full_name: &str) -> Vec<PullRequest> {
             let html_url = format!("{}/{repo_full_name}/pull/{number}", account.web_base());
             PullRequest {
                 id: html_url.clone(),
-                account_id: account.id.clone(),
-                repo_full_name: repo_full_name.to_owned(),
+                account_id: crate::intern::intern(&account.id),
+                repo_full_name: crate::intern::intern(repo_full_name),
                 number,
                 title: title.to_owned(),
                 body: (!body.is_empty()).then(|| body.to_owned()),

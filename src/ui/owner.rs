@@ -208,7 +208,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     };
     let account_id = app.owner.account_id.clone();
     let is_organization = app.owner.is_organization;
-    let repos = app.owner.repos.clone();
+    let repo_count = app.owner.repos.len();
     let forge = app
         .all_accounts()
         .into_iter()
@@ -304,21 +304,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     });
     ui.add_space(16.0);
 
-    section_title(
-        ui,
-        p,
-        "Repositories",
-        Some(&format!("{} public", repos.len())),
-    );
+    section_title(ui, p, "Repositories", Some(&format!("{repo_count} public")));
     ui.add_space(6.0);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
-        if repos.is_empty() {
+        if repo_count == 0 {
             ui.label(
                 RichText::new("No public repositories found for this profile.").color(p.muted),
             );
         }
-        for (index, repo) in repos.iter().enumerate() {
+        for index in 0..repo_count {
+            let Some(repo) = app.owner.repos.get(index).cloned() else {
+                continue;
+            };
             if index > 0 {
                 ui.separator();
             }

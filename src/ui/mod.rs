@@ -646,7 +646,7 @@ impl JigitApp {
                 .retain(|repo| repo.account_id == account.id);
             account_ws
                 .notifications
-                .retain(|note| note.account_id == account.id);
+                .retain(|note| note.account_id.as_ref() == account.id);
             self.workspaces.insert(account.id.clone(), account_ws);
         }
     }

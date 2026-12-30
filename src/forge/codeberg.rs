@@ -9,6 +9,7 @@ use crate::forge::{
     decode_file_content, decode_readme_content, item_update_payload, last_link_page,
     normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
 };
+use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
     Account, ActivityDay, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
     ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
@@ -741,7 +742,7 @@ impl ForgeAdapter for CodebergAdapter {
             sha: raw.sha,
             message: raw.commit.message,
             author: raw.commit.author.name,
-            avatar_url: raw.author.and_then(|author| author.avatar_url),
+            avatar_url: intern_opt_string(raw.author.and_then(|author| author.avatar_url)),
             date: raw.created.or(raw.commit.author.date),
             html_url: raw.html_url,
             additions,
@@ -1313,8 +1314,8 @@ impl ForgeAdapter for CodebergAdapter {
                     .unwrap_or(repo_html_url);
                 Notification {
                     id: n.id.to_string(),
-                    account_id: account.id.clone(),
-                    repo_full_name,
+                    account_id: intern(&account.id),
+                    repo_full_name: intern(&repo_full_name),
                     subject_title,
                     subject_type,
                     reason: subject_type.as_str().to_owned(),
@@ -2021,7 +2022,7 @@ fn merge_commit(raw: CbCommitEntry) -> RepoCommit {
         sha: raw.sha,
         message: commit_summary(&raw.commit.message),
         author: raw.commit.author.name,
-        avatar_url: raw.author.and_then(|author| author.avatar_url),
+        avatar_url: intern_opt_string(raw.author.and_then(|author| author.avatar_url)),
         date: raw.commit.author.date,
         html_url: raw.html_url,
     }
@@ -2138,8 +2139,8 @@ fn merge_repo(raw: CbRepo, account: &Account) -> Repo {
 fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue {
     Issue {
         id: raw.html_url.clone(),
-        account_id,
-        repo_full_name: repo_full_name.to_owned(),
+        account_id: intern_string(account_id),
+        repo_full_name: intern(repo_full_name),
         number: raw.number,
         title: raw.title,
         body: raw.body,
@@ -2149,7 +2150,7 @@ fn merge_issue(raw: CbIssue, account_id: String, repo_full_name: &str) -> Issue 
             ItemState::Open
         },
         author: raw.user.login,
-        avatar_url: raw.user.avatar_url,
+        avatar_url: intern_opt_string(raw.user.avatar_url),
         labels: raw.labels.into_iter().map(|l| l.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -2178,8 +2179,8 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
     };
     PullRequest {
         id: raw.html_url.clone(),
-        account_id,
-        repo_full_name: repo_full_name.to_owned(),
+        account_id: intern_string(account_id),
+        repo_full_name: intern(repo_full_name),
         number: raw.number,
         title: raw.title,
         body: raw.body,
@@ -2188,7 +2189,7 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
         head: raw.head.ref_name,
         base: raw.base.ref_name,
         author: raw.user.login,
-        avatar_url: raw.user.avatar_url,
+        avatar_url: intern_opt_string(raw.user.avatar_url),
         labels: raw.labels.into_iter().map(|label| label.name).collect(),
         assignees: raw.assignees.into_iter().map(|user| user.login).collect(),
         milestone: merge_milestone(raw.milestone),
@@ -2201,7 +2202,7 @@ fn merge_comment(raw: CbComment) -> Comment {
     Comment {
         id: raw.id.to_string(),
         author: raw.user.login,
-        avatar_url: raw.user.avatar_url,
+        avatar_url: intern_opt_string(raw.user.avatar_url),
         body: raw.body.unwrap_or_default(),
         created_at: raw.created_at,
         html_url: raw.html_url,

@@ -192,7 +192,7 @@ pub struct Comment {
     pub id: String,
     pub author: String,
     #[serde(default)]
-    pub avatar_url: Option<String>,
+    pub avatar_url: Option<std::sync::Arc<str>>,
     pub body: String,
     pub created_at: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
@@ -379,7 +379,7 @@ pub struct RepoCommit {
     pub message: String,
     pub author: String,
     #[serde(default)]
-    pub avatar_url: Option<String>,
+    pub avatar_url: Option<std::sync::Arc<str>>,
     pub date: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
 }
@@ -446,7 +446,7 @@ pub struct CommitDetail {
     pub sha: String,
     pub message: String,
     pub author: String,
-    pub avatar_url: Option<String>,
+    pub avatar_url: Option<std::sync::Arc<str>>,
     pub date: Option<DateTime<Utc>>,
     pub html_url: Option<String>,
     pub additions: u32,
@@ -505,15 +505,15 @@ pub struct RepoOverview {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,
-    pub account_id: String,
-    pub repo_full_name: String,
+    pub account_id: std::sync::Arc<str>,
+    pub repo_full_name: std::sync::Arc<str>,
     pub number: u64,
     pub title: String,
     pub body: Option<String>,
     pub state: ItemState,
     pub author: String,
     #[serde(default)]
-    pub avatar_url: Option<String>,
+    pub avatar_url: Option<std::sync::Arc<str>>,
     pub labels: Vec<String>,
     #[serde(default)]
     pub assignees: Vec<String>,
@@ -527,8 +527,8 @@ pub struct Issue {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PullRequest {
     pub id: String,
-    pub account_id: String,
-    pub repo_full_name: String,
+    pub account_id: std::sync::Arc<str>,
+    pub repo_full_name: std::sync::Arc<str>,
     pub number: u64,
     pub title: String,
     pub body: Option<String>,
@@ -539,7 +539,7 @@ pub struct PullRequest {
     pub base: String,
     pub author: String,
     #[serde(default)]
-    pub avatar_url: Option<String>,
+    pub avatar_url: Option<std::sync::Arc<str>>,
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]
@@ -588,8 +588,8 @@ impl SubjectType {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,
-    pub account_id: String,
-    pub repo_full_name: String,
+    pub account_id: std::sync::Arc<str>,
+    pub repo_full_name: std::sync::Arc<str>,
     pub subject_title: String,
     pub subject_type: SubjectType,
     pub reason: String,

@@ -67,3 +67,4 @@ lto = "fat"
 codegen-units = 1
 opt-level = "s"
 strip = true
+panic = "abort"

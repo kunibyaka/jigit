@@ -105,11 +105,13 @@ cargo run --release
   and resume (HTTP `Range` + `.part` file), source repository/release links,
   cancellation, retry, open file/folder, clear.
 - `src/ui/highlight.rs` — lightweight syntax highlighter shared by the file
-  viewer and Markdown code blocks.
+  viewer and Markdown code blocks, plus a bounded FIFO cache of highlighted
+  lines/code blocks keyed by theme, language and text.
 - `src/ui/owner.rs` — user/organization profile page with public repositories;
   opened from repository owner, commit authors, issue/PR authors and commenters.
 - `src/ui/settings.rs` — themes, remappable shortcuts, Vim mode, refresh
-  interval, response-cache entry/size limits, proxy URL, desktop notifications.
+  interval, live HTTP/image cache entry/size limits, proxy URL, desktop
+  notifications.
 - `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
   (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
   used in the current frame are protected from eviction. Cache limits: 64
@@ -145,6 +147,8 @@ src/
   demo.rs          offline sample workspace
   worker.rs        async command bridge (UI thread -> Tokio runtime)
   theme.rs         five Fjord palettes and egui Visuals
+  imaging.rs       worker-side image decoding (raster + SVG) with pixel cap
+  intern.rs        weak Arc<str> interner for repeated model strings
   ui/              views listed above
 ```
 
@@ -224,6 +228,22 @@ src/
 - **Memory profiling:** launch the release binary with an isolated
   `JIGIT_CONFIG_DIR` containing `"demo_enabled": true` and read `VmRSS` from
   `/proc/<pid>/status`; run the `ui_smoke` test binary under a Python
-  `resource.getrusage(RUSAGE_CHILDREN)` wrapper for headless peak RSS. Demo
-  release measurements are ~73–86 MB RSS (`libgallium` software GL accounts for
-  ~15 MB, heap ~11 MB); `ui_smoke` peak is ~106 MB.
+  `resource.getrusage(RUSAGE_CHILDREN)` wrapper for headless peak RSS. Release
+  measurements after the optimization pass: ~82–90 MB RSS across demo views
+  (`libgallium` software GL ~15 MB, heap ~11 MB, release binary ~12 MB);
+  `ui_smoke` peak ~107 MB (debug test binary + CPU rasterizer). Idle RSS stays
+  flat over 15 s.
+- **Memory/CPU optimizations:** images (avatars, Markdown, repo image previews)
+  are decoded on the worker via `imaging::decode_image` with a 16 MP pixel cap
+  before textures reach the GUI thread. The file viewer and commit list use
+  `ScrollArea::show_rows`; lists on issues/PRs/releases/downloads/commits/owner
+  pages are cloned one row at a time instead of cloning whole vectors each
+  frame. `RepoOverview` and `RepoFile.content` are shared (`Arc`/`Arc<str>`),
+  repeated `account_id`/`repo_full_name`/`avatar_url` values in issues, PRs,
+  notifications, commits and comments are interned via `intern::intern`, and
+  highlighted lines/code blocks live in a 512-entry cache. HTTP and image cache
+  limits are configurable (defaults 256 pages / 6 MiB and 32 images / 16 MiB)
+  and resize live from Settings; visible images are still never evicted
+  mid-frame. Workspace cache snapshots are serialized on the worker and written
+  without cloning the workspace; deleting an account removes its cache file.
+  The release profile uses `panic = "abort"` for a smaller binary.
