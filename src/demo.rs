@@ -182,6 +182,7 @@ pub fn workspace() -> Workspace {
     Workspace {
         repos,
         notifications,
+        warnings: Vec::new(),
     }
 }
 

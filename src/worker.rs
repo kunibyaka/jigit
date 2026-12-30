@@ -6,6 +6,7 @@
 use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::model::{Account, ForgeKind, Issue, PullRequest, Workspace};
 use crate::storage::TokenStore;
+use reqwest::Client;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -87,9 +88,16 @@ impl Worker {
                     }
                 };
                 let tokens = TokenStore::new();
+                let http = match http_client() {
+                    Ok(client) => client,
+                    Err(err) => {
+                        eprintln!("jigit: failed to build HTTP client: {err}");
+                        return;
+                    }
+                };
 
                 for command in cmd_rx {
-                    let event = runtime.block_on(handle(command, &registry, &tokens));
+                    let event = runtime.block_on(handle(command, &registry, &tokens, &http));
                     if event_tx.send(event).is_err() {
                         break;
                     }
@@ -115,17 +123,17 @@ fn token_for(tokens: &TokenStore, account_id: &str) -> Result<String, ForgeError
     })
 }
 
-async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore) -> Event {
-    let http = match http_client() {
-        Ok(client) => client,
-        Err(err) => return error_for(command, err.to_string()),
-    };
-
+async fn handle(
+    command: Command,
+    registry: &ForgeRegistry,
+    tokens: &TokenStore,
+    http: &Client,
+) -> Event {
     match command {
         Command::VerifyAccount { forge, host, token } => {
             let result = async {
                 let adapter = registry.adapter_for(&forge)?;
-                let user = adapter.verify(&http, &host, &token).await?;
+                let user = adapter.verify(http, &host, &token).await?;
                 let account = Account::from_remote(forge, host, user);
                 tokens
                     .set(&account.id, &token)
@@ -139,18 +147,23 @@ async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore)
             let result = async {
                 let token = token_for(tokens, &account.id)?;
                 let adapter = registry.adapter_for(&account.forge)?;
-                let repos = adapter.list_repos(&http, &account, &token).await?;
+                let repos = adapter.list_repos(http, &account, &token).await?;
+                let mut warnings = Vec::new();
                 let notifications = if adapter.capabilities().notifications {
-                    adapter
-                        .list_notifications(&http, &account, &token)
-                        .await
-                        .unwrap_or_default()
+                    match adapter.list_notifications(http, &account, &token).await {
+                        Ok(notifications) => notifications,
+                        Err(err) => {
+                            warnings.push(format!("notifications could not be loaded: {err}"));
+                            Vec::new()
+                        }
+                    }
                 } else {
                     Vec::new()
                 };
                 Ok::<_, ForgeError>(Workspace {
                     repos,
                     notifications,
+                    warnings,
                 })
             }
             .await;
@@ -169,7 +182,7 @@ async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore)
                 let token = token_for(tokens, &account.id)?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
-                    .create_issue(&http, &account, &token, &repo, &title, &body)
+                    .create_issue(http, &account, &token, &repo, &title, &body)
                     .await
             }
             .await;
@@ -189,7 +202,7 @@ async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore)
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
                     .create_pull_request(
-                        &http, &account, &token, &repo, &title, &body, &head, &base, draft,
+                        http, &account, &token, &repo, &title, &body, &head, &base, draft,
                     )
                     .await
             }
@@ -204,7 +217,7 @@ async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore)
                 let token = token_for(tokens, &account.id)?;
                 let adapter = registry.adapter_for(&account.forge)?;
                 adapter
-                    .mark_notification_read(&http, &account, &token, &notification_id)
+                    .mark_notification_read(http, &account, &token, &notification_id)
                     .await
             }
             .await;
@@ -218,29 +231,5 @@ async fn handle(command: Command, registry: &ForgeRegistry, tokens: &TokenStore)
             let result = tokens.delete(&account_id).map_err(|e| e.to_string());
             Event::AccountDeleted { account_id, result }
         }
-    }
-}
-
-fn error_for(command: Command, message: String) -> Event {
-    match command {
-        Command::VerifyAccount { .. } => Event::AccountVerified(Err(message)),
-        Command::LoadWorkspace { account } => Event::WorkspaceLoaded {
-            account_id: account.id,
-            result: Err(message),
-        },
-        Command::CreateIssue { .. } => Event::IssueCreated(Err(message)),
-        Command::CreatePullRequest { .. } => Event::PullRequestCreated(Err(message)),
-        Command::MarkNotificationRead {
-            account,
-            notification_id,
-        } => Event::NotificationMarked {
-            account_id: account.id,
-            notification_id,
-            result: Err(message),
-        },
-        Command::DeleteAccount { account_id } => Event::AccountDeleted {
-            account_id,
-            result: Err(message),
-        },
     }
 }

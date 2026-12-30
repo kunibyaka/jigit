@@ -264,6 +264,10 @@ pub struct Notification {
 pub struct Workspace {
     pub repos: Vec<Repo>,
     pub notifications: Vec<Notification>,
+    /// Non-fatal problems from the last sync, such as a notifications request
+    /// failing while the repository list succeeded.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]

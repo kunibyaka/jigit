@@ -364,8 +364,18 @@ impl JigitApp {
                     match result {
                         Ok(ws) => {
                             let repo_count = ws.repos.len();
+                            let warning = ws.warnings.first().cloned();
                             self.workspaces.insert(account_id, ws);
-                            self.set_status(format!("Synced {repo_count} repositories."), false);
+                            match warning {
+                                Some(warning) => self.set_status(
+                                    format!("Synced {repo_count} repositories; {warning}"),
+                                    true,
+                                ),
+                                None => self.set_status(
+                                    format!("Synced {repo_count} repositories."),
+                                    false,
+                                ),
+                            }
                         }
                         Err(err) => self.set_status(format!("Sync failed: {err}"), true),
                     }
