@@ -1,6 +1,7 @@
 //! Unified repository browser and search.
 
 use super::JigitApp;
+use super::repository::RepositoryTab;
 use super::widgets::{badge, card, forge_dot, link_button, section_title};
 use crate::model::{ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -163,13 +164,35 @@ fn repo_matches(repo: &Repo, query: &str) -> bool {
 fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
     ui.horizontal(|ui| {
         forge_dot(ui, p, &repo.forge);
-        ui.label(RichText::new(&repo.full_name).strong().color(p.text));
+        if ui
+            .add(
+                egui::Button::new(RichText::new(&repo.full_name).strong().color(p.text))
+                    .frame(false),
+            )
+            .on_hover_text("Open repository code page")
+            .clicked()
+        {
+            app.open_repository(&repo.account_id, &repo.full_name);
+        }
         if repo.private {
             badge(ui, p, "private", p.canvas, p.muted);
         }
         if repo.fork {
             badge(ui, p, "fork", p.canvas, p.muted);
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let tracked = app.is_tracked(&repo.account_id, &repo.full_name);
+            let label = if tracked { "Tracked" } else { "Track" };
+            if ui
+                .add(subtle_button(p, label))
+                .on_hover_text(
+                    "Track this repository to show its issues and pull requests in the top-level tabs",
+                )
+                .clicked()
+            {
+                app.toggle_tracked(&repo.account_id, &repo.full_name);
+            }
+        });
     });
     if let Some(desc) = &repo.description {
         ui.label(RichText::new(desc).small().color(p.muted));
@@ -197,6 +220,17 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
             link_button(ui, p, "Open", &repo.html_url);
             if ui
                 .button(RichText::new("Issues & PRs").small().color(p.brand_strong))
+                .clicked()
+            {
+                app.open_repository_at(
+                    &repo.account_id,
+                    &repo.full_name,
+                    RepositoryTab::Issues,
+                    None,
+                );
+            }
+            if ui
+                .button(RichText::new("Code").small().color(p.brand_strong))
                 .clicked()
             {
                 app.open_repository(&repo.account_id, &repo.full_name);

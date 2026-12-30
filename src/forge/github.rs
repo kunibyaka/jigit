@@ -1,13 +1,15 @@
 //! GitHub REST API v3 adapter.
 
 use crate::forge::{
-    ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, item_update_payload,
-    normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
+    ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, commit_summary,
+    decode_readme_content, item_update_payload, normalize_host, send_mutation_with_retry,
+    send_with_retry, split_repo, with_auth,
 };
 use crate::model::{
     Account, ActivityDay, Comment, ForgeCapabilities, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
-    ReviewCommentInput, ReviewEvent, SubjectType, UserOverview, UserProfile,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry,
+    RepoOverview, RepoReadme, RepoRelease, Review, ReviewCommentInput, ReviewEvent, SubjectType,
+    UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -221,6 +223,160 @@ impl ForgeAdapter for GithubAdapter {
             .into_iter()
             .map(|repo| merge_repo(repo, account))
             .collect())
+    }
+
+    async fn repo_overview(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<RepoOverview, ForgeError> {
+        let branch = if branch.trim().is_empty() {
+            "HEAD"
+        } else {
+            branch.trim()
+        };
+        let path = path.trim_matches('/');
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+
+        let branches_url = format!("{repo_url}/branches?per_page=100");
+        let mut branches: Vec<String> = match collect_linked_pages_cached::<GhBranchInfo>(
+            &self.cache,
+            branches_url,
+            |url, etag| self.cached_get(http, url, token, etag),
+        )
+        .await
+        {
+            Ok(items) => items.into_iter().map(|item| item.name).collect(),
+            Err(_) => Vec::new(),
+        };
+        if branch != "HEAD" && !branches.iter().any(|name| name == branch) {
+            branches.insert(0, branch.to_owned());
+        }
+
+        let mut contents_url = reqwest::Url::parse(&format!("{repo_url}/contents"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid contents URL: {err}")))?;
+        {
+            let mut segments = contents_url
+                .path_segments_mut()
+                .map_err(|_| ForgeError::Unsupported("invalid repository contents URL".into()))?;
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                segments.push(segment);
+            }
+        }
+        contents_url.query_pairs_mut().append_pair("ref", branch);
+        let entries = match send_with_retry(|| {
+            self.request(http, Method::GET, contents_url.to_string(), token)
+        })
+        .await
+        {
+            Ok(response) => {
+                let raw: Vec<GhContentEntry> = response.json().await?;
+                raw.into_iter()
+                    .map(|entry| RepoEntry {
+                        name: entry.name,
+                        path: entry.path,
+                        is_dir: entry.ty == "dir",
+                        size: entry.size,
+                        html_url: entry.html_url,
+                    })
+                    .collect()
+            }
+            Err(ForgeError::Api { status: 404, .. }) => Vec::new(),
+            Err(err) => return Err(err),
+        };
+
+        let mut commits_url = reqwest::Url::parse(&format!("{repo_url}/commits"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
+        commits_url
+            .query_pairs_mut()
+            .append_pair("sha", branch)
+            .append_pair("per_page", "20");
+        let commits = match send_with_retry(|| {
+            self.request(http, Method::GET, commits_url.to_string(), token)
+        })
+        .await
+        {
+            Ok(response) => match response.json::<Vec<GhCommitEntry>>().await {
+                Ok(raw) => raw
+                    .into_iter()
+                    .take(20)
+                    .map(|commit| RepoCommit {
+                        sha: commit.sha.clone(),
+                        message: commit_summary(&commit.commit.message),
+                        author: commit.commit.author.name,
+                        date: commit.commit.author.date,
+                        html_url: commit.html_url,
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+
+        let readme = if path.is_empty() {
+            let mut readme_url = reqwest::Url::parse(&format!("{repo_url}/readme"))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid readme URL: {err}")))?;
+            readme_url.query_pairs_mut().append_pair("ref", branch);
+            match send_with_retry(|| self.request(http, Method::GET, readme_url.to_string(), token))
+                .await
+            {
+                Ok(response) => match response.json::<GhReadme>().await {
+                    Ok(raw) => raw.content.and_then(|content| {
+                        decode_readme_content(&content, raw.encoding.as_deref()).map(|text| {
+                            RepoReadme {
+                                path: raw.path,
+                                content: text,
+                                html_url: raw.html_url,
+                            }
+                        })
+                    }),
+                    Err(_) => None,
+                },
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+
+        let mut releases_url = reqwest::Url::parse(&format!("{repo_url}/releases"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid releases URL: {err}")))?;
+        releases_url.query_pairs_mut().append_pair("per_page", "10");
+        let releases = match send_with_retry(|| {
+            self.request(http, Method::GET, releases_url.to_string(), token)
+        })
+        .await
+        {
+            Ok(response) => match response.json::<Vec<GhRelease>>().await {
+                Ok(raw) => raw
+                    .into_iter()
+                    .take(10)
+                    .map(|release| RepoRelease {
+                        name: release.name.unwrap_or_else(|| release.tag_name.clone()),
+                        tag: release.tag_name,
+                        body: release.body,
+                        published_at: release.published_at,
+                        html_url: release.html_url,
+                        prerelease: release.prerelease,
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+
+        Ok(RepoOverview {
+            branch: branch.to_owned(),
+            branches,
+            path: path.to_owned(),
+            entries,
+            readme,
+            commits,
+            releases,
+        })
     }
 
     async fn list_notifications(
@@ -999,6 +1155,68 @@ struct GhComment {
 struct GhBranch {
     #[serde(rename = "ref")]
     ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhBranchInfo {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhContentEntry {
+    name: String,
+    path: String,
+    #[serde(rename = "type")]
+    ty: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitEntry {
+    sha: String,
+    #[serde(default)]
+    html_url: Option<String>,
+    commit: GhCommitInner,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitInner {
+    message: String,
+    author: GhCommitAuthor,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhCommitAuthor {
+    name: String,
+    date: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReadme {
+    path: String,
+    content: Option<String>,
+    #[serde(default)]
+    encoding: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    published_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 #[derive(Debug, Deserialize)]

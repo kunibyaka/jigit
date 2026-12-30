@@ -10,10 +10,12 @@ pub mod github;
 
 use crate::model::{
     Account, Comment, ForgeCapabilities, ForgeKind, Issue, ItemState, ItemUpdate, Label,
-    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, Review,
+    MergeMethod, Milestone, Notification, PullRequest, RemoteUser, Repo, RepoOverview, Review,
     ReviewCommentInput, ReviewEvent, UserOverview,
 };
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use reqwest::{Client, header};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -91,6 +93,19 @@ pub trait ForgeAdapter: Send + Sync {
         query: &str,
         limit: usize,
     ) -> Result<Vec<Repo>, ForgeError>;
+
+    /// Repository code page data: branches, one directory listing, README,
+    /// recent commits, and releases for `branch`.
+    #[allow(clippy::too_many_arguments)]
+    async fn repo_overview(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+    ) -> Result<RepoOverview, ForgeError>;
 
     async fn list_notifications(
         &self,
@@ -745,6 +760,24 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Decode a README body returned as base64 (both GitHub and Forgejo).
+pub(crate) fn decode_readme_content(content: &str, encoding: Option<&str>) -> Option<String> {
+    if encoding.is_none_or(|value| value.eq_ignore_ascii_case("base64")) {
+        let cleaned: String = content.chars().filter(|ch| !ch.is_whitespace()).collect();
+        STANDARD
+            .decode(cleaned.as_bytes())
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+    } else {
+        Some(content.to_owned())
+    }
+}
+
+/// First line of a commit message, trimmed.
+pub(crate) fn commit_summary(message: &str) -> String {
+    message.lines().next().unwrap_or_default().trim().to_owned()
 }
 
 /// Build the JSON body for issue/pull-request edit requests. Both GitHub and

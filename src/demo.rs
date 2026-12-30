@@ -2,7 +2,8 @@
 
 use crate::model::{
     Account, ActivityDay, Comment, ForgeKind, Issue, ItemState, Label, Milestone, Notification,
-    PullRequest, RemoteUser, Repo, Review, SubjectType, UserOverview, UserProfile, Workspace,
+    PullRequest, RemoteUser, Repo, RepoCommit, RepoEntry, RepoOverview, RepoReadme, RepoRelease,
+    Review, SubjectType, UserOverview, UserProfile, Workspace,
 };
 use chrono::{Datelike, Duration, Utc};
 
@@ -680,6 +681,126 @@ pub fn user_overview(account: &Account, username: &str) -> UserOverview {
         activity.push(ActivityDay { date, count });
     }
     UserOverview { profile, activity }
+}
+
+/// Deterministic demo repository browser data for one branch/path.
+pub fn repo_overview(
+    account: &Account,
+    repo_full_name: &str,
+    branch: &str,
+    path: &str,
+) -> RepoOverview {
+    let now = Utc::now();
+    let branch = if branch.trim().is_empty() {
+        "main".to_owned()
+    } else {
+        branch.trim().to_owned()
+    };
+    let path = path.trim_matches('/').to_owned();
+    let mut branches = vec!["main".to_owned(), "feature/docs".to_owned()];
+    if !branches.iter().any(|name| name == &branch) {
+        branches.insert(0, branch.clone());
+    }
+    let base = format!(
+        "{}/{repo_full_name}/src/branch/{branch}",
+        account.web_base()
+    );
+    let entry = |name: &str, is_dir: bool, size: u64| {
+        let entry_path = if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}/{name}")
+        };
+        RepoEntry {
+            name: name.to_owned(),
+            html_url: Some(format!("{base}/{entry_path}")),
+            path: entry_path,
+            is_dir,
+            size: (!is_dir).then_some(size),
+        }
+    };
+    let entries = match path.as_str() {
+        "" => vec![
+            entry("src", true, 0),
+            entry("docs", true, 0),
+            entry("README.md", false, 2048),
+            entry("LICENSE", false, 1070),
+            entry("Cargo.toml", false, 640),
+            entry(".gitignore", false, 84),
+        ],
+        "src" => vec![entry("main.rs", false, 1420), entry("lib.rs", false, 3860)],
+        "docs" => vec![entry("guide.md", false, 2730)],
+        _ => Vec::new(),
+    };
+    let readme = if path.is_empty() {
+        Some(RepoReadme {
+            path: "README.md".into(),
+            content: format!(
+                "# {repo_full_name}\n\nA demo repository on {}.\n\n## Getting started\n\n- Browse the files in `src/`\n- Open an issue or pull request from the tabs above\n- Track this repository to follow its issues and pull requests\n",
+                account.forge
+            ),
+            html_url: Some(format!("{base}/README.md")),
+        })
+    } else {
+        None
+    };
+    let commit = |sha: &str, message: &str, author: &str, hours: i64| RepoCommit {
+        sha: sha.to_owned(),
+        message: message.to_owned(),
+        author: author.to_owned(),
+        date: Some(now - Duration::hours(hours)),
+        html_url: Some(format!(
+            "{}/{repo_full_name}/commit/{sha}",
+            account.web_base()
+        )),
+    };
+    let commits = vec![
+        commit(
+            "7f3a1c9e5b2d4f60a8c1e2d3b4f5a6c7d8e9f0a1",
+            "Update documentation and examples",
+            "mira",
+            4,
+        ),
+        commit(
+            "3c2b1a0f9e8d7c6b5a4938271605f4e3d2c1b0a9",
+            "Handle edge cases in the request worker",
+            "jules",
+            28,
+        ),
+        commit(
+            "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
+            "Initial commit",
+            "mira",
+            240,
+        ),
+    ];
+    let releases = vec![
+        RepoRelease {
+            tag: "v0.4.0".into(),
+            name: "v0.4.0".into(),
+            body: Some("Small fixes and a refreshed interface.".into()),
+            published_at: Some(now - Duration::days(6)),
+            html_url: Some(format!("{}/{repo_full_name}/releases", account.web_base())),
+            prerelease: false,
+        },
+        RepoRelease {
+            tag: "v0.3.0".into(),
+            name: "v0.3.0".into(),
+            body: Some("First public preview.".into()),
+            published_at: Some(now - Duration::days(40)),
+            html_url: Some(format!("{}/{repo_full_name}/releases", account.web_base())),
+            prerelease: false,
+        },
+    ];
+    RepoOverview {
+        branch,
+        branches,
+        path,
+        entries,
+        readme,
+        commits,
+        releases,
+    }
 }
 
 pub fn demo_remote_user() -> RemoteUser {

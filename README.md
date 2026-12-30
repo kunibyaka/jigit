@@ -34,13 +34,25 @@ while using its own **Fjord** palette (see [DESIGN.md](DESIGN.md)).
   errors are retried with capped backoff; authentication failures are not.
   List pages are cached with `ETag`/`If-None-Match` and revalidated instead of
   refetched, and the cache is cleared after any write.
-- **Repository drill-down.** Open any repository from the list to browse its
-  issues and pull requests side by side, with state, author, labels, branch
-  names, body, and a link to the forge. Read and post comments, edit the title
-  or description, toggle repository labels, assign users and a milestone, close
-  or reopen items, submit reviews (approve, request changes, or comment with
-  optional inline file/line comments), and merge pull requests (merge commit,
-  squash, or rebase) without leaving Jigit.
+- **Codeberg-inspired workspace.** Dark Fjord theme by default, a full-screen
+  **Add account** call to action on first launch, a left sidebar with
+  Dashboard, Repositories, Issues, Pull requests, and Notifications, and
+  clickable account buttons at the bottom with avatars and sync status dots
+  (green connected, red error, gold syncing, plus an All accounts mode).
+  Selecting an account filters repositories, issues, pull requests, and
+  notifications to it.
+- **Profile-style dashboard.** The main page shows the active account's profile
+  card (avatar, bio, followers/following, repositories, join date) beside a
+  greeting, summary tiles, recent repositories, and the yearly activity
+  heatmap.
+- **Codeberg-style repository page.** Every repository opens with tabs for
+  **Code**, **Issues**, **Pull requests**, **Releases**, and **Activity**.
+  Code has a branch selector, path breadcrumbs, latest commit bar, directory
+  listing, and README viewer. Track any repository to follow its issues and
+  pull requests in the top-level Issues and Pull requests tabs. Inside items
+  you can read and post comments, edit title/body, toggle labels, assign users
+  and a milestone, close or reopen, submit reviews (approve, request changes,
+  or comment with inline file/line comments), and merge pull requests.
 - **Local git for pull requests.** Point the composer at a local checkout to
   inspect the checked-out branch, uncommitted changes, and remotes; Jigit can
   push that branch to a remote before opening the pull request.
@@ -80,14 +92,20 @@ fallback file in a custom directory (useful for portable installs and tests).
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+1` … `Ctrl+6` | Switch to Dashboard, Repositories, Notifications, People, Create, Accounts |
+| `Ctrl+1` … `Ctrl+5` | Switch to Dashboard, Repositories, Issues, Pull requests, Notifications |
 | `Ctrl+R` or `F5` | Refresh all connected accounts |
 | `Ctrl+F` | Focus the search field |
 | `Esc` | Go back from a repository or clear the search |
 
+People opens from the **Profile** button in the top bar or by clicking any
+username; creating issues/PRs uses **New** in the top bar; account management
+is under **Manage accounts** at the bottom of the sidebar.
+
 ## Adding an account
 
-1. Open **Accounts** in the sidebar and choose **GitHub** or **Codeberg**.
+1. On first launch press the full-screen **Add account** button. Later, use
+   **Manage accounts** at the bottom of the sidebar, then choose **GitHub** or
+   **Codeberg**.
 2. Paste a personal access token:
    - GitHub: fine-grained token with `Read access to metadata` plus the
      `Issues` and `Pull requests` scopes as needed.
@@ -130,9 +148,10 @@ src/
   ui/
     mod.rs         application shell, top bar, sidebar, view routing
     widgets.rs     shared styled widgets
-    dashboard.rs   overview and recent activity
-    repos.rs       repository browser
-    repository.rs  repository issues and pull requests with inline preview
+    dashboard.rs   profile-style main page for the active account
+    repos.rs       repository browser, sorting, and forge-wide search
+    repository.rs  repository code page plus issues / PRs / releases / activity
+    items.rs       cross-repository issues and pull requests for tracked repos
     users.rs       user profiles and daily activity heatmap
     notifications.rs unified notification inbox
     compose.rs     create issue / pull request
@@ -161,6 +180,9 @@ requests.
 - [x] Local git inspection and branch push before opening a PR
 - [x] Keyboard shortcuts and isolated config directory override
 - [x] Repository sorting, forge-wide public repository search, and user profiles with daily activity heatmap
+- [x] Codeberg-style redesign: onboarding, clickable account switcher, profile dashboard
+- [x] Repository code page with branches, files, README, releases, and commit activity
+- [x] Tracked repositories with cross-repository Issues and Pull requests views
 - [x] Bulk mark-all-read (one GitHub request, per-thread Forgejo fallback)
 - [ ] Additional adapters (generic Forgejo/Gitea, GitLab)
 

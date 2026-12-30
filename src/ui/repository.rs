@@ -4,8 +4,8 @@ use super::JigitApp;
 use super::widgets::{badge, card, forge_dot, link_button, state_badge, status_line};
 use crate::demo;
 use crate::model::{
-    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest, Review,
-    ReviewCommentInput, ReviewEvent,
+    Comment, Issue, ItemState, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
+    RepoOverview, Review, ReviewCommentInput, ReviewEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::worker::{Command, comments_key, repo_items_key};
@@ -35,9 +35,31 @@ impl RepositoryTab {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RepoPageTab {
+    #[default]
+    Code,
+    Issues,
+    PullRequests,
+    Releases,
+    Activity,
+}
+
+#[derive(Default)]
+pub struct RepoBrowserState {
+    pub repo_key: Option<String>,
+    pub branch: String,
+    pub path: String,
+    pub loading: bool,
+    pub overview: Option<RepoOverview>,
+    pub error: Option<String>,
+}
+
 #[derive(Default)]
 pub struct RepositoryState {
     pub selection: Option<RepositorySelection>,
+    pub page_tab: RepoPageTab,
+    pub browser: RepoBrowserState,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
     pub pulls: HashMap<String, Vec<PullRequest>>,
@@ -114,18 +136,156 @@ impl RepositoryState {
 
 impl JigitApp {
     pub fn open_repository(&mut self, account_id: &str, full_name: &str) {
+        self.open_repository_at(account_id, full_name, RepositoryTab::Issues, None);
+        self.repository_view.page_tab = RepoPageTab::Code;
+    }
+
+    pub fn open_repository_at(
+        &mut self,
+        account_id: &str,
+        full_name: &str,
+        tab: RepositoryTab,
+        item_id: Option<String>,
+    ) {
+        let same_repo = self
+            .repository_view
+            .selection
+            .as_ref()
+            .is_some_and(|selection| {
+                selection.account_id == account_id && selection.full_name == full_name
+            });
         self.repository_view.selection = Some(RepositorySelection {
             account_id: account_id.to_owned(),
             full_name: full_name.to_owned(),
         });
-        self.repository_view.tab = RepositoryTab::Issues;
-        self.repository_view.selected_item = None;
+        self.repository_view.tab = tab;
+        self.repository_view.page_tab = match tab {
+            RepositoryTab::Issues => RepoPageTab::Issues,
+            RepositoryTab::PullRequests => RepoPageTab::PullRequests,
+        };
+        self.repository_view.selected_item = item_id;
         self.repository_view.reset_item_forms();
+        if !same_repo {
+            self.repository_view.browser = RepoBrowserState::default();
+        }
         self.set_view(super::View::Repository);
     }
 
     pub fn retry_repository_load(&mut self) {
         self.ensure_repo_items(true);
+    }
+
+    pub fn retry_repo_browser(&mut self) {
+        self.repository_view.browser.error = None;
+        self.repository_view.browser.overview = None;
+        self.repository_view.browser.loading = false;
+    }
+
+    fn set_repo_branch(&mut self, branch: String) {
+        if self.repository_view.browser.branch == branch
+            && self.repository_view.browser.path.is_empty()
+        {
+            return;
+        }
+        self.repository_view.browser.branch = branch;
+        self.repository_view.browser.path.clear();
+        self.repository_view.browser.overview = None;
+        self.repository_view.browser.error = None;
+        self.repository_view.browser.loading = false;
+    }
+
+    fn open_repo_path(&mut self, path: String) {
+        if self.repository_view.browser.path == path {
+            return;
+        }
+        self.repository_view.browser.path = path;
+        self.repository_view.browser.overview = None;
+        self.repository_view.browser.error = None;
+        self.repository_view.browser.loading = false;
+    }
+
+    fn ensure_repo_browser(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+        if self.repository_view.browser.repo_key.as_deref() != Some(repo_key.as_str())
+            || self.repository_view.browser.branch.is_empty()
+        {
+            let default_branch = self
+                .find_repo(&selection.account_id, &selection.full_name)
+                .map(|repo| repo.default_branch)
+                .unwrap_or_else(|| "main".into());
+            self.repository_view.browser.branch = default_branch;
+            self.repository_view.browser.path.clear();
+            self.repository_view.browser.overview = None;
+            self.repository_view.browser.error = None;
+            self.repository_view.browser.loading = false;
+            self.repository_view.browser.repo_key = Some(repo_key.clone());
+        }
+        let browser = &self.repository_view.browser;
+        let needs_load = browser.overview.is_none() && !browser.loading && browser.error.is_none();
+        if !needs_load {
+            return;
+        }
+        let branch = browser.branch.clone();
+        let path = browser.path.clone();
+        self.repository_view.browser.repo_key = Some(repo_key);
+        self.repository_view.browser.error = None;
+        if self.is_demo(&account.id) {
+            self.repository_view.browser.loading = false;
+            self.repository_view.browser.overview = Some(demo::repo_overview(
+                &account,
+                &selection.full_name,
+                &branch,
+                &path,
+            ));
+        } else {
+            self.repository_view.browser.loading = true;
+            self.worker.send(Command::LoadRepoOverview {
+                account,
+                repo: selection.full_name.clone(),
+                branch,
+                path,
+            });
+        }
+    }
+
+    pub fn apply_repo_overview(
+        &mut self,
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<RepoOverview, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let browser = &mut self.repository_view.browser;
+        if browser.branch != branch || browser.path != path {
+            return;
+        }
+        browser.loading = false;
+        match result {
+            Ok(overview) => {
+                browser.error = None;
+                browser.overview = Some(overview);
+            }
+            Err(err) => {
+                browser.error = Some(err);
+                browser.overview = None;
+            }
+        }
     }
 
     fn ensure_comments(&mut self, account_id: &str, repo: &str, number: u64) {
@@ -1057,7 +1217,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let key = repo_items_key(&selection.account_id, &selection.full_name);
     let repo = app.find_repo(&selection.account_id, &selection.full_name);
     app.ensure_repo_items(false);
+    if matches!(
+        app.repository_view.page_tab,
+        RepoPageTab::Code | RepoPageTab::Releases | RepoPageTab::Activity
+    ) {
+        app.ensure_repo_browser();
+    }
 
+    // Repository header.
     ui.horizontal(|ui| {
         if ui.add(subtle_button(p, "Back")).clicked() {
             app.set_view(super::View::Repositories);
@@ -1065,7 +1232,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(4.0);
         let forge = app.forge_for(&selection.account_id);
         forge_dot(ui, p, &forge);
-        ui.label(RichText::new(&selection.full_name).heading().color(p.text));
+        ui.label(
+            RichText::new(&selection.full_name)
+                .heading()
+                .color(p.text),
+        );
         if let Some(repo) = &repo {
             if repo.private {
                 badge(ui, p, "private", p.canvas, p.muted);
@@ -1073,6 +1244,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             if repo.fork {
                 badge(ui, p, "fork", p.canvas, p.muted);
             }
+        }
+        let tracked = app.is_tracked(&selection.account_id, &selection.full_name);
+        let track_label = if tracked { "Tracked" } else { "Track" };
+        if ui
+            .add(subtle_button(p, track_label))
+            .on_hover_text(
+                "Track this repository to show its issues and pull requests in the Issues and Pull requests tabs",
+            )
+            .clicked()
+        {
+            app.toggle_tracked(&selection.account_id, &selection.full_name);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(repo) = &repo {
@@ -1083,28 +1265,74 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     if let Some(description) = repo.as_ref().and_then(|r| r.description.as_deref()) {
         ui.label(RichText::new(description).color(p.muted));
     }
-    ui.add_space(10.0);
+    if let Some(repo) = &repo {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Default branch: {}", repo.default_branch))
+                    .small()
+                    .color(p.muted),
+            );
+            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(
+                RichText::new(format!("{} stars", repo.stars))
+                    .small()
+                    .color(p.muted),
+            );
+            ui.label(RichText::new("·").small().color(p.muted));
+            ui.label(
+                RichText::new(format!("{} forks", repo.forks))
+                    .small()
+                    .color(p.muted),
+            );
+            if let Some(language) = &repo.language {
+                ui.label(RichText::new("·").small().color(p.muted));
+                ui.label(RichText::new(language).small().color(p.muted));
+            }
+        });
+    }
+    ui.add_space(8.0);
 
+    // Codeberg-style repository tabs.
     let issue_count = app.repository_view.issues.get(&key).map(Vec::len);
     let pull_count = app.repository_view.pulls.get(&key).map(Vec::len);
-    ui.horizontal(|ui| {
-        for (tab, label) in [
-            (
-                RepositoryTab::Issues,
-                match issue_count {
-                    Some(count) => format!("Issues ({count})"),
+    let release_count = app
+        .repository_view
+        .browser
+        .overview
+        .as_ref()
+        .filter(|_| app.repository_view.browser.repo_key.as_deref() == Some(key.as_str()))
+        .map(|overview| overview.releases.len());
+    let tabs = [
+        (RepoPageTab::Code, "Code".to_owned()),
+        (
+            RepoPageTab::Issues,
+            match issue_count {
+                Some(count) => format!("Issues ({count})"),
+                None => match repo.as_ref() {
+                    Some(repo) => format!("Issues ({})", repo.open_issues),
                     None => "Issues".to_owned(),
                 },
-            ),
-            (
-                RepositoryTab::PullRequests,
-                match pull_count {
-                    Some(count) => format!("Pull requests ({count})"),
-                    None => "Pull requests".to_owned(),
-                },
-            ),
-        ] {
-            let selected = app.repository_view.tab == tab;
+            },
+        ),
+        (
+            RepoPageTab::PullRequests,
+            match pull_count {
+                Some(count) => format!("Pull requests ({count})"),
+                None => "Pull requests".to_owned(),
+            },
+        ),
+        (
+            RepoPageTab::Releases,
+            match release_count {
+                Some(count) => format!("Releases ({count})"),
+                None => "Releases".to_owned(),
+            },
+        ),
+        (RepoPageTab::Activity, "Activity".to_owned()),
+    ];
+    ui.horizontal(|ui| {
+        for (tab, label) in tabs {
+            let selected = app.repository_view.page_tab == tab;
             if ui
                 .add(
                     subtle_button(
@@ -1116,34 +1344,335 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .clicked()
                 && !selected
             {
-                app.repository_view.tab = tab;
-                app.repository_view.selected_item = None;
+                app.repository_view.page_tab = tab;
+                match tab {
+                    RepoPageTab::Issues => {
+                        app.repository_view.tab = RepositoryTab::Issues;
+                        app.repository_view.selected_item = None;
+                        app.repository_view.reset_item_forms();
+                    }
+                    RepoPageTab::PullRequests => {
+                        app.repository_view.tab = RepositoryTab::PullRequests;
+                        app.repository_view.selected_item = None;
+                        app.repository_view.reset_item_forms();
+                    }
+                    _ => {}
+                }
             }
         }
     });
     ui.add_space(10.0);
 
-    let tab = app.repository_view.tab;
-    let slot = tab.slot(&key);
+    match app.repository_view.page_tab {
+        RepoPageTab::Code => code_tab(app, ui, p, &key),
+        RepoPageTab::Issues => issues_panel(app, ui, p, &key),
+        RepoPageTab::PullRequests => pulls_panel(app, ui, p, &key),
+        RepoPageTab::Releases => releases_tab(app, ui, p, &key),
+        RepoPageTab::Activity => activity_tab(app, ui, p, &key),
+    }
+}
+
+fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let slot = format!("{key}:issues");
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
-        status_line(ui, p, &format!("Could not load items: {error}"), true);
+        status_line(ui, p, &format!("Could not load issues: {error}"), true);
         ui.add_space(8.0);
         if ui.add(subtle_button(p, "Retry")).clicked() {
             app.retry_repository_load();
         }
         return;
     }
-
-    match tab {
-        RepositoryTab::Issues => match app.repository_view.issues.get(&key).cloned() {
-            Some(issues) => show_issues(app, ui, p, &issues),
-            None => loading_state(ui, p, &app.repository_view.loading, &slot, "issues"),
-        },
-        RepositoryTab::PullRequests => match app.repository_view.pulls.get(&key).cloned() {
-            Some(pulls) => show_pulls(app, ui, p, &pulls),
-            None => loading_state(ui, p, &app.repository_view.loading, &slot, "pull requests"),
-        },
+    match app.repository_view.issues.get(key).cloned() {
+        Some(issues) => show_issues(app, ui, p, &issues),
+        None => loading_state(ui, p, &app.repository_view.loading, &slot, "issues"),
     }
+}
+
+fn pulls_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let slot = format!("{key}:pulls");
+    if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
+        status_line(
+            ui,
+            p,
+            &format!("Could not load pull requests: {error}"),
+            true,
+        );
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            app.retry_repository_load();
+        }
+        return;
+    }
+    match app.repository_view.pulls.get(key).cloned() {
+        Some(pulls) => show_pulls(app, ui, p, &pulls),
+        None => loading_state(ui, p, &app.repository_view.loading, &slot, "pull requests"),
+    }
+}
+
+fn browser_overview(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    key: &str,
+) -> Option<RepoOverview> {
+    if let Some(error) = app.repository_view.browser.error.clone() {
+        status_line(ui, p, &format!("Could not load repository: {error}"), true);
+        ui.add_space(8.0);
+        if ui.add(subtle_button(p, "Retry")).clicked() {
+            app.retry_repo_browser();
+        }
+        return None;
+    }
+    match app.repository_view.browser.overview.clone() {
+        Some(overview) if app.repository_view.browser.repo_key.as_deref() == Some(key) => {
+            Some(overview)
+        }
+        _ => {
+            card(ui, p, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Loading repository...").color(p.muted));
+                });
+            });
+            None
+        }
+    }
+}
+
+fn format_size(size: u64) -> String {
+    if size >= 1024 * 1024 {
+        format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
+    } else if size >= 1024 {
+        format!("{:.1} KB", size as f64 / 1024.0)
+    } else {
+        format!("{size} B")
+    }
+}
+
+fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let Some(overview) = browser_overview(app, ui, p, key) else {
+        return;
+    };
+    let current_branch = overview.branch.clone();
+    ui.horizontal(|ui| {
+        let mut selected = current_branch.clone();
+        egui::ComboBox::new(
+            "repo_branch",
+            RichText::new("Branch").small().strong().color(p.muted),
+        )
+        .selected_text(&selected)
+        .show_ui(ui, |ui| {
+            for branch in &overview.branches {
+                ui.selectable_value(&mut selected, branch.clone(), branch);
+            }
+        });
+        if selected != current_branch {
+            app.set_repo_branch(selected);
+        }
+        if !overview.path.is_empty() {
+            ui.add_space(6.0);
+            if ui.add(subtle_button(p, "Root")).clicked() {
+                app.open_repo_path(String::new());
+            }
+            let mut accumulated = String::new();
+            for (index, segment) in overview.path.split('/').enumerate() {
+                if !accumulated.is_empty() {
+                    accumulated.push('/');
+                }
+                accumulated.push_str(segment);
+                ui.label(RichText::new("/").color(p.muted));
+                let target = accumulated.clone();
+                if ui.add(subtle_button(p, segment)).clicked() {
+                    app.open_repo_path(target);
+                }
+                let _ = index;
+            }
+        }
+    });
+    ui.add_space(8.0);
+
+    if let Some(commit) = overview.commits.first() {
+        egui::Frame::default()
+            .fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&commit.author).strong().color(p.text));
+                    let short: String = commit.sha.chars().take(7).collect();
+                    badge(ui, p, &short, p.canvas, p.muted);
+                    ui.label(RichText::new(&commit.message).color(p.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(date) = commit.date {
+                            ui.label(
+                                RichText::new(super::relative_time(date))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                    });
+                });
+            });
+        ui.add_space(8.0);
+    }
+
+    card(ui, p, |ui| {
+        if overview.entries.is_empty() {
+            ui.label(
+                RichText::new("No files in this directory on the selected branch.").color(p.muted),
+            );
+        }
+        for (index, entry) in overview.entries.iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.horizontal(|ui| {
+                if entry.is_dir {
+                    badge(ui, p, "dir", p.brand_soft, p.brand_strong);
+                } else {
+                    badge(ui, p, "file", p.canvas, p.muted);
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(&entry.name).strong().color(p.text))
+                            .frame(false),
+                    )
+                    .on_hover_text(if entry.is_dir {
+                        "Open directory"
+                    } else {
+                        "Open file on forge"
+                    })
+                    .clicked()
+                {
+                    if entry.is_dir {
+                        app.open_repo_path(entry.path.clone());
+                    } else if let Some(url) = &entry.html_url {
+                        let _ = open::that(url);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(size) = entry.size {
+                        ui.label(RichText::new(format_size(size)).small().color(p.muted));
+                    }
+                    if !entry.is_dir
+                        && let Some(url) = &entry.html_url
+                    {
+                        link_button(ui, p, "Open", url);
+                    }
+                });
+            });
+        }
+    });
+    ui.add_space(12.0);
+
+    if let Some(readme) = &overview.readme {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&readme.path).strong().color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(url) = &readme.html_url {
+                        link_button(ui, p, "Open on forge", url);
+                    }
+                });
+            });
+            ui.separator();
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("repo_readme")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    ui.label(RichText::new(&readme.content).color(p.text));
+                });
+        });
+    } else if overview.path.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(RichText::new("No README found on this branch.").color(p.muted));
+        });
+    }
+}
+
+fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let Some(overview) = browser_overview(app, ui, p, key) else {
+        return;
+    };
+    if overview.releases.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(RichText::new("No releases published yet.").color(p.muted));
+        });
+        return;
+    }
+    card(ui, p, |ui| {
+        for (index, release) in overview.releases.iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.horizontal(|ui| {
+                badge(ui, p, &release.tag, p.brand_soft, p.brand_strong);
+                ui.label(RichText::new(&release.name).strong().color(p.text));
+                if release.prerelease {
+                    badge(ui, p, "pre-release", p.gold_soft, p.warning);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(date) = release.published_at {
+                        ui.label(
+                            RichText::new(super::relative_time(date))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                    if let Some(url) = &release.html_url {
+                        link_button(ui, p, "Open", url);
+                    }
+                });
+            });
+            if let Some(body) = release
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|body| !body.is_empty())
+            {
+                ui.label(RichText::new(body).small().color(p.muted));
+            }
+        }
+    });
+}
+
+fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let Some(overview) = browser_overview(app, ui, p, key) else {
+        return;
+    };
+    if overview.commits.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(RichText::new("No commits found on this branch.").color(p.muted));
+        });
+        return;
+    }
+    card(ui, p, |ui| {
+        for (index, commit) in overview.commits.iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.horizontal(|ui| {
+                let short: String = commit.sha.chars().take(7).collect();
+                badge(ui, p, &short, p.canvas, p.muted);
+                ui.label(RichText::new(&commit.message).strong().color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(date) = commit.date {
+                        ui.label(
+                            RichText::new(super::relative_time(date))
+                                .small()
+                                .color(p.muted),
+                        );
+                    }
+                    if let Some(url) = &commit.html_url {
+                        link_button(ui, p, "Open", url);
+                    }
+                });
+            });
+            ui.label(RichText::new(&commit.author).small().color(p.muted));
+        }
+    });
 }
 
 fn loading_state(ui: &mut egui::Ui, p: &Palette, loading: &[String], slot: &str, noun: &str) {

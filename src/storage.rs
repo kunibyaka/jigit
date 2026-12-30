@@ -38,6 +38,13 @@ pub struct AppConfig {
     pub ui: UiPrefs,
 }
 
+/// A repository explicitly followed in the top-level Issues / Pull requests views.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackedRepo {
+    pub account_id: String,
+    pub full_name: String,
+}
+
 /// Non-secret interface preferences persisted between launches.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UiPrefs {
@@ -53,6 +60,10 @@ pub struct UiPrefs {
     pub notification_forge: Option<String>,
     #[serde(default)]
     pub search: String,
+    #[serde(default)]
+    pub active_account: Option<String>,
+    #[serde(default)]
+    pub tracked_repos: Vec<TrackedRepo>,
 }
 
 impl Default for UiPrefs {
@@ -64,6 +75,8 @@ impl Default for UiPrefs {
             notification_filter: default_notification_filter(),
             notification_forge: None,
             search: String::new(),
+            active_account: None,
+            tracked_repos: Vec::new(),
         }
     }
 }
@@ -227,6 +240,11 @@ mod tests {
                 notification_filter: "unread".into(),
                 notification_forge: Some("github".into()),
                 search: "release".into(),
+                active_account: Some("codeberg:codeberg.org:alice".into()),
+                tracked_repos: vec![TrackedRepo {
+                    account_id: "codeberg:codeberg.org:alice".into(),
+                    full_name: "alice/demo".into(),
+                }],
             },
         };
         let json = serde_json::to_string(&config).unwrap();
@@ -238,6 +256,11 @@ mod tests {
         assert_eq!(decoded.ui.repo_filter.as_deref(), Some("codeberg"));
         assert_eq!(decoded.ui.repo_sort, "stars");
         assert_eq!(decoded.ui.search, "release");
+        assert_eq!(decoded.ui.tracked_repos.len(), 1);
+        assert_eq!(
+            decoded.ui.active_account.as_deref(),
+            Some("codeberg:codeberg.org:alice")
+        );
         assert!(!json.contains("token"));
     }
 
@@ -249,5 +272,7 @@ mod tests {
         assert_eq!(config.ui.notification_filter, "all");
         assert_eq!(config.ui.repo_sort, "updated");
         assert!(config.ui.notification_forge.is_none());
+        assert!(config.ui.active_account.is_none());
+        assert!(config.ui.tracked_repos.is_empty());
     }
 }

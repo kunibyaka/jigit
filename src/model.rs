@@ -336,6 +336,54 @@ pub struct Repo {
     pub html_url: String,
 }
 
+/// One file or directory in a repository tree listing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub html_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoReadme {
+    pub path: String,
+    pub content: String,
+    pub html_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoCommit {
+    pub sha: String,
+    pub message: String,
+    pub author: String,
+    pub date: Option<DateTime<Utc>>,
+    pub html_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoRelease {
+    pub tag: String,
+    pub name: String,
+    pub body: Option<String>,
+    pub published_at: Option<DateTime<Utc>>,
+    pub html_url: Option<String>,
+    pub prerelease: bool,
+}
+
+/// Everything needed to render a Codeberg-style repository code page.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoOverview {
+    pub branch: String,
+    pub branches: Vec<String>,
+    pub path: String,
+    pub entries: Vec<RepoEntry>,
+    pub readme: Option<RepoReadme>,
+    pub commits: Vec<RepoCommit>,
+    pub releases: Vec<RepoRelease>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,

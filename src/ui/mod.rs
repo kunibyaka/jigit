@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod compose;
 pub mod dashboard;
+pub mod items;
 pub mod notifications;
 pub mod repos;
 pub mod repository;
@@ -12,7 +13,7 @@ pub mod widgets;
 use crate::demo;
 use crate::forge::ForgeRegistry;
 use crate::model::{Account, ForgeCapabilities, ForgeKind, Workspace};
-use crate::storage::AppConfig;
+use crate::storage::{AppConfig, TrackedRepo};
 use crate::theme::{self, Palette, ThemeMode};
 use crate::worker::{Command, Event, Worker};
 use chrono::{DateTime, Utc};
@@ -28,6 +29,8 @@ pub enum View {
     Dashboard,
     Repositories,
     Repository,
+    Issues,
+    PullRequests,
     Notifications,
     People,
     Compose,
@@ -40,6 +43,8 @@ impl View {
             Self::Dashboard => "Dashboard",
             Self::Repositories => "Repositories",
             Self::Repository => "Repository",
+            Self::Issues => "Issues",
+            Self::PullRequests => "Pull requests",
             Self::Notifications => "Notifications",
             Self::People => "People",
             Self::Compose => "Create",
@@ -51,6 +56,8 @@ impl View {
         match self {
             Self::Dashboard => "dashboard",
             Self::Repositories | Self::Repository => "repositories",
+            Self::Issues => "issues",
+            Self::PullRequests => "pull-requests",
             Self::Notifications => "notifications",
             Self::People => "people",
             Self::Compose => "compose",
@@ -61,6 +68,8 @@ impl View {
     fn from_key(key: &str) -> Self {
         match key {
             "repositories" => Self::Repositories,
+            "issues" => Self::Issues,
+            "pull-requests" => Self::PullRequests,
             "notifications" => Self::Notifications,
             "people" => Self::People,
             "compose" => Self::Compose,
@@ -91,6 +100,9 @@ pub struct JigitApp {
     pub notification_forge: Option<ForgeKind>,
     pub repository_view: repository::RepositoryState,
     pub user_view: users::UserViewState,
+    pub dashboard_profile: users::ProfileSlot,
+    pub account_errors: HashMap<String, String>,
+    pub onboarding_form_open: bool,
     last_refresh: Instant,
 }
 
@@ -128,6 +140,9 @@ impl JigitApp {
             notification_forge,
             repository_view: repository::RepositoryState::default(),
             user_view: users::UserViewState::default(),
+            dashboard_profile: users::ProfileSlot::default(),
+            account_errors: HashMap::new(),
+            onboarding_form_open: false,
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
@@ -173,9 +188,66 @@ impl JigitApp {
         self.workspaces.get(account_id)
     }
 
+    /// Accounts visible under the current account filter. Falls back to all
+    /// accounts when the stored active account no longer exists.
+    pub fn visible_accounts(&self) -> Vec<Account> {
+        let accounts = self.all_accounts();
+        if let Some(active) = self.config.ui.active_account.as_deref()
+            && accounts.iter().any(|account| account.id == active)
+        {
+            return accounts
+                .into_iter()
+                .filter(|account| account.id == active)
+                .collect();
+        }
+        accounts
+    }
+
+    /// The account whose profile is shown on the Dashboard.
+    pub fn active_account(&self) -> Option<Account> {
+        let accounts = self.all_accounts();
+        if let Some(active) = self.config.ui.active_account.as_deref()
+            && let Some(account) = accounts.iter().find(|account| account.id == active)
+        {
+            return Some(account.clone());
+        }
+        accounts.into_iter().next()
+    }
+
+    pub fn set_active_account(&mut self, account_id: Option<String>) {
+        self.config.ui.active_account = account_id;
+        self.save_config();
+    }
+
+    pub fn is_tracked(&self, account_id: &str, full_name: &str) -> bool {
+        self.config
+            .ui
+            .tracked_repos
+            .iter()
+            .any(|tracked| tracked.account_id == account_id && tracked.full_name == full_name)
+    }
+
+    pub fn toggle_tracked(&mut self, account_id: &str, full_name: &str) {
+        if let Some(index) =
+            self.config.ui.tracked_repos.iter().position(|tracked| {
+                tracked.account_id == account_id && tracked.full_name == full_name
+            })
+        {
+            self.config.ui.tracked_repos.remove(index);
+            self.set_status(format!("Stopped tracking {full_name}."), false);
+        } else {
+            self.config.ui.tracked_repos.push(TrackedRepo {
+                account_id: account_id.to_owned(),
+                full_name: full_name.to_owned(),
+            });
+            self.set_status(format!("Tracking {full_name}."), false);
+        }
+        self.save_config();
+    }
+
     pub fn combined_repos(&self) -> Vec<crate::model::Repo> {
         let mut result = Vec::new();
-        for account in self.all_accounts() {
+        for account in self.visible_accounts() {
             let workspace = if self.is_demo(&account.id) {
                 Some(
                     self.workspaces
@@ -213,7 +285,7 @@ impl JigitApp {
 
     pub fn combined_notifications(&self) -> Vec<crate::model::Notification> {
         let mut result = Vec::new();
-        for account in self.all_accounts() {
+        for account in self.visible_accounts() {
             let workspace = if self.is_demo(&account.id) {
                 Some(
                     self.workspaces
@@ -234,7 +306,7 @@ impl JigitApp {
     /// Count unread notifications without cloning every workspace list.
     pub fn unread_notification_count(&self) -> usize {
         let mut count = 0;
-        for account in self.all_accounts() {
+        for account in self.visible_accounts() {
             if let Some(workspace) = self.workspaces.get(&account.id) {
                 count += workspace
                     .notifications
@@ -282,7 +354,14 @@ impl JigitApp {
     fn load_demo_workspaces(&mut self) {
         let ws = demo::workspace();
         for account in demo::accounts() {
-            self.workspaces.insert(account.id.clone(), ws.clone());
+            let mut account_ws = ws.clone();
+            account_ws
+                .repos
+                .retain(|repo| repo.account_id == account.id);
+            account_ws
+                .notifications
+                .retain(|note| note.account_id == account.id);
+            self.workspaces.insert(account.id.clone(), account_ws);
         }
     }
 
@@ -345,10 +424,9 @@ impl JigitApp {
         for (key, view) in [
             (Key::Num1, View::Dashboard),
             (Key::Num2, View::Repositories),
-            (Key::Num3, View::Notifications),
-            (Key::Num4, View::People),
-            (Key::Num5, View::Compose),
-            (Key::Num6, View::Accounts),
+            (Key::Num3, View::Issues),
+            (Key::Num4, View::PullRequests),
+            (Key::Num5, View::Notifications),
         ] {
             let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
@@ -377,6 +455,7 @@ impl JigitApp {
     }
 
     pub fn refresh_account(&mut self, account: &Account) {
+        self.account_errors.remove(&account.id);
         self.loading.push(account.id.clone());
         self.worker.send(Command::LoadWorkspace {
             account: account.clone(),
@@ -385,7 +464,16 @@ impl JigitApp {
 
     pub fn remove_account(&mut self, account_id: &str) {
         self.config.accounts.retain(|a| a.id != account_id);
+        self.config
+            .ui
+            .tracked_repos
+            .retain(|tracked| tracked.account_id != account_id);
+        if self.config.ui.active_account.as_deref() == Some(account_id) {
+            self.config.ui.active_account = None;
+        }
         self.workspaces.remove(account_id);
+        self.account_errors.remove(account_id);
+        self.loading.retain(|id| id != account_id);
         self.save_config();
         self.worker.send(Command::DeleteAccount {
             account_id: account_id.to_owned(),
@@ -500,6 +588,7 @@ impl JigitApp {
                                 format!("Connected to {} as @{}", account.forge, account.username),
                                 false,
                             );
+                            self.account_errors.remove(&account.id);
                             self.refresh_account(&account);
                         }
                         Err(err) => {
@@ -540,6 +629,7 @@ impl JigitApp {
                         Ok(ws) => {
                             let repo_count = ws.repos.len();
                             let warning = ws.warnings.first().cloned();
+                            self.account_errors.remove(&account_id);
                             self.workspaces.insert(account_id, ws);
                             match warning {
                                 Some(warning) => self.set_status(
@@ -552,7 +642,10 @@ impl JigitApp {
                                 ),
                             }
                         }
-                        Err(err) => self.set_status(format!("Sync failed: {err}"), true),
+                        Err(err) => {
+                            self.account_errors.insert(account_id, err.clone());
+                            self.set_status(format!("Sync failed: {err}"), true);
+                        }
                     }
                 }
                 Event::IssuesLoaded { key, result } => {
@@ -671,6 +764,14 @@ impl JigitApp {
                 } => {
                     self.apply_repo_search(account_id, query, result);
                 }
+                Event::RepoOverviewLoaded {
+                    key,
+                    branch,
+                    path,
+                    result,
+                } => {
+                    self.apply_repo_overview(key, branch, path, result);
+                }
                 Event::NotificationMarked {
                     result: Err(err), ..
                 } => self.set_status(format!("Failed to mark notification read: {err}"), true),
@@ -702,14 +803,20 @@ impl JigitApp {
 impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_events();
-        self.handle_shortcuts(ui.ctx());
-        self.maybe_auto_refresh(ui.ctx());
         if self.applied_theme != self.config.theme {
             theme::install(ui.ctx(), self.config.theme);
             self.applied_theme = self.config.theme;
         }
         let p = Palette::for_mode(self.config.theme);
 
+        // First launch: no connected accounts and no demo workspace yet.
+        if self.config.accounts.is_empty() && !self.config.demo_enabled {
+            self.render_onboarding(ui, &p);
+            return;
+        }
+
+        self.handle_shortcuts(ui.ctx());
+        self.maybe_auto_refresh(ui.ctx());
         self.render_sidebar(ui, &p);
         self.render_main(ui, &p);
     }
@@ -720,17 +827,88 @@ impl eframe::App for JigitApp {
 }
 
 impl JigitApp {
+    fn render_onboarding(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(p.canvas))
+            .show(ui, |ui| {
+                if self.onboarding_form_open {
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::subtle_button(p, "Back")).clicked() {
+                            self.onboarding_form_open = false;
+                        }
+                        ui.label(RichText::new("Connect an account").strong().color(p.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(theme::subtle_button(p, "Use demo workspace"))
+                                .clicked()
+                            {
+                                self.enable_demo();
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("onboarding_scroll")
+                        .show(ui, |ui| {
+                            ui.set_max_width(760.0);
+                            accounts::show(self, ui, p);
+                        });
+                    return;
+                }
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.2).max(36.0));
+                    widgets::logo(ui, p, 64.0);
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("jigit").size(32.0).strong().color(p.text));
+                    ui.label(
+                        RichText::new("One desktop client for GitHub and Codeberg.").color(p.muted),
+                    );
+                    ui.add_space(28.0);
+                    let width = (ui.available_width() - 80.0).clamp(320.0, 760.0);
+                    let button = ui.add_sized(
+                        [width, 92.0],
+                        theme::primary_button(
+                            p,
+                            RichText::new("+ Add account").size(24.0).strong(),
+                        ),
+                    );
+                    if button.clicked() {
+                        self.onboarding_form_open = true;
+                    }
+                    ui.add_space(14.0);
+                    if ui
+                        .add(theme::subtle_button(
+                            p,
+                            "Explore the offline demo workspace",
+                        ))
+                        .clicked()
+                    {
+                        self.enable_demo();
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(
+                            "Tokens are stored in your OS keyring, never in accounts.json.",
+                        )
+                        .small()
+                        .color(p.muted),
+                    );
+                });
+            });
+    }
+
     fn render_sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let unread = self.unread_notification_count();
         let accounts = self.all_accounts();
+        let active_account = self.config.ui.active_account.clone();
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
-            .exact_size(216.0)
+            .exact_size(232.0)
             .frame(
                 egui::Frame::default()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(14, 16)),
+                    .inner_margin(egui::Margin::symmetric(12, 16)),
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -751,7 +929,6 @@ impl JigitApp {
                     });
                 });
                 ui.add_space(20.0);
-
                 ui.label(
                     RichText::new("WORKSPACE")
                         .small()
@@ -766,9 +943,7 @@ impl JigitApp {
                     "Dashboard",
                     self.view == View::Dashboard,
                     None,
-                    || {
-                        self.set_view(View::Dashboard);
-                    },
+                    || self.set_view(View::Dashboard),
                 );
                 nav_item(
                     ui,
@@ -776,9 +951,18 @@ impl JigitApp {
                     "Repositories",
                     matches!(self.view, View::Repositories | View::Repository),
                     None,
-                    || {
-                        self.set_view(View::Repositories);
-                    },
+                    || self.set_view(View::Repositories),
+                );
+                nav_item(ui, p, "Issues", self.view == View::Issues, None, || {
+                    self.set_view(View::Issues);
+                });
+                nav_item(
+                    ui,
+                    p,
+                    "Pull requests",
+                    self.view == View::PullRequests,
+                    None,
+                    || self.set_view(View::PullRequests),
                 );
                 nav_item(
                     ui,
@@ -786,87 +970,72 @@ impl JigitApp {
                     "Notifications",
                     self.view == View::Notifications,
                     (unread > 0).then(|| unread.to_string()),
-                    || {
-                        self.set_view(View::Notifications);
-                    },
+                    || self.set_view(View::Notifications),
                 );
-                nav_item(ui, p, "People", self.view == View::People, None, || {
-                    self.set_view(View::People);
-                });
-                nav_item(ui, p, "Create", self.view == View::Compose, None, || {
-                    self.set_view(View::Compose);
-                });
-                nav_item(ui, p, "Accounts", self.view == View::Accounts, None, || {
-                    self.set_view(View::Accounts);
-                });
-
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("CONNECTED")
-                            .small()
-                            .strong()
-                            .color(p.sidebar_muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(RichText::new("+").size(15.0).color(p.sidebar_text))
-                            .on_hover_text("Add an account")
-                            .clicked()
-                        {
-                            self.set_view(View::Accounts);
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-
-                if accounts.is_empty() {
-                    ui.label(
-                        RichText::new("No accounts yet")
-                            .small()
-                            .color(p.sidebar_muted),
-                    );
-                }
-                for account in &accounts {
-                    ui.horizontal(|ui| {
-                        widgets::forge_dot(ui, p, &account.forge);
-                        let account_forge = account.forge.clone();
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(&account.username).color(p.sidebar_text),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text("View profile and activity")
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            self.open_user(&account.id, &account.username);
-                        }
-                        ui.label(
-                            RichText::new(format!("· {}", self.adapter_label(&account_forge)))
-                                .small()
-                                .color(p.sidebar_muted),
-                        );
-                    });
-                }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(8.0);
-                    let theme_label = format!("{} mode", self.config.theme.label());
-                    if ui
-                        .button(RichText::new(theme_label).small().color(p.sidebar_muted))
-                        .clicked()
-                    {
-                        self.config.theme = self.config.theme.toggle();
-                        self.save_config();
-                    }
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(concat!("jigit ", env!("CARGO_PKG_VERSION")))
                             .small()
                             .color(p.sidebar_muted),
                     );
+                    let theme_label = format!("{} mode", self.config.theme.label());
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(theme_label).small().color(p.sidebar_muted),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        self.config.theme = self.config.theme.toggle();
+                        self.save_config();
+                    }
+                    ui.add_space(4.0);
+                    nav_item(
+                        ui,
+                        p,
+                        "Manage accounts",
+                        self.view == View::Accounts,
+                        None,
+                        || self.set_view(View::Accounts),
+                    );
+                    ui.add_space(8.0);
+                    nav_item(
+                        ui,
+                        p,
+                        "All accounts",
+                        active_account.is_none(),
+                        None,
+                        || {
+                            self.set_active_account(None);
+                        },
+                    );
+                    for account in accounts.iter().rev() {
+                        let selected = active_account.as_deref() == Some(account.id.as_str());
+                        let dot = if self.account_errors.contains_key(&account.id) {
+                            p.danger
+                        } else if self.workspaces.contains_key(&account.id) {
+                            p.success
+                        } else if self.loading.contains(&account.id) {
+                            p.gold
+                        } else {
+                            p.danger
+                        };
+                        if account_row(ui, p, account, selected, dot) {
+                            self.set_active_account(Some(account.id.clone()));
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("ACCOUNTS")
+                            .small()
+                            .strong()
+                            .color(p.sidebar_muted),
+                    );
+                    ui.add_space(6.0);
                 });
             });
     }
@@ -890,7 +1059,7 @@ impl JigitApp {
                                 |ui| {
                                     if ui
                                         .add(theme::primary_button(p, "New"))
-                                        .on_hover_text("Create an issue or pull request (Ctrl+5)")
+                                        .on_hover_text("Create an issue or pull request")
                                         .clicked()
                                     {
                                         self.compose.mode = compose::ComposeMode::Issue;
@@ -935,6 +1104,14 @@ impl JigitApp {
                                     if !self.loading.is_empty() {
                                         ui.spinner();
                                     }
+                                    if ui
+                                        .add(theme::subtle_button(p, "Profile"))
+                                        .on_hover_text("Your profile and activity")
+                                        .clicked()
+                                        && let Some(account) = self.active_account()
+                                    {
+                                        self.open_user(&account.id, &account.username);
+                                    }
                                 },
                             );
                         });
@@ -953,8 +1130,8 @@ impl JigitApp {
                         egui::Frame::default()
                             .inner_margin(egui::Margin::symmetric(24, 20))
                             .show(ui, |ui| {
-                                let max_width = ui.available_width().min(1040.0);
-                                ui.set_max_width(max_width);
+                                let full_width = ui.available_width();
+                                ui.set_min_width(full_width);
                                 if let Some((message, is_error)) = &self.status {
                                     widgets::status_line(ui, p, message, *is_error);
                                     ui.add_space(10.0);
@@ -963,6 +1140,8 @@ impl JigitApp {
                                     View::Dashboard => dashboard::show(self, ui, p),
                                     View::Repositories => repos::show(self, ui, p),
                                     View::Repository => repository::show(self, ui, p),
+                                    View::Issues => items::show_issues(self, ui, p),
+                                    View::PullRequests => items::show_pull_requests(self, ui, p),
                                     View::Notifications => notifications::show(self, ui, p),
                                     View::People => users::show(self, ui, p),
                                     View::Compose => compose::show(self, ui, p),
@@ -972,6 +1151,80 @@ impl JigitApp {
                     });
             });
     }
+}
+
+fn account_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account: &Account,
+    selected: bool,
+    status: egui::Color32,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    let fill = if selected {
+        p.brand
+    } else if response.hovered() {
+        p.sidebar_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    {
+        let painter = ui.painter();
+        painter.rect_filled(rect, 6.0, fill);
+        let avatar_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, rect.center().y - 13.0),
+            egui::vec2(26.0, 26.0),
+        );
+        painter.rect_filled(avatar_rect, 7.0, p.forge_dot(&account.forge));
+        let initials_color = if account.forge == ForgeKind::GITHUB {
+            p.sidebar_text
+        } else {
+            p.on_brand
+        };
+        painter.text(
+            avatar_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            account.initials(),
+            egui::FontId::proportional(10.0),
+            initials_color,
+        );
+        let text_x = avatar_rect.right() + 8.0;
+        let name_color = if selected { p.on_brand } else { p.sidebar_text };
+        let sub_color = if selected {
+            p.on_brand
+        } else {
+            p.sidebar_muted
+        };
+        painter.text(
+            egui::pos2(text_x, rect.center().y - 8.0),
+            egui::Align2::LEFT_CENTER,
+            account.label(),
+            egui::FontId::proportional(13.0),
+            name_color,
+        );
+        painter.text(
+            egui::pos2(text_x, rect.center().y + 7.0),
+            egui::Align2::LEFT_CENTER,
+            format!("@{} · {}", account.username, account.host),
+            egui::FontId::proportional(10.0),
+            sub_color,
+        );
+        painter.circle_filled(
+            egui::pos2(rect.right() - 14.0, rect.center().y),
+            4.5,
+            status,
+        );
+    }
+    let response = response
+        .on_hover_text(format!(
+            "{} · @{} on {}",
+            account.label(),
+            account.username,
+            account.host
+        ))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.clicked()
 }
 
 fn nav_item(
@@ -995,10 +1248,9 @@ fn nav_item(
     let hint = match label {
         "Dashboard" => "Ctrl+1",
         "Repositories" => "Ctrl+2",
-        "Notifications" => "Ctrl+3",
-        "People" => "Ctrl+4",
-        "Create" => "Ctrl+5",
-        "Accounts" => "Ctrl+6",
+        "Issues" => "Ctrl+3",
+        "Pull requests" => "Ctrl+4",
+        "Notifications" => "Ctrl+5",
         _ => "",
     };
     {

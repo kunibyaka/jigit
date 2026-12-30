@@ -20,6 +20,52 @@ pub struct UserViewState {
     pub error: Option<String>,
 }
 
+/// Profile load state for the Dashboard's active account.
+#[derive(Default)]
+pub struct ProfileSlot {
+    pub key: Option<String>,
+    pub loading: bool,
+    pub overview: Option<UserOverview>,
+    pub error: Option<String>,
+}
+
+impl JigitApp {
+    pub fn ensure_dashboard_profile(&mut self) {
+        let Some(account) = self.active_account() else {
+            return;
+        };
+        let key = user_key(&account.id, &account.username);
+        let settled = self.dashboard_profile.key.as_deref() == Some(key.as_str())
+            && (self.dashboard_profile.loading
+                || self.dashboard_profile.overview.is_some()
+                || self.dashboard_profile.error.is_some());
+        if settled {
+            return;
+        }
+        self.dashboard_profile.key = Some(key);
+        self.dashboard_profile.overview = None;
+        self.dashboard_profile.error = None;
+        if self.is_demo(&account.id) {
+            self.dashboard_profile.loading = false;
+            self.dashboard_profile.overview =
+                Some(demo::user_overview(&account, &account.username));
+        } else {
+            self.dashboard_profile.loading = true;
+            let username = account.username.clone();
+            self.worker
+                .send(Command::LoadUserOverview { account, username });
+        }
+    }
+
+    pub fn retry_dashboard_profile(&mut self) {
+        self.dashboard_profile.key = None;
+        self.dashboard_profile.loading = false;
+        self.dashboard_profile.overview = None;
+        self.dashboard_profile.error = None;
+        self.ensure_dashboard_profile();
+    }
+}
+
 impl JigitApp {
     pub fn open_user(&mut self, account_id: &str, username: &str) {
         let username = username.trim().trim_start_matches('@').to_owned();
@@ -62,6 +108,19 @@ impl JigitApp {
     }
 
     pub fn apply_user_loaded(&mut self, key: String, result: Result<UserOverview, String>) {
+        if self.dashboard_profile.key.as_deref() == Some(key.as_str()) {
+            self.dashboard_profile.loading = false;
+            match &result {
+                Ok(overview) => {
+                    self.dashboard_profile.overview = Some(overview.clone());
+                    self.dashboard_profile.error = None;
+                }
+                Err(err) => {
+                    self.dashboard_profile.overview = None;
+                    self.dashboard_profile.error = Some(err.clone());
+                }
+            }
+        }
         if self.user_view.requested_key.as_deref() != Some(key.as_str()) {
             return;
         }
@@ -397,7 +456,7 @@ fn level_color(p: &Palette, level: u32) -> Color32 {
     }
 }
 
-fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[ActivityDay]) {
+pub(crate) fn activity_card(ui: &mut egui::Ui, p: &Palette, activity: &[ActivityDay]) {
     let counts: HashMap<NaiveDate, u32> =
         activity.iter().map(|day| (day.date, day.count)).collect();
     let total: u32 = activity.iter().map(|day| day.count).sum();

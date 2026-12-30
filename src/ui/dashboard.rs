@@ -1,258 +1,316 @@
-//! Overview view: account strip, summary counters, recent activity, repositories.
+//! Main page: Codeberg-style profile overview for the active account.
 
 use super::JigitApp;
-use super::widgets::{card, forge_dot, link_button, section_title, subject_badge};
-use crate::theme::Palette;
-use egui::RichText;
+use super::widgets::{card, forge_dot, link_button, section_title, status_line};
+use crate::demo;
+use crate::model::{Account, UserOverview};
+use crate::theme::{Palette, primary_button, subtle_button};
+use egui::{RichText, Vec2};
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.add_space(2.0);
-    ui.label(RichText::new("Overview").heading().color(p.text));
-    ui.label(
-        RichText::new("Repositories, issues and notifications across every connected forge.")
-            .color(p.muted),
-    );
-    ui.add_space(12.0);
-
-    // Active accounts strip.
-    let accounts = app.all_accounts();
-    if accounts.is_empty() {
+    let Some(account) = app.active_account() else {
         card(ui, p, |ui| {
+            ui.label(RichText::new("No account selected.").color(p.muted));
+        });
+        return;
+    };
+    app.ensure_dashboard_profile();
+
+    let profile = app.dashboard_profile.overview.clone();
+    let loading = app.dashboard_profile.loading;
+    let error = app.dashboard_profile.error.clone();
+    let mut repos: Vec<_> = if let Some(workspace) = app.workspaces.get(&account.id) {
+        workspace
+            .repos
+            .iter()
+            .filter(|repo| repo.account_id == account.id)
+            .cloned()
+            .collect()
+    } else if app.is_demo(&account.id) {
+        demo::workspace()
+            .repos
+            .into_iter()
+            .filter(|repo| repo.account_id == account.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    repos.sort_by_key(|repo| std::cmp::Reverse(repo.updated_at));
+
+    let total_width = ui.available_width();
+    let left_width = 292.0;
+    let right_width = (total_width - left_width - 58.0).max(320.0);
+    ui.horizontal_top(|ui| {
+        // Left profile column.
+        ui.vertical(|ui| {
+            ui.set_width(left_width);
+            profile_card(app, ui, p, &account, profile.as_ref());
+        });
+        ui.add_space(18.0);
+        ui.separator();
+        ui.add_space(18.0);
+
+        // Right content column fills the remaining width.
+        ui.vertical(|ui| {
+            ui.set_width(right_width);
+            ui.set_max_width(right_width);
+            let display_name = profile
+                .as_ref()
+                .and_then(|overview| overview.profile.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| account.label());
             ui.label(
-                RichText::new("No accounts connected yet")
+                RichText::new(format!("Oh, hi {display_name}"))
+                    .size(28.0)
                     .strong()
                     .color(p.text),
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Add a GitHub or Codeberg personal access token, or load the offline demo workspace.")
-                    .color(p.muted),
+                RichText::new(format!(
+                    "Welcome to your {} workspace on {}. Use the tabs on the left to browse repositories, follow issues and pull requests, and triage notifications.",
+                    account.forge, account.host
+                ))
+                .color(p.muted),
             );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(crate::theme::primary_button(p, "Add account"))
-                    .clicked()
-                {
-                    app.view = super::View::Accounts;
-                }
-                if ui
-                    .add(crate::theme::subtle_button(p, "Load demo workspace"))
-                    .clicked()
-                {
-                    app.enable_demo();
-                }
-            });
-        });
-        return;
-    }
+            ui.add_space(16.0);
 
-    ui.horizontal_wrapped(|ui| {
-        for account in &accounts {
-            let frame = egui::Frame::default()
-                .fill(p.panel)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(5.0)
-                .inner_margin(egui::Margin::symmetric(10, 6));
-            frame.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    forge_dot(ui, p, &account.forge);
-                    ui.label(RichText::new(account.label()).strong().color(p.text));
-                    ui.label(
-                        RichText::new(format!("@{}", account.username))
-                            .small()
-                            .color(p.muted),
-                    );
-                });
-            });
-        }
-    });
-    ui.add_space(14.0);
-
-    let repos = app.combined_repos();
-    let notifications = app.combined_notifications();
-    let unread = notifications.iter().filter(|n| n.unread).count();
-    let issues = repos.iter().map(|r| r.open_issues).sum::<u64>();
-
-    // Summary cards.
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 36.0) / 4.0;
-        stat_card(
-            ui,
-            p,
-            width,
-            "Repositories",
-            &repos.len().to_string(),
-            p.brand,
-        );
-        stat_card(ui, p, width, "Open issues", &issues.to_string(), p.success);
-        stat_card(ui, p, width, "Unread", &unread.to_string(), p.gold);
-        stat_card(
-            ui,
-            p,
-            width,
-            "Forges",
-            &app.active_forge_count().to_string(),
-            p.brand_strong,
-        );
-    });
-    ui.add_space(18.0);
-
-    // Two-column content.
-    ui.columns(2, |columns| {
-        let left = &mut columns[0];
-        section_title(left, p, "Recent activity", Some("unified inbox"));
-        left.add_space(6.0);
-        card(left, p, |ui| {
-            if notifications.is_empty() {
-                ui.label(RichText::new("No notifications yet.").color(p.muted));
-            }
-            for (idx, note) in notifications.iter().take(6).enumerate() {
-                if idx > 0 {
-                    ui.separator();
-                }
-                ui.horizontal(|ui| {
-                    if note.unread {
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                ui.cursor().left_top(),
-                                egui::vec2(3.0, 16.0),
-                            ),
-                            1.0,
-                            p.gold,
-                        );
-                        ui.add_space(6.0);
-                    }
-                    forge_dot(ui, p, &app.forge_for(&note.account_id));
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(&note.subject_title)
-                                .strong()
-                                .color(if note.unread { p.text } else { p.muted }),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&note.repo_full_name).small().color(p.muted));
-                            subject_badge(ui, p, note.subject_type);
-                        });
+            if loading {
+                card(ui, p, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Loading profile and activity...").color(p.muted));
                     });
                 });
+                ui.add_space(12.0);
             }
-            ui.add_space(6.0);
-            if ui
-                .button(
-                    RichText::new("Open notification inbox")
-                        .small()
-                        .color(p.brand_strong),
-                )
-                .clicked()
-            {
-                app.view = super::View::Notifications;
-            }
-        });
-
-        let right = &mut columns[1];
-        section_title(right, p, "Your repositories", Some("recently updated"));
-        right.add_space(6.0);
-        card(right, p, |ui| {
-            if repos.is_empty() {
-                ui.label(RichText::new("No repositories loaded.").color(p.muted));
-            }
-            for (idx, repo) in repos.iter().take(6).enumerate() {
-                if idx > 0 {
-                    ui.separator();
+            if let Some(error) = &error {
+                status_line(ui, p, &format!("Could not load profile: {error}"), true);
+                ui.add_space(8.0);
+                if ui.add(subtle_button(p, "Retry")).clicked() {
+                    app.retry_dashboard_profile();
                 }
-                ui.horizontal(|ui| {
-                    forge_dot(ui, p, &repo.forge);
-                    ui.label(RichText::new(&repo.full_name).strong().color(p.text));
-                    if repo.private {
-                        super::widgets::badge(ui, p, "private", p.canvas, p.muted);
+                ui.add_space(12.0);
+            }
+
+            // Summary tiles.
+            let profile_stats = profile.as_ref().map(|overview| &overview.profile);
+            let public_repos = profile_stats
+                .map(|stats| stats.public_repos)
+                .unwrap_or(repos.len() as u64);
+            let followers = profile_stats.map(|stats| stats.followers).unwrap_or(0);
+            let following = profile_stats.map(|stats| stats.following).unwrap_or(0);
+            let tracked = app
+                .config
+                .ui
+                .tracked_repos
+                .iter()
+                .filter(|tracked| tracked.account_id == account.id)
+                .count();
+            ui.horizontal(|ui| {
+                let gap = ui.spacing().item_spacing.x;
+                let tile_width = ((ui.available_width() - gap * 3.0) / 4.0).max(96.0);
+                let inner_width = (tile_width - 28.0).max(60.0);
+                stat_tile(
+                    ui,
+                    p,
+                    inner_width,
+                    "Public repositories",
+                    &public_repos.to_string(),
+                );
+                stat_tile(ui, p, inner_width, "Followers", &followers.to_string());
+                stat_tile(ui, p, inner_width, "Following", &following.to_string());
+                stat_tile(
+                    ui,
+                    p,
+                    inner_width,
+                    "Tracked repositories",
+                    &tracked.to_string(),
+                );
+            });
+            ui.add_space(18.0);
+
+            // Repositories table-ish list.
+            ui.horizontal(|ui| {
+                section_title(
+                    ui,
+                    p,
+                    "Repositories",
+                    Some(&format!("{} loaded", repos.len())),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(subtle_button(p, "Browse all")).clicked() {
+                        app.set_view(super::View::Repositories);
                     }
                 });
-                if let Some(desc) = &repo.description {
-                    ui.label(RichText::new(desc).small().color(p.muted));
-                }
-                ui.horizontal(|ui| {
-                    if let Some(lang) = &repo.language {
-                        ui.label(RichText::new(lang).small().color(p.muted));
-                    }
+            });
+            ui.add_space(6.0);
+            card(ui, p, |ui| {
+                if repos.is_empty() {
                     ui.label(
-                        RichText::new(format!("{} stars", repo.stars))
-                            .small()
+                        RichText::new("No repositories loaded yet. Press Refresh to sync this account.")
                             .color(p.muted),
                     );
-                    link_button(ui, p, "Open", &repo.html_url);
-                });
-            }
-            ui.add_space(6.0);
-            if ui
-                .button(
-                    RichText::new("Browse all repositories")
-                        .small()
-                        .color(p.brand_strong),
-                )
-                .clicked()
-            {
-                app.view = super::View::Repositories;
+                }
+                for (index, repo) in repos.iter().take(6).enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.horizontal(|ui| {
+                        forge_dot(ui, p, &repo.forge);
+                        if ui
+                            .button(RichText::new(&repo.full_name).strong().color(p.text))
+                            .on_hover_text("Open repository")
+                            .clicked()
+                        {
+                            app.open_repository(&repo.account_id, &repo.full_name);
+                        }
+                        if let Some(language) = &repo.language {
+                            ui.label(RichText::new(language).small().color(p.muted));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            link_button(ui, p, "Open on forge", &repo.html_url);
+                            ui.label(
+                                RichText::new(format!("{} stars", repo.stars))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        });
+                    });
+                    if let Some(description) = &repo.description {
+                        ui.label(RichText::new(description).small().color(p.muted));
+                    }
+                }
+            });
+            ui.add_space(18.0);
+
+            if let Some(overview) = &profile {
+                section_title(ui, p, "Activity", Some("last 12 months"));
+                ui.add_space(6.0);
+                super::users::activity_card(ui, p, &overview.activity);
             }
         });
-    });
-
-    ui.add_space(18.0);
-    section_title(ui, p, "Quick actions", None);
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui
-            .add(crate::theme::primary_button(p, "New issue"))
-            .clicked()
-        {
-            app.compose.mode = super::compose::ComposeMode::Issue;
-            app.view = super::View::Compose;
-        }
-        if ui
-            .add(crate::theme::subtle_button(p, "New pull request"))
-            .clicked()
-        {
-            app.compose.mode = super::compose::ComposeMode::PullRequest;
-            app.view = super::View::Compose;
-        }
-        if ui
-            .add(crate::theme::subtle_button(p, "Refresh all"))
-            .clicked()
-        {
-            app.refresh_all();
-        }
     });
 }
 
-fn stat_card(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    width: f32,
-    label: &str,
-    value: &str,
-    accent: egui::Color32,
-) {
-    ui.set_min_width(width);
-    let frame = egui::Frame::default()
+fn stat_tile(ui: &mut egui::Ui, p: &Palette, width: f32, label: &str, value: &str) {
+    egui::Frame::default()
         .fill(p.panel)
         .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin {
-            left: 14,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        })
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(label).small().color(p.muted));
-                ui.label(RichText::new(value).size(22.0).strong().color(p.text));
-            });
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.add(egui::Label::new(RichText::new(value).size(22.0).strong().color(p.text)).wrap());
+            ui.add(egui::Label::new(RichText::new(label).small().color(p.muted)).wrap());
         });
-    let rect = frame.response.rect;
-    ui.painter().rect_filled(
-        egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0, rect.height())),
-        0.0,
-        accent,
-    );
+}
+
+fn profile_card(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account: &Account,
+    overview: Option<&UserOverview>,
+) {
+    let profile = overview.map(|overview| &overview.profile);
+    egui::Frame::default()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(16, 16))
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), egui::Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(rect, 12.0, p.forge_dot(&account.forge));
+                let initials = account.initials();
+                let color = if account.forge == crate::model::ForgeKind::GITHUB {
+                    p.sidebar_text
+                } else {
+                    p.on_brand
+                };
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    initials,
+                    egui::FontId::proportional(30.0),
+                    color,
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(
+                        profile
+                            .and_then(|profile| profile.name.clone())
+                            .filter(|name| !name.trim().is_empty())
+                            .unwrap_or_else(|| account.label()),
+                    )
+                    .size(19.0)
+                    .strong()
+                    .color(p.text),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("@{}", account.username)).color(p.muted));
+                    ui.label(RichText::new("·").color(p.muted));
+                    ui.label(RichText::new(account.forge.as_str()).color(p.muted));
+                });
+            });
+            ui.add_space(10.0);
+            if let Some(bio) = profile
+                .and_then(|profile| profile.bio.as_deref())
+                .filter(|bio| !bio.trim().is_empty())
+            {
+                ui.label(RichText::new(bio).color(p.text));
+                ui.add_space(8.0);
+            }
+            ui.separator();
+            ui.add_space(6.0);
+            if let Some(profile) = profile {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} followers", profile.followers))
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.label(RichText::new("·").small().color(p.muted));
+                    ui.label(
+                        RichText::new(format!("{} following", profile.following))
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.label(RichText::new("·").small().color(p.muted));
+                    ui.label(
+                        RichText::new(format!("{} repositories", profile.public_repos))
+                            .small()
+                            .color(p.muted),
+                    );
+                });
+                ui.add_space(6.0);
+                link_button(ui, p, "Open profile on forge", &profile.html_url);
+                if let Some(created) = profile.created_at {
+                    ui.label(
+                        RichText::new(format!("Joined {}", created.format("%b %d, %Y")))
+                            .small()
+                            .color(p.muted),
+                    );
+                }
+            } else {
+                ui.label(
+                    RichText::new(format!("Host: {}", account.host))
+                        .small()
+                        .color(p.muted),
+                );
+            }
+            ui.add_space(10.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 32.0],
+                    primary_button(p, "View full profile & activity"),
+                )
+                .clicked()
+            {
+                app.open_user(&account.id, &account.username);
+            }
+        });
 }

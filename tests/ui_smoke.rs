@@ -265,8 +265,16 @@ fn all_views_render_with_demo_data() {
     };
     h.state_mut().open_repository(&account_id, "acme/relay");
     h.run();
-    let repository_img = h.render().expect("render repository issues");
+    let repository_img = h.render().expect("render repository code page");
     maybe_save(&repository_img, "repository.png");
+
+    h.state_mut().repository_view.page_tab = jigit::ui::repository::RepoPageTab::Issues;
+    h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::Issues;
+    h.run();
+    let repository_issues_img = h.render().expect("render repository issues tab");
+    maybe_save(&repository_issues_img, "repository-issues.png");
+
+    h.state_mut().repository_view.page_tab = jigit::ui::repository::RepoPageTab::PullRequests;
     h.state_mut().repository_view.tab = jigit::ui::repository::RepositoryTab::PullRequests;
     h.state_mut().repository_view.merge_open = true;
     h.run();
@@ -287,6 +295,35 @@ fn all_views_render_with_demo_data() {
     let repository_review_img = h.render().expect("render repository review composer");
     maybe_save(&repository_review_img, "repository-review.png");
     h.state_mut().repository_view.reset_review_composer();
+
+    for (tab, name) in [
+        (
+            jigit::ui::repository::RepoPageTab::Releases,
+            "repository-releases.png",
+        ),
+        (
+            jigit::ui::repository::RepoPageTab::Activity,
+            "repository-activity.png",
+        ),
+    ] {
+        h.state_mut().repository_view.page_tab = tab;
+        h.run();
+        let frame = h.render().expect("render repository tab");
+        maybe_save(&frame, name);
+    }
+
+    // Cross-repository Issues / Pull requests over a tracked repo.
+    h.state_mut().toggle_tracked(&account_id, "acme/relay");
+    h.state_mut().search.clear();
+    for (view, name) in [
+        (View::Issues, "issues.png"),
+        (View::PullRequests, "pull-requests.png"),
+    ] {
+        h.state_mut().view = view;
+        h.run();
+        let frame = h.render().expect("render tracked items view");
+        maybe_save(&frame, name);
+    }
 
     // People view with demo profile and activity heatmap.
     h.state_mut().open_user(&account_id, "mira");
@@ -333,6 +370,18 @@ fn all_views_render_with_demo_data() {
     h.run();
     let dark = h.render().expect("render dark dashboard");
     maybe_save(&dark, "dashboard-dark.png");
+
+    // First-launch onboarding screen and the account setup form.
+    h.state_mut().config.demo_enabled = false;
+    h.state_mut().config.accounts.clear();
+    h.state_mut().onboarding_form_open = false;
+    h.run();
+    let onboarding = h.render().expect("render onboarding");
+    maybe_save(&onboarding, "onboarding.png");
+    h.state_mut().onboarding_form_open = true;
+    h.run();
+    let onboarding_form = h.render().expect("render onboarding account form");
+    maybe_save(&onboarding_form, "onboarding-form.png");
 
     drop(h);
     if let Some(dir) = std::env::var_os("JIGIT_CONFIG_DIR") {

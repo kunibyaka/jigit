@@ -7,7 +7,7 @@ use crate::forge::{ForgeError, ForgeRegistry, http_client};
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, Comment, ForgeKind, Issue, ItemUpdate, Label, MergeMethod, Milestone, PullRequest,
-    Repo, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
+    Repo, RepoOverview, Review, ReviewCommentInput, ReviewEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -141,6 +141,12 @@ pub enum Command {
         account: Account,
         query: String,
     },
+    LoadRepoOverview {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+    },
     GithubDeviceLogin {
         client_id: String,
         host: String,
@@ -253,6 +259,12 @@ pub enum Event {
         account_id: String,
         query: String,
         result: Result<Vec<Repo>, String>,
+    },
+    RepoOverviewLoaded {
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<RepoOverview, String>,
     },
     DeviceCodeReady(crate::oauth::DeviceCodeInfo),
     OAuthUrlReady {
@@ -847,6 +859,28 @@ async fn handle_command(
             Event::RepositoriesSearched {
                 account_id: account.id,
                 query,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoOverview {
+            account,
+            repo,
+            branch,
+            path,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id)?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_overview(http, &account, &token, &repo, &branch, &path)
+                    .await
+            }
+            .await;
+            Event::RepoOverviewLoaded {
+                key,
+                branch,
+                path,
                 result: result.map_err(|e| e.to_string()),
             }
         }
