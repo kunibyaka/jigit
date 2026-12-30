@@ -1,0 +1,422 @@
+//! Codeberg / Forgejo REST API v1 adapter.
+//!
+//! Uses the same normalized domain types as the GitHub adapter while handling
+//! Forgejo's distinct authorization header, field names, pagination, and
+//! notification status semantics.
+
+use crate::forge::{
+    ForgeAdapter, ForgeError, check_response, normalize_host, split_repo, with_auth,
+};
+use crate::model::{
+    Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
+    SubjectType,
+};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use reqwest::{Client, Method, header};
+use serde::Deserialize;
+use serde_json::json;
+
+pub struct CodebergAdapter;
+
+impl CodebergAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn request(
+        &self,
+        http: &Client,
+        method: Method,
+        url: String,
+        token: &str,
+    ) -> reqwest::RequestBuilder {
+        with_auth(http.request(method, url), token, self).header(header::ACCEPT, "application/json")
+    }
+
+    fn owned_repo_url(&self, account: &Account, full_name: &str) -> Result<String, ForgeError> {
+        let (owner, repo) = split_repo(full_name)?;
+        Ok(format!("{}/{owner}/{repo}", self.api_base(&account.host)))
+    }
+}
+
+impl Default for CodebergAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl ForgeAdapter for CodebergAdapter {
+    fn kind(&self) -> &str {
+        "codeberg"
+    }
+
+    fn label(&self) -> &'static str {
+        "Codeberg"
+    }
+
+    fn default_host(&self) -> &'static str {
+        "codeberg.org"
+    }
+
+    fn capabilities(&self) -> ForgeCapabilities {
+        ForgeCapabilities {
+            notifications: true,
+            create_issue: true,
+            create_pull_request: true,
+            // Device grant is not in released Forgejo versions; OAuth2 uses
+            // Authorization Code + PKCE on a loopback listener.
+            oauth_device_flow: false,
+            oauth_pkce: true,
+        }
+    }
+
+    fn api_base(&self, host: &str) -> String {
+        format!("https://{host}/api/v1")
+    }
+
+    fn auth_header(&self, token: &str) -> String {
+        format!("token {token}")
+    }
+
+    async fn verify(
+        &self,
+        http: &Client,
+        host: &str,
+        token: &str,
+    ) -> Result<RemoteUser, ForgeError> {
+        let url = format!(
+            "{}/user",
+            self.api_base(&normalize_host(host, self.default_host()))
+        );
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let user: CbUser = response.json().await?;
+        Ok(RemoteUser {
+            username: user.login,
+            display_name: user.full_name,
+            avatar_url: user.avatar_url,
+        })
+    }
+
+    async fn list_repos(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<Repo>, ForgeError> {
+        let url = format!(
+            "{}/user/repos?page=1&limit=50",
+            self.api_base(&account.host)
+        );
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let raw: Vec<CbRepo> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .map(|r| Repo {
+                id: format!("{}:{}", account.id, r.full_name),
+                account_id: account.id.clone(),
+                forge: account.forge.clone(),
+                full_name: r.full_name,
+                description: r.description,
+                private: r.private,
+                fork: r.fork,
+                default_branch: r.default_branch.unwrap_or_else(|| "main".into()),
+                language: r.language,
+                stars: r.stars_count.unwrap_or_default(),
+                forks: r.forks_count.unwrap_or_default(),
+                open_issues: r.open_issues_count.unwrap_or_default(),
+                updated_at: r.updated_at,
+                html_url: r.html_url,
+            })
+            .collect())
+    }
+
+    async fn list_notifications(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<Notification>, ForgeError> {
+        let url = format!("{}/notifications?limit=50", self.api_base(&account.host));
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let raw: Vec<CbNotification> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .map(|n| {
+                let repo_full_name = n
+                    .repository
+                    .as_ref()
+                    .map(|r| r.full_name.clone())
+                    .unwrap_or_default();
+                let repo_html_url = n
+                    .repository
+                    .as_ref()
+                    .map(|r| r.html_url.clone())
+                    .unwrap_or_else(|| account.web_base());
+                let subject_type =
+                    SubjectType::parse(n.subject.as_ref().map(|s| s.ty.as_str()).unwrap_or(""));
+                let subject_title = n
+                    .subject
+                    .as_ref()
+                    .map(|s| s.title.clone())
+                    .unwrap_or_else(|| repo_full_name.clone());
+                let html_url = n
+                    .subject
+                    .as_ref()
+                    .and_then(|s| {
+                        s.html_url
+                            .clone()
+                            .or_else(|| s.latest_comment_html_url.clone())
+                    })
+                    .unwrap_or(repo_html_url);
+                Notification {
+                    id: n.id.to_string(),
+                    account_id: account.id.clone(),
+                    repo_full_name,
+                    subject_title,
+                    subject_type,
+                    reason: subject_type.as_str().to_owned(),
+                    unread: n.unread,
+                    html_url,
+                    updated_at: n.updated_at,
+                }
+            })
+            .collect())
+    }
+
+    async fn create_issue(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<Issue, ForgeError> {
+        let url = format!("{}/issues", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({ "title": title, "body": body });
+        let response = check_response(
+            self.request(http, Method::POST, url, token)
+                .json(&payload)
+                .send()
+                .await?,
+        )
+        .await?;
+        let raw: CbIssue = response.json().await?;
+        Ok(Issue {
+            id: raw.html_url.clone(),
+            account_id: account.id.clone(),
+            repo_full_name: repo_full_name.to_owned(),
+            number: raw.number,
+            title: raw.title,
+            body: raw.body,
+            state: if raw.state.as_deref() == Some("closed") {
+                ItemState::Closed
+            } else {
+                ItemState::Open
+            },
+            author: raw.user.login,
+            labels: raw.labels.into_iter().map(|l| l.name).collect(),
+            comments: raw.comments.unwrap_or_default(),
+            html_url: raw.html_url,
+            created_at: raw.created_at,
+        })
+    }
+
+    async fn create_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        title: &str,
+        body: &str,
+        head: &str,
+        base: &str,
+        draft: bool,
+    ) -> Result<PullRequest, ForgeError> {
+        let url = format!("{}/pulls", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({
+            "title": title,
+            "body": body,
+            "head": head,
+            "base": base,
+            "draft": draft,
+        });
+        let response = check_response(
+            self.request(http, Method::POST, url, token)
+                .json(&payload)
+                .send()
+                .await?,
+        )
+        .await?;
+        let raw: CbPull = response.json().await?;
+        Ok(PullRequest {
+            id: raw.html_url.clone(),
+            account_id: account.id.clone(),
+            repo_full_name: repo_full_name.to_owned(),
+            number: raw.number,
+            title: raw.title,
+            body: raw.body,
+            state: if raw.draft {
+                ItemState::Draft
+            } else if raw.merged {
+                ItemState::Merged
+            } else if raw.state.as_deref() == Some("closed") {
+                ItemState::Closed
+            } else {
+                ItemState::Open
+            },
+            head: raw.head.ref_name,
+            base: raw.base.ref_name,
+            author: raw.user.login,
+            html_url: raw.html_url,
+            created_at: raw.created_at,
+        })
+    }
+
+    async fn mark_notification_read(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        notification_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/notifications/threads/{notification_id}?to-status=read",
+            self.api_base(&account.host)
+        );
+        check_response(self.request(http, Method::PATCH, url, token).send().await?).await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CbUser {
+    login: String,
+    full_name: Option<String>,
+    avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbRepo {
+    full_name: String,
+    description: Option<String>,
+    #[serde(default)]
+    private: bool,
+    #[serde(default)]
+    fork: bool,
+    default_branch: Option<String>,
+    language: Option<String>,
+    #[serde(default, alias = "stargazers_count")]
+    stars_count: Option<u64>,
+    #[serde(default)]
+    forks_count: Option<u64>,
+    #[serde(default)]
+    open_issues_count: Option<u64>,
+    updated_at: Option<DateTime<Utc>>,
+    html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbSubject {
+    title: String,
+    #[serde(rename = "type")]
+    ty: String,
+    html_url: Option<String>,
+    latest_comment_html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbNotificationRepo {
+    full_name: String,
+    html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbNotification {
+    id: u64,
+    unread: bool,
+    updated_at: Option<DateTime<Utc>>,
+    subject: Option<CbSubject>,
+    repository: Option<CbNotificationRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbUserShort {
+    login: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbLabel {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbIssue {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: Option<String>,
+    user: CbUserShort,
+    #[serde(default)]
+    labels: Vec<CbLabel>,
+    comments: Option<u64>,
+    html_url: String,
+    created_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbBranch {
+    #[serde(rename = "ref")]
+    ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbPull {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    merged: bool,
+    head: CbBranch,
+    base: CbBranch,
+    user: CbUserShort,
+    html_url: String,
+    created_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codeberg_api_base_and_token_header() {
+        let adapter = CodebergAdapter::new();
+        assert_eq!(
+            adapter.api_base("codeberg.org"),
+            "https://codeberg.org/api/v1"
+        );
+        assert_eq!(adapter.auth_header("secret"), "token secret");
+        assert!(!adapter.capabilities().oauth_device_flow);
+        assert!(adapter.capabilities().oauth_pkce);
+    }
+
+    #[test]
+    fn decodes_forgejo_repo_with_aliased_stars() {
+        let json = r#"{
+            "full_name": "acme/app", "private": false, "fork": false,
+            "default_branch": "main", "stars_count": 12, "html_url": "https://codeberg.org/acme/app"
+        }"#;
+        let repo: CbRepo = serde_json::from_str(json).unwrap();
+        assert_eq!(repo.stars_count, Some(12));
+        assert_eq!(repo.full_name, "acme/app");
+    }
+}

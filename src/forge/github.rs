@@ -1,0 +1,457 @@
+//! GitHub REST API v3 adapter.
+
+use crate::forge::{ForgeAdapter, ForgeError, check_response, split_repo, with_auth};
+use crate::model::{
+    Account, ForgeCapabilities, Issue, ItemState, Notification, PullRequest, RemoteUser, Repo,
+    SubjectType,
+};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use reqwest::{Client, Method, header};
+use serde::Deserialize;
+use serde_json::json;
+
+const ACCEPT: &str = "application/vnd.github+json";
+const API_VERSION: &str = "2022-11-28";
+
+pub struct GithubAdapter;
+
+impl GithubAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn request(
+        &self,
+        http: &Client,
+        method: Method,
+        url: String,
+        token: &str,
+    ) -> reqwest::RequestBuilder {
+        with_auth(http.request(method, url), token, self)
+            .header(header::ACCEPT, ACCEPT)
+            .header("X-GitHub-Api-Version", API_VERSION)
+    }
+
+    fn owned_repo_url(&self, account: &Account, full_name: &str) -> Result<String, ForgeError> {
+        let (owner, repo) = split_repo(full_name)?;
+        Ok(format!("{}/{owner}/{repo}", self.api_base(&account.host)))
+    }
+}
+
+impl Default for GithubAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl ForgeAdapter for GithubAdapter {
+    fn kind(&self) -> &str {
+        "github"
+    }
+
+    fn label(&self) -> &'static str {
+        "GitHub"
+    }
+
+    fn default_host(&self) -> &'static str {
+        "github.com"
+    }
+
+    fn capabilities(&self) -> ForgeCapabilities {
+        ForgeCapabilities {
+            notifications: true,
+            create_issue: true,
+            create_pull_request: true,
+            oauth_device_flow: true,
+            oauth_pkce: false,
+        }
+    }
+
+    fn api_base(&self, host: &str) -> String {
+        format!("https://{host}/api/v3")
+    }
+
+    fn auth_header(&self, token: &str) -> String {
+        format!("Bearer {token}")
+    }
+
+    async fn verify(
+        &self,
+        http: &Client,
+        host: &str,
+        token: &str,
+    ) -> Result<RemoteUser, ForgeError> {
+        let url = format!(
+            "{}/user",
+            self.api_base(&normalize_host(host, self.default_host()))
+        );
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let user: GhUser = response.json().await?;
+        Ok(RemoteUser {
+            username: user.login,
+            display_name: user.name,
+            avatar_url: user.avatar_url,
+        })
+    }
+
+    async fn list_repos(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<Repo>, ForgeError> {
+        let url = format!(
+            "{}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
+            self.api_base(&account.host)
+        );
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let raw: Vec<GhRepo> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .map(|r| Repo {
+                id: format!("{}:{}", account.id, r.full_name),
+                account_id: account.id.clone(),
+                forge: account.forge.clone(),
+                full_name: r.full_name,
+                description: r.description,
+                private: r.private,
+                fork: r.fork,
+                default_branch: r.default_branch.unwrap_or_else(|| "main".into()),
+                language: r.language,
+                stars: r.stargazers_count.unwrap_or_default(),
+                forks: r.forks_count.unwrap_or_default(),
+                open_issues: r.open_issues_count.unwrap_or_default(),
+                updated_at: r.updated_at,
+                html_url: r.html_url,
+            })
+            .collect())
+    }
+
+    async fn list_notifications(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<Notification>, ForgeError> {
+        let url = format!(
+            "{}/notifications?per_page=100",
+            self.api_base(&account.host)
+        );
+        let response =
+            check_response(self.request(http, Method::GET, url, token).send().await?).await?;
+        let raw: Vec<GhNotification> = response.json().await?;
+        Ok(raw
+            .into_iter()
+            .map(|n| {
+                let repo_full_name = n
+                    .repository
+                    .as_ref()
+                    .map(|r| r.full_name.clone())
+                    .unwrap_or_default();
+                let repo_html_url = n
+                    .repository
+                    .as_ref()
+                    .map(|r| r.html_url.clone())
+                    .unwrap_or_else(|| account.web_base());
+                let subject_url = n.subject.as_ref().and_then(|s| s.url.clone());
+                let subject_type =
+                    SubjectType::parse(n.subject.as_ref().map(|s| s.ty.as_str()).unwrap_or(""));
+                let subject_title = n
+                    .subject
+                    .as_ref()
+                    .map(|s| s.title.clone())
+                    .unwrap_or_else(|| repo_full_name.clone());
+                let html_url =
+                    notification_html_url(subject_type, subject_url.as_deref(), &repo_html_url);
+                Notification {
+                    id: n.id,
+                    account_id: account.id.clone(),
+                    repo_full_name,
+                    subject_title,
+                    subject_type,
+                    reason: n.reason,
+                    unread: n.unread,
+                    html_url,
+                    updated_at: n.updated_at,
+                }
+            })
+            .collect())
+    }
+
+    async fn create_issue(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<Issue, ForgeError> {
+        let url = format!("{}/issues", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({ "title": title, "body": body });
+        let response = check_response(
+            self.request(http, Method::POST, url, token)
+                .json(&payload)
+                .send()
+                .await?,
+        )
+        .await?;
+        let raw: GhIssue = response.json().await?;
+        Ok(merge_issue(raw, account.id.clone(), repo_full_name))
+    }
+
+    async fn create_pull_request(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        title: &str,
+        body: &str,
+        head: &str,
+        base: &str,
+        draft: bool,
+    ) -> Result<PullRequest, ForgeError> {
+        let url = format!("{}/pulls", self.owned_repo_url(account, repo_full_name)?);
+        let payload = json!({
+            "title": title,
+            "body": body,
+            "head": head,
+            "base": base,
+            "draft": draft,
+        });
+        let response = check_response(
+            self.request(http, Method::POST, url, token)
+                .json(&payload)
+                .send()
+                .await?,
+        )
+        .await?;
+        let raw: GhPull = response.json().await?;
+        Ok(PullRequest {
+            id: raw.html_url.clone(),
+            account_id: account.id.clone(),
+            repo_full_name: repo_full_name.to_owned(),
+            number: raw.number,
+            title: raw.title,
+            body: raw.body,
+            state: if raw.draft {
+                ItemState::Draft
+            } else if raw.merged {
+                ItemState::Merged
+            } else if raw.state.as_deref() == Some("closed") {
+                ItemState::Closed
+            } else {
+                ItemState::Open
+            },
+            head: raw.head.ref_name,
+            base: raw.base.ref_name,
+            author: raw.user.login,
+            html_url: raw.html_url,
+            created_at: raw.created_at,
+        })
+    }
+
+    async fn mark_notification_read(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        notification_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/notifications/threads/{notification_id}",
+            self.api_base(&account.host)
+        );
+        check_response(self.request(http, Method::PATCH, url, token).send().await?).await?;
+        Ok(())
+    }
+}
+
+use crate::forge::normalize_host;
+
+/// Map GitHub's API subject URL to a browsable web URL.
+pub fn notification_html_url(
+    subject_type: SubjectType,
+    subject_url: Option<&str>,
+    repo_html_url: &str,
+) -> String {
+    if let Some(url) = subject_url {
+        if let Some(rest) = url.strip_prefix("https://api.github.com/repos/") {
+            let parts: Vec<&str> = rest.split('/').collect();
+            if parts.len() >= 4 {
+                let owner = parts[0];
+                let repo = parts[1];
+                let kind = parts[2];
+                let number = parts[3];
+                let suffix = match (subject_type, kind) {
+                    (SubjectType::PullRequest, _) | (_, "pulls") => format!("pull/{number}"),
+                    (SubjectType::Issue, _) | (_, "issues") => format!("issues/{number}"),
+                    _ => return repo_html_url.to_owned(),
+                };
+                return if repo_html_url.starts_with("https://") {
+                    format!("{repo_html_url}/{suffix}")
+                } else {
+                    format!("https://github.com/{owner}/{repo}/{suffix}")
+                };
+            }
+        }
+    }
+    repo_html_url.to_owned()
+}
+
+fn merge_issue(raw: GhIssue, account_id: String, repo_full_name: &str) -> Issue {
+    Issue {
+        id: raw.html_url.clone(),
+        account_id,
+        repo_full_name: repo_full_name.to_owned(),
+        number: raw.number,
+        title: raw.title,
+        body: raw.body,
+        state: if raw.state.as_deref() == Some("closed") {
+            ItemState::Closed
+        } else {
+            ItemState::Open
+        },
+        author: raw.user.login,
+        labels: raw.labels.into_iter().map(|l| l.name).collect(),
+        comments: raw.comments.unwrap_or_default(),
+        html_url: raw.html_url,
+        created_at: raw.created_at,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GhUser {
+    login: String,
+    name: Option<String>,
+    avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhRepo {
+    full_name: String,
+    description: Option<String>,
+    #[serde(default)]
+    private: bool,
+    #[serde(default)]
+    fork: bool,
+    default_branch: Option<String>,
+    language: Option<String>,
+    stargazers_count: Option<u64>,
+    forks_count: Option<u64>,
+    open_issues_count: Option<u64>,
+    updated_at: Option<DateTime<Utc>>,
+    html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhSubject {
+    title: String,
+    #[serde(rename = "type")]
+    ty: String,
+    url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhNotificationRepo {
+    full_name: String,
+    html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhNotification {
+    id: String,
+    unread: bool,
+    reason: String,
+    updated_at: Option<DateTime<Utc>>,
+    subject: Option<GhSubject>,
+    repository: Option<GhNotificationRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhLabel {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhUserShort {
+    login: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhIssue {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: Option<String>,
+    user: GhUserShort,
+    #[serde(default)]
+    labels: Vec<GhLabel>,
+    comments: Option<u64>,
+    html_url: String,
+    created_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhBranch {
+    #[serde(rename = "ref")]
+    ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhPull {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    merged: bool,
+    head: GhBranch,
+    base: GhBranch,
+    user: GhUserShort,
+    html_url: String,
+    created_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_notification_link_mapping() {
+        assert_eq!(
+            notification_html_url(
+                SubjectType::Issue,
+                Some("https://api.github.com/repos/acme/app/issues/42"),
+                "https://github.com/acme/app",
+            ),
+            "https://github.com/acme/app/issues/42"
+        );
+        assert_eq!(
+            notification_html_url(
+                SubjectType::PullRequest,
+                Some("https://api.github.com/repos/acme/app/pulls/7"),
+                "https://github.com/acme/app",
+            ),
+            "https://github.com/acme/app/pull/7"
+        );
+        assert_eq!(
+            notification_html_url(SubjectType::Release, None, "https://github.com/acme/app"),
+            "https://github.com/acme/app"
+        );
+    }
+
+    #[test]
+    fn github_api_base_and_auth() {
+        let adapter = GithubAdapter::new();
+        assert_eq!(adapter.api_base("github.com"), "https://github.com/api/v3");
+        assert_eq!(adapter.auth_header("secret"), "Bearer secret");
+    }
+}
