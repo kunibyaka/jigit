@@ -180,6 +180,7 @@ pub struct JigitApp {
     pub owner: owner::OwnerState,
     pub palette: palette::PaletteState,
     pub item_selection: std::collections::HashSet<String>,
+    last_window_title: String,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
@@ -259,6 +260,7 @@ impl JigitApp {
             owner: owner::OwnerState::default(),
             palette: palette::PaletteState::default(),
             item_selection: std::collections::HashSet::new(),
+            last_window_title: String::new(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
@@ -1942,6 +1944,17 @@ impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.avatars.begin_frame();
         self.drain_events(ui.ctx());
+        let unread = self.unread_notification_count();
+        let title = if unread > 0 {
+            format!("jigit ({unread})")
+        } else {
+            "jigit".to_owned()
+        };
+        if self.last_window_title != title {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_window_title = title;
+        }
         let zoom = self.config.ui_zoom.clamp(0.7, 1.6);
         if (self.applied_zoom - zoom).abs() > 0.001 {
             ui.ctx().set_zoom_factor(zoom);
