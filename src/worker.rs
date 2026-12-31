@@ -3029,13 +3029,11 @@ async fn handle_command(
         }
         Command::GlobalSearch { accounts, query } => {
             let parsed = crate::search_query::parse(&query);
-            let text = if parsed.text.is_empty() {
-                query.trim().to_owned()
-            } else {
-                parsed.text.clone()
-            };
-            let search_users = !parsed.is_pull && !parsed.is_issue;
-            let search_code = search_users && !parsed.text.is_empty() && parsed.author.is_none();
+            let text = parsed.text.trim().to_owned();
+            let search_users =
+                !parsed.is_pull && !parsed.is_issue && parsed.repo.is_none() && !text.is_empty();
+            let search_code =
+                !parsed.is_pull && !parsed.is_issue && !text.is_empty() && parsed.author.is_none();
             let mut hits = Vec::new();
             let mut errors = Vec::new();
             for account in accounts {
@@ -3053,12 +3051,36 @@ async fn handle_command(
                         continue;
                     }
                 };
+                let issue_query = if !text.is_empty() {
+                    text.clone()
+                } else if let Some(author) = &parsed.author {
+                    format!("author:{author}")
+                } else {
+                    String::new()
+                };
+                let user_query = if !text.is_empty() {
+                    text.clone()
+                } else {
+                    parsed.author.clone().unwrap_or_default()
+                };
                 let (issues, users, code) = tokio::join!(
-                    adapter.search_issues(http, &account, &token, &text, 20),
                     async {
-                        if search_users {
+                        if let Some(repo) = &parsed.repo {
                             adapter
-                                .search_users(http, &account, &token, &text, 10)
+                                .search_repo_items(http, &account, &token, repo, &text, 20)
+                                .await
+                        } else if issue_query.is_empty() {
+                            Ok(Vec::new())
+                        } else {
+                            adapter
+                                .search_issues(http, &account, &token, &issue_query, 20)
+                                .await
+                        }
+                    },
+                    async {
+                        if search_users && !user_query.is_empty() {
+                            adapter
+                                .search_users(http, &account, &token, &user_query, 10)
                                 .await
                         } else {
                             Ok(Vec::new())

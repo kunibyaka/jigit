@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Showing issues and pull requests in {}. Add keywords to search inside." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Показаны issues и pull requests из {}. Добавьте слова, чтобы искать внутри." $(, $args)*)
+        } else {
+            format!("Showing issues and pull requests in {}. Add keywords to search inside." $(, $args)*)
+        }
+    };
     ("Could not load checks: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось загрузить проверки: {}" $(, $args)*)
@@ -2865,6 +2872,12 @@ fn russian(text: &str) -> Option<&'static str> {
         "Click to view checks" => "Нажмите, чтобы посмотреть проверки",
         "No checks reported for this commit." => "Для этого коммита проверок нет.",
         "Could not load checks: {}" => "Не удалось загрузить проверки: {}",
+        "Qualifiers: is:pr, is:issue, author:name, repo:owner/name (or just owner/name)" => {
+            "Фильтры: is:pr, is:issue, author:имя, repo:владелец/репо (или просто владелец/репо)"
+        }
+        "Showing issues and pull requests in {}. Add keywords to search inside." => {
+            "Показаны issues и pull requests из {}. Добавьте слова, чтобы искать внутри."
+        }
         _ => return None,
     })
 }

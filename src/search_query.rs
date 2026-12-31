@@ -49,8 +49,31 @@ pub fn parse(raw: &str) -> ParsedSearch {
             words.push(token);
         }
     }
+    if parsed.repo.is_none() && parsed.author.is_none() && words.len() == 1 {
+        let candidate = words[0].trim_end_matches(".git");
+        if looks_like_bare_repo(candidate) {
+            parsed.repo = Some(candidate.to_owned());
+            words.clear();
+        }
+    }
     parsed.text = words.join(" ");
     parsed
+}
+
+fn looks_like_bare_repo(token: &str) -> bool {
+    let Some((owner, repo)) = token.split_once('/') else {
+        return false;
+    };
+    if owner.is_empty() || repo.is_empty() || repo.contains('/') {
+        return false;
+    }
+    let valid = |value: &str| {
+        !value.starts_with('.')
+            && value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    };
+    valid(owner) && valid(repo)
 }
 
 pub fn matches(hit: &GlobalSearchHit, parsed: &ParsedSearch) -> bool {
@@ -106,6 +129,21 @@ mod tests {
         let parsed = parse("IS:ISSUE @?");
         assert!(parsed.is_issue);
         assert_eq!(parsed.text, "@?");
+    }
+
+    #[test]
+    fn parses_bare_owner_repo_shorthand() {
+        let parsed = parse("acme/relay");
+        assert_eq!(parsed.repo.as_deref(), Some("acme/relay"));
+        assert!(parsed.text.is_empty());
+        let parsed = parse("acme/relay.git");
+        assert_eq!(parsed.repo.as_deref(), Some("acme/relay"));
+        let parsed = parse("src/main.rs");
+        assert_eq!(parsed.repo, None);
+        assert_eq!(parsed.text, "src/main.rs");
+        let parsed = parse("acme/relay is:pr");
+        assert_eq!(parsed.repo.as_deref(), Some("acme/relay"));
+        assert!(parsed.is_pull);
     }
 
     #[test]

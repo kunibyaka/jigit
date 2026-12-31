@@ -515,6 +515,19 @@ pub trait ForgeAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Search issues and pull requests inside one repository.
+    async fn search_repo_items(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _text: &str,
+        _limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// Forge-wide user search.
     async fn search_users(
         &self,

@@ -780,6 +780,68 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(hits)
     }
 
+    async fn search_repo_items(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let text = text.trim();
+        let limit = limit.clamp(1, 50);
+        let mut hits = Vec::new();
+        for (scope, kind) in [("issues", "issue"), ("merge_requests", "pull")] {
+            let url = if text.is_empty() {
+                format!("{base}/{scope}?state=all&order_by=updated_at&per_page={limit}")
+            } else {
+                let mut url = reqwest::Url::parse(&format!("{base}/search"))
+                    .map_err(|err| ForgeError::Unsupported(format!("invalid search URL: {err}")))?;
+                url.query_pairs_mut()
+                    .append_pair("scope", scope)
+                    .append_pair("search", text)
+                    .append_pair("per_page", &limit.to_string());
+                url.to_string()
+            };
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+            let items: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+            for item in items.into_iter().take(limit) {
+                let Some(html_url) = item.get("web_url").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let iid = item
+                    .get("iid")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let state = item
+                    .get("state")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                hits.push(GlobalSearchHit {
+                    account_id: account.id.clone(),
+                    kind: kind.into(),
+                    title: item
+                        .get("title")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    subtitle: format!("#{iid} · {repo_full_name} · {state}"),
+                    html_url: html_url.to_owned(),
+                    author: item
+                        .pointer("/author/username")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    repo_full_name: repo_full_name.to_owned(),
+                });
+            }
+        }
+        Ok(hits)
+    }
+
     async fn search_users(
         &self,
         http: &Client,

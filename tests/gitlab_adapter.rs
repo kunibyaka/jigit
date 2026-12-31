@@ -1655,3 +1655,83 @@ async fn adapters_load_per_commit_ci_checks() {
     assert_eq!(cb_checks[0].name, "ci/build");
     assert_eq!(cb_checks[0].state, "success");
 }
+
+#[tokio::test]
+async fn adapters_search_issues_inside_one_repository() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        if target.starts_with("/api/v3/search/issues") && target.contains("repo%3Aacme%2Fdemo") {
+            json_response(
+                r#"{"items":[{"html_url":"https://github.com/acme/demo/issues/7","number":7,"title":"Repo issue","state":"open","repository_url":"https://api.github.com/repos/acme/demo","user":{"login":"alice"}}]}"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/search")
+            && target.contains("scope=issues")
+        {
+            json_response(
+                r#"[{"iid":3,"title":"GitLab issue","state":"opened","web_url":"http://gitlab.test/group/project/-/issues/3","author":{"username":"bob"}}]"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/search") {
+            json_response("[]")
+        } else if target.starts_with("/api/v1/repos/acme/demo/issues")
+            && target.contains("type=issues")
+        {
+            json_response(
+                r#"[{"number":4,"title":"Forgejo issue","body":null,"state":"open","user":{"login":"carol"},"html_url":"https://codeberg.org/acme/demo/issues/4"}]"#,
+            )
+        } else if target.starts_with("/api/v1/repos/acme/demo/issues") {
+            json_response("[]")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_hits = github
+        .search_repo_items(&http, &gh_account, "test-token", "acme/demo", "bug", 5)
+        .await
+        .unwrap();
+    assert_eq!(gh_hits.len(), 1);
+    assert_eq!(gh_hits[0].title, "Repo issue");
+    assert_eq!(gh_hits[0].repo_full_name, "acme/demo");
+    assert_eq!(gh_hits[0].author, "alice");
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_hits = gitlab
+        .search_repo_items(&http, &gl_account, "test-token", "group/project", "bug", 5)
+        .await
+        .unwrap();
+    assert_eq!(gl_hits.len(), 1);
+    assert_eq!(gl_hits[0].title, "GitLab issue");
+    assert_eq!(gl_hits[0].kind, "issue");
+    assert_eq!(gl_hits[0].author, "bob");
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_hits = codeberg
+        .search_repo_items(&http, &cb_account, "test-token", "acme/demo", "bug", 5)
+        .await
+        .unwrap();
+    assert_eq!(cb_hits.len(), 1);
+    assert_eq!(cb_hits[0].title, "Forgejo issue");
+    assert_eq!(cb_hits[0].author, "carol");
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("GET /api/v3/search/issues")
+            && request.contains("repo%3Aacme%2Fdemo")
+            && request.contains("bug")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("GET /api/v1/repos/acme/demo/issues")
+            && request.contains("type=pulls")
+            && request.contains("q=bug")
+    }));
+}

@@ -182,7 +182,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui,
             p,
             icons::Icon::Info,
-            tr("Qualifiers: is:pr, is:issue, author:name, repo:owner/name"),
+            tr("Qualifiers: is:pr, is:issue, author:name, repo:owner/name (or just owner/name)"),
         );
         if icons::icon_button(
             ui,
@@ -218,6 +218,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 badge(ui, p, filter, p.brand_soft, p.brand_strong);
             }
         });
+    }
+    if let Some(repo) = &parsed.repo
+        && parsed.text.is_empty()
+        && app.global_search.searched
+    {
+        ui.label(
+            RichText::new(tr_fmt!(
+                "Showing issues and pull requests in {}. Add keywords to search inside.",
+                repo
+            ))
+            .small()
+            .color(p.muted),
+        );
     }
     ui.add_space(10.0);
 

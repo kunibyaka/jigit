@@ -965,6 +965,24 @@ impl ForgeAdapter for GithubAdapter {
             .collect())
     }
 
+    async fn search_repo_items(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let query = if text.trim().is_empty() {
+            format!("repo:{repo_full_name}")
+        } else {
+            format!("repo:{repo_full_name} {}", text.trim())
+        };
+        self.search_issues(http, account, token, &query, limit)
+            .await
+    }
+
     async fn search_users(
         &self,
         http: &Client,

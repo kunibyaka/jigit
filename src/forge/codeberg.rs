@@ -1082,6 +1082,54 @@ impl ForgeAdapter for CodebergAdapter {
             .collect())
     }
 
+    async fn search_repo_items(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let limit = limit.clamp(1, 50);
+        let mut hits = Vec::new();
+        for (kind, item_type) in [("issue", "issues"), ("pull", "pulls")] {
+            let mut url = reqwest::Url::parse(&format!("{repo_url}/issues"))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid issues URL: {err}")))?;
+            {
+                let mut pairs = url.query_pairs_mut();
+                pairs
+                    .append_pair("state", "all")
+                    .append_pair("type", item_type)
+                    .append_pair("limit", &limit.to_string());
+                if !text.trim().is_empty() {
+                    pairs.append_pair("q", text.trim());
+                }
+            }
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+            let raw: Vec<CbIssue> = response.json().await.unwrap_or_default();
+            for item in raw.into_iter().take(limit) {
+                hits.push(GlobalSearchHit {
+                    account_id: account.id.clone(),
+                    kind: kind.into(),
+                    title: item.title,
+                    subtitle: format!(
+                        "#{} · {} · {}",
+                        item.number,
+                        repo_full_name,
+                        item.state.as_deref().unwrap_or("")
+                    ),
+                    html_url: item.html_url,
+                    author: item.user.login,
+                    repo_full_name: repo_full_name.to_owned(),
+                });
+            }
+        }
+        Ok(hits)
+    }
+
     async fn repo_entry_commits(
         &self,
         http: &Client,
