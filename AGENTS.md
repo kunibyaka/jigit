@@ -255,7 +255,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   `Alt+1`/`Alt+2`/`Alt+3` (Overview / Files changed / Commits). Repository
   Issues/Pull requests tabs render a New issue / New pull request button that
   calls `open_compose_for_repository` to prefill mode/account/repo (and base
-  branch) in the composer, where Description has Write/Preview Markdown tabs.
+  branch) in the composer. `compose::show` is a responsive two-column layout:
+  main card has a large title input, full-width Markdown editor with
+  Write/Preview tabs + formatting toolbar (`apply_markdown_action`, selection
+  tracked via `ComposeForm.body_selection`), mention suggestions and a
+  Create issue/Create pull request button; the right sidebar holds
+  account/repository pickers for issues and PR branches/draft/local-push
+  options for pull requests.
   PR check actions (refresh, logs, rerun, cancel) are icon buttons; repository
   header actions are icon toggles (track, watch, star) plus an overflow menu
   (Fork and Copy link are always present, using an `account.web_base()/full_name`
