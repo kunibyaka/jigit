@@ -19,6 +19,8 @@ pub struct LocalRepoInfo {
     pub changed_files: usize,
     pub conflicts: usize,
     pub remotes: Vec<String>,
+    /// In-progress sequencer operation (`merge`, `rebase`, ...), if any.
+    pub operation: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -60,10 +62,31 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, GitError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-async fn in_progress_rebase_branch(path: &str) -> Option<String> {
-    let git_dir = run_git(path, &["rev-parse", "--absolute-git-dir"])
+async fn git_dir(path: &str) -> Option<String> {
+    run_git(path, &["rev-parse", "--absolute-git-dir"])
         .await
-        .ok()?;
+        .ok()
+}
+
+fn in_progress_operation_in(git_dir: &str) -> Option<String> {
+    let dir = Path::new(git_dir);
+    if dir.join("rebase-merge").is_dir() || dir.join("rebase-apply").is_dir() {
+        return Some("rebase".into());
+    }
+    if dir.join("MERGE_HEAD").exists() {
+        return Some("merge".into());
+    }
+    if dir.join("CHERRY_PICK_HEAD").exists() {
+        return Some("cherry-pick".into());
+    }
+    if dir.join("REVERT_HEAD").exists() {
+        return Some("revert".into());
+    }
+    None
+}
+
+async fn in_progress_rebase_branch(path: &str) -> Option<String> {
+    let git_dir = git_dir(path).await?;
     for state_dir in ["rebase-merge", "rebase-apply"] {
         let head_file = Path::new(&git_dir).join(state_dir).join("head-name");
         let Ok(name) = std::fs::read_to_string(head_file) else {
@@ -117,12 +140,17 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect();
+    let operation = match git_dir(path).await {
+        Some(dir) => in_progress_operation_in(&dir),
+        None => None,
+    };
     Ok(LocalRepoInfo {
         branch,
         dirty: changed_files > 0,
         changed_files,
         conflicts,
         remotes,
+        operation,
     })
 }
 
@@ -473,6 +501,12 @@ pub async fn merge_abort(path: &str) -> Result<String, GitError> {
     Ok("Merge aborted.".to_owned())
 }
 
+pub async fn merge_continue(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(path, &["merge", "--continue"]).await?;
+    Ok("Merge continued.".to_owned())
+}
+
 pub async fn rebase_abort(path: &str) -> Result<String, GitError> {
     probe(path).await?;
     run_git(path, &["rebase", "--abort"]).await?;
@@ -663,4 +697,29 @@ pub async fn push_branch(
     }
     run_git(path, &["push", "--set-upstream", remote, &info.branch]).await?;
     Ok(info.branch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_progress_operation_in;
+
+    #[test]
+    fn detects_merge_and_rebase_state_markers() {
+        let base = std::env::temp_dir().join(format!("jigit-git-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        assert_eq!(in_progress_operation_in(base.to_str().unwrap()), None);
+        std::fs::write(base.join("MERGE_HEAD"), "deadbeef\n").unwrap();
+        assert_eq!(
+            in_progress_operation_in(base.to_str().unwrap()).as_deref(),
+            Some("merge")
+        );
+        std::fs::remove_file(base.join("MERGE_HEAD")).unwrap();
+        std::fs::create_dir_all(base.join("rebase-merge")).unwrap();
+        assert_eq!(
+            in_progress_operation_in(base.to_str().unwrap()).as_deref(),
+            Some("rebase")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

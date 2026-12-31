@@ -472,6 +472,9 @@ pub enum Command {
     LocalGitRebaseContinue {
         path: String,
     },
+    LocalGitMergeContinue {
+        path: String,
+    },
     LocalGitStageHunk {
         path: String,
         file: String,
@@ -2726,6 +2729,14 @@ async fn handle_command(
         }
         Command::LocalGitRebaseContinue { path } => {
             let result = crate::git::rebase_continue(&path).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitMergeContinue { path } => {
+            let result = crate::git::merge_continue(&path).await;
             let info = crate::git::probe(&path).await.ok();
             Event::LocalGitDone {
                 result: result.map_err(|err| err.to_string()),

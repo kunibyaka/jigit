@@ -729,12 +729,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     info.remotes.join(", ")
                 }
             );
+            if let Some(operation) = &info.operation {
+                summary = tr_fmt!("{} · {} in progress", summary, operation);
+            }
             if info.conflicts > 0 {
                 summary = tr_fmt!("{} · {} conflict(s)", summary, info.conflicts);
             }
             ui.label(RichText::new(summary).small().color(if info.conflicts > 0 {
                 p.danger
-            } else if info.dirty {
+            } else if info.dirty || info.operation.is_some() {
                 p.warning
             } else {
                 p.muted
@@ -860,54 +863,106 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
         let changes = app.local_git.changes.clone();
-        if changes.iter().any(LocalChangedFile::is_conflict) {
+        let operation = app
+            .local_git
+            .info
+            .as_ref()
+            .and_then(|info| info.operation.clone());
+        let has_conflicts = changes.iter().any(LocalChangedFile::is_conflict);
+        if let Some(operation) = operation.as_deref() {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(tr(
-                    "Conflicts detected. Resolve them in your editor, then stage each resolved file.",
-                ))
-                .small()
-                .color(p.danger),
-            );
             ui.horizontal_wrapped(|ui| {
-                if icons::labeled_button(
+                super::widgets::badge(
                     ui,
                     p,
-                    icons::Icon::Close,
-                    tr("Abort merge"),
-                    tr("Abort the in-progress merge"),
-                )
-                .clicked()
-                {
-                    app.local_git_command(|path| Command::LocalGitMergeAbort {
-                        path: path.to_owned(),
-                    });
+                    &tr_fmt!("{} in progress", operation),
+                    p.gold_soft,
+                    p.warning,
+                );
+                if operation == "merge" {
+                    if icons::labeled_button(
+                        ui,
+                        p,
+                        icons::Icon::Play,
+                        tr("Continue merge"),
+                        tr("Continue the in-progress merge after staging resolved files"),
+                    )
+                    .clicked()
+                    {
+                        app.local_git_command(|path| Command::LocalGitMergeContinue {
+                            path: path.to_owned(),
+                        });
+                    }
+                    if icons::labeled_button(
+                        ui,
+                        p,
+                        icons::Icon::Close,
+                        tr("Abort merge"),
+                        tr("Abort the in-progress merge"),
+                    )
+                    .clicked()
+                    {
+                        app.local_git_command(|path| Command::LocalGitMergeAbort {
+                            path: path.to_owned(),
+                        });
+                    }
+                } else if operation == "rebase" {
+                    if icons::labeled_button(
+                        ui,
+                        p,
+                        icons::Icon::Play,
+                        tr("Continue rebase"),
+                        tr("Continue the in-progress rebase after staging resolved files"),
+                    )
+                    .clicked()
+                    {
+                        app.local_git_command(|path| Command::LocalGitRebaseContinue {
+                            path: path.to_owned(),
+                        });
+                    }
+                    if icons::labeled_button(
+                        ui,
+                        p,
+                        icons::Icon::Close,
+                        tr("Abort rebase"),
+                        tr("Abort the in-progress rebase"),
+                    )
+                    .clicked()
+                    {
+                        app.local_git_command(|path| Command::LocalGitRebaseAbort {
+                            path: path.to_owned(),
+                        });
+                    }
                 }
-                if icons::labeled_button(
-                    ui,
-                    p,
-                    icons::Icon::Close,
-                    tr("Abort rebase"),
-                    tr("Abort the in-progress rebase"),
-                )
-                .clicked()
-                {
-                    app.local_git_command(|path| Command::LocalGitRebaseAbort {
-                        path: path.to_owned(),
-                    });
-                }
-                if icons::labeled_button(
-                    ui,
-                    p,
-                    icons::Icon::Play,
-                    tr("Continue rebase"),
-                    tr("Continue the in-progress rebase after staging resolved files"),
-                )
-                .clicked()
-                {
-                    app.local_git_command(|path| Command::LocalGitRebaseContinue {
-                        path: path.to_owned(),
-                    });
+            });
+        }
+        if has_conflicts {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr(
+                        "Conflicts detected. Resolve them in your editor, then stage each resolved file.",
+                    ))
+                    .small()
+                    .color(p.danger),
+                );
+                if let Some(conflict) = changes.iter().find(|change| change.is_conflict()) {
+                    let repo_path = app.local_git.path.trim().to_owned();
+                    if !repo_path.is_empty()
+                        && icons::labeled_button(
+                            ui,
+                            p,
+                            icons::Icon::External,
+                            tr("Open conflict"),
+                            tr("Open the first conflicted file in the default editor"),
+                        )
+                        .clicked()
+                    {
+                        let full = std::path::Path::new(&repo_path).join(&conflict.path);
+                        if let Err(err) = open::that(&full) {
+                            app.set_status(tr_fmt!("Could not open file: {}", err), true);
+                        }
+                    }
                 }
             });
         }
@@ -944,6 +999,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         app.local_git.diff_file = Some(change.path.clone());
                         app.local_git.diff_loading = true;
                         app.worker.send(Command::LocalGitDiff { path, staged });
+                    }
+                }
+                if ui
+                    .add(subtle_button(p, tr("Open")))
+                    .on_hover_text(tr("Open file in the default editor"))
+                    .clicked()
+                {
+                    let repo_path = app.local_git.path.trim();
+                    if !repo_path.is_empty() {
+                        let full = std::path::Path::new(repo_path).join(&change.path);
+                        if let Err(err) = open::that(&full) {
+                            app.set_status(tr_fmt!("Could not open file: {}", err), true);
+                        }
                     }
                 }
                 let can_stage = !worktree.is_empty()

@@ -347,11 +347,14 @@ async fn stages_single_hunks_and_handles_merge_and_rebase_conflicts() {
 
     let merge = jigit::git::merge_branch(&path, "feature").await;
     assert!(merge.is_err());
-    assert_eq!(jigit::git::probe(&path).await.unwrap().conflicts, 1);
+    let merge_probe = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(merge_probe.conflicts, 1);
+    assert_eq!(merge_probe.operation.as_deref(), Some("merge"));
     jigit::git::merge_abort(&path).await.unwrap();
     let after_abort = jigit::git::probe(&path).await.unwrap();
     assert_eq!(after_abort.branch, "main");
     assert_eq!(after_abort.conflicts, 0);
+    assert_eq!(after_abort.operation, None);
     assert_eq!(
         std::fs::read_to_string(work.join("shared.txt")).unwrap(),
         "main\n"
@@ -360,11 +363,14 @@ async fn stages_single_hunks_and_handles_merge_and_rebase_conflicts() {
     jigit::git::checkout(&path, "feature").await.unwrap();
     let rebase = jigit::git::rebase_branch(&path, "main").await;
     assert!(rebase.is_err());
-    assert_eq!(jigit::git::probe(&path).await.unwrap().conflicts, 1);
+    let rebase_probe = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(rebase_probe.conflicts, 1);
+    assert_eq!(rebase_probe.operation.as_deref(), Some("rebase"));
     jigit::git::rebase_abort(&path).await.unwrap();
     let after_abort = jigit::git::probe(&path).await.unwrap();
     assert_eq!(after_abort.branch, "feature");
     assert_eq!(after_abort.conflicts, 0);
+    assert_eq!(after_abort.operation, None);
 
     let rebase = jigit::git::rebase_branch(&path, "main").await;
     assert!(rebase.is_err());
@@ -374,6 +380,7 @@ async fn stages_single_hunks_and_handles_merge_and_rebase_conflicts() {
     let after_continue = jigit::git::probe(&path).await.unwrap();
     assert_eq!(after_continue.branch, "feature");
     assert_eq!(after_continue.conflicts, 0);
+    assert_eq!(after_continue.operation, None);
     assert_eq!(
         std::fs::read_to_string(work.join("shared.txt")).unwrap(),
         "resolved\n"

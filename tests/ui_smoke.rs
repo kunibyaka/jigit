@@ -269,6 +269,7 @@ fn all_views_render_with_demo_data() {
         changed_files: 2,
         conflicts: 0,
         remotes: vec!["origin".into()],
+        operation: None,
     }));
     h.run();
     let compose_pr_img = h.render().expect("render PR composer with local git");
