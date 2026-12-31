@@ -2455,6 +2455,8 @@ fn russian(text: &str) -> Option<&'static str> {
         "Behaviour" => "Поведение",
         "Shortcuts" => "Горячие клавиши",
         "Filters" => "Фильтры",
+        "Search all connected forges" => "Искать по всем подключённым forge",
+        "Recent searches" => "Недавние запросы",
         _ => return None,
     })
 }

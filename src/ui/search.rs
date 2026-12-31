@@ -2,11 +2,12 @@
 
 use super::JigitApp;
 use super::View;
+use super::icons;
 use super::repository::RepositoryTab;
 use super::widgets::{badge, card, clickable_name, link_button, status_line};
 use crate::i18n::tr;
 use crate::model::GlobalSearchHit;
-use crate::theme::{Palette, primary_button, subtle_button};
+use crate::theme::Palette;
 use crate::tr_fmt;
 use egui::RichText;
 
@@ -138,13 +139,8 @@ fn repo_full_name_from_hit(url: &str) -> Option<String> {
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.label(RichText::new(tr("Global search")).heading().color(p.text));
-    ui.label(
-        RichText::new(tr(
-            "Search issues, pull requests, code and users across every connected forge.",
-        ))
-        .color(p.muted),
-    );
-    ui.add_space(10.0);
+    ui.add_space(6.0);
+    let history = app.config.ui.search_history.clone();
     ui.horizontal(|ui| {
         let response = ui.add(
             egui::TextEdit::singleline(&mut app.search)
@@ -152,62 +148,56 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .desired_width(420.0),
         );
         let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if (ui
-            .add_enabled(!app.global_search.loading, primary_button(p, tr("Search")))
-            .clicked()
+        if (icons::labeled_button(
+            ui,
+            p,
+            icons::Icon::Search,
+            tr("Search"),
+            tr("Search all connected forges"),
+        )
+        .clicked()
             || enter)
             && !app.global_search.loading
         {
             app.start_global_search();
         }
-        if app.global_search.loading {
-            ui.spinner();
-            ui.label(RichText::new(tr("Searching...")).small().color(p.muted));
+        if !history.is_empty() {
+            icons::menu_button(ui, p, icons::Icon::History, tr("Recent searches"), |ui| {
+                for entry in &history {
+                    if icons::menu_item(ui, p, icons::Icon::Search, entry) {
+                        app.search = entry.clone();
+                        app.start_global_search();
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if icons::menu_item(ui, p, icons::Icon::Trash, tr("Clear history")) {
+                    app.config.ui.search_history.clear();
+                    app.persist_ui_prefs();
+                    ui.close();
+                }
+            });
         }
-        if ui
-            .add(subtle_button(p, tr("Open repositories search")))
-            .on_hover_text(tr("Search repositories on connected forges instead"))
-            .clicked()
+        icons::icon_button(
+            ui,
+            p,
+            icons::Icon::Info,
+            tr("Qualifiers: is:pr, is:issue, author:name, repo:owner/name"),
+        );
+        if icons::icon_button(
+            ui,
+            p,
+            icons::Icon::Repository,
+            tr("Search repositories on connected forges instead"),
+        )
+        .clicked()
         {
             app.set_view(View::Repositories);
         }
+        if app.global_search.loading {
+            ui.spinner();
+        }
     });
-    ui.label(
-        RichText::new(tr(
-            "Qualifiers: is:pr, is:issue, author:name, repo:owner/name",
-        ))
-        .small()
-        .color(p.muted),
-    );
-    let history = app.config.ui.search_history.clone();
-    if !history.is_empty() {
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(tr("Recent:")).small().strong().color(p.muted));
-            let mut run_query: Option<String> = None;
-            for entry in &history {
-                if ui
-                    .add(subtle_button(p, entry))
-                    .on_hover_text(tr("Run this search again"))
-                    .clicked()
-                {
-                    run_query = Some(entry.clone());
-                }
-            }
-            if let Some(query) = run_query {
-                app.search = query;
-                app.start_global_search();
-            }
-            if ui
-                .add(subtle_button(p, tr("Clear history")))
-                .on_hover_text(tr("Forget recent searches"))
-                .clicked()
-            {
-                app.config.ui.search_history.clear();
-                app.persist_ui_prefs();
-            }
-        });
-    }
     let parsed = crate::search_query::parse(app.search.trim());
     let mut active_filters: Vec<String> = Vec::new();
     if parsed.is_pull {
@@ -217,19 +207,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         active_filters.push("is:issue".into());
     }
     if let Some(author) = &parsed.author {
-        active_filters.push(tr_fmt!("author:{}", author));
+        active_filters.push(format!("author:{author}"));
     }
     if let Some(repo) = &parsed.repo {
-        active_filters.push(tr_fmt!("repo:{}", repo));
+        active_filters.push(format!("repo:{repo}"));
     }
     if !active_filters.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(tr("Filters:"))
-                    .small()
-                    .strong()
-                    .color(p.muted),
-            );
             for filter in &active_filters {
                 badge(ui, p, filter, p.brand_soft, p.brand_strong);
             }
