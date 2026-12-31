@@ -279,6 +279,12 @@ impl JigitApp {
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
+        // A repository URL left in the shared search box from an earlier
+        // session would silently filter notifications and lists to nothing.
+        if repos::parse_repo_url(&app.search).is_some() {
+            app.search.clear();
+            app.config.ui.search.clear();
+        }
         if app.config.demo_enabled {
             app.load_demo_workspaces();
         }

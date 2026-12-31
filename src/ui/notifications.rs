@@ -173,6 +173,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     if let Some(kind) = &app.notification_forge {
         notes.retain(|n| &app.forge_for(&n.account_id) == kind);
     }
+    let before_search = notes.len();
     if !query.is_empty() {
         notes.retain(|n| {
             n.subject_title.to_ascii_lowercase().contains(&query)
@@ -180,7 +181,32 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 || n.reason.to_ascii_lowercase().contains(&query)
         });
     }
+    let hidden_by_search = before_search.saturating_sub(notes.len());
     notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+
+    if hidden_by_search > 0 && !query.is_empty() {
+        card(ui, p, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr_fmt!(
+                        "{} notifications hidden by the current search.",
+                        hidden_by_search
+                    ))
+                    .small()
+                    .color(p.warning),
+                );
+                if ui
+                    .add(subtle_button(p, tr("Clear search")))
+                    .on_hover_text(tr("Show all notifications again"))
+                    .clicked()
+                {
+                    app.search.clear();
+                    app.persist_ui_prefs();
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
 
     if notes.iter().any(|n| n.unread) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -212,10 +238,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     if notes.is_empty() {
         card(ui, p, |ui| {
-            let message = if has_custom_filter {
-                "No notifications match the current filters."
+            let message = if hidden_by_search > 0 {
+                tr("No notifications match the current search.")
+            } else if has_custom_filter {
+                tr("No notifications match the current filters.")
             } else {
-                "Nothing here. You are all caught up."
+                tr("Nothing here. You are all caught up.")
             };
             ui.label(RichText::new(message).color(p.muted));
         });

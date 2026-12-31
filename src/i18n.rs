@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} notifications hidden by the current search." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Скрыто текущим поиском: {} уведомлений." $(, $args)*)
+        } else {
+            format!("{} notifications hidden by the current search." $(, $args)*)
+        }
+    };
     ("{} unread notifications" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("{} непрочитанных уведомлений" $(, $args)*)
@@ -1916,6 +1923,9 @@ fn russian(text: &str) -> Option<&'static str> {
         "Keep Jigit running in the system tray when the window is closed" => {
             "Оставлять Jigit работать в системном трее при закрытии окна"
         }
+        "Clear search" => "Сбросить поиск",
+        "Show all notifications again" => "Снова показать все уведомления",
+        "No notifications match the current search." => "Нет уведомлений под текущий поиск.",
         _ => return None,
     })
 }

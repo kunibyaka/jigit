@@ -196,6 +196,8 @@ impl JigitApp {
                 repo: full_name.clone(),
             });
         }
+        self.search.clear();
+        self.persist_ui_prefs();
         self.open_repository(&account.id, &full_name);
         self.set_status(tr_fmt!("Opening {} on {}...", full_name, host), false);
         true
