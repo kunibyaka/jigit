@@ -6062,10 +6062,15 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let busy = app.repository_view.release_busy;
     ui.horizontal(|ui| {
         if app.repository_view.release_form.is_none()
-            && ui
-                .add_enabled(!busy, subtle_button(p, tr("New release")))
-                .on_hover_text(tr("Publish a new release on the forge"))
-                .clicked()
+            && !busy
+            && icons::labeled_button(
+                ui,
+                p,
+                icons::Icon::Plus,
+                tr("New release"),
+                tr("Publish a new release on the forge"),
+            )
+            .clicked()
         {
             app.open_release_form(None);
         }
@@ -6176,30 +6181,55 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                         let confirming = app.repository_view.release_delete_confirm.as_deref()
                             == Some(release.id.as_str());
                         if confirming {
+                            if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel")).clicked()
+                            {
+                                app.repository_view.release_delete_confirm = None;
+                            }
                             if ui
-                                .add_enabled(!busy, subtle_button(p, tr("Confirm delete")))
+                                .add_enabled_ui(!busy, |ui| {
+                                    icons::icon_button_colored(
+                                        ui,
+                                        p,
+                                        icons::Icon::Trash,
+                                        tr("Confirm delete"),
+                                        p.danger,
+                                    )
+                                })
+                                .inner
                                 .clicked()
                             {
                                 app.delete_release(key, &release.id);
                             }
-                            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
-                                app.repository_view.release_delete_confirm = None;
-                            }
                         } else {
                             if ui
-                                .add_enabled(!busy, subtle_button(p, tr("Delete")))
-                                .on_hover_text(tr("Delete this release and its assets"))
+                                .add_enabled_ui(!busy, |ui| {
+                                    icons::icon_button(
+                                        ui,
+                                        p,
+                                        icons::Icon::Edit,
+                                        tr("Edit this release"),
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                app.open_release_form(Some(&release));
+                            }
+                            if ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    icons::icon_button_colored(
+                                        ui,
+                                        p,
+                                        icons::Icon::Trash,
+                                        tr("Delete this release and its assets"),
+                                        p.danger,
+                                    )
+                                })
+                                .inner
                                 .clicked()
                             {
                                 app.repository_view.release_delete_confirm =
                                     Some(release.id.clone());
-                            }
-                            if ui
-                                .add_enabled(!busy, subtle_button(p, tr("Edit")))
-                                .on_hover_text(tr("Edit this release"))
-                                .clicked()
-                            {
-                                app.open_release_form(Some(&release));
                             }
                         }
                     });
@@ -8732,158 +8762,804 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
     }
 }
 
+#[derive(Default)]
+struct CommentHeaderAction {
+    ask_delete: bool,
+    confirm_delete: bool,
+    cancel_delete: bool,
+}
+
+fn issue_comment_header<R>(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    author: &str,
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
+    is_author: bool,
+    right: impl FnOnce(&mut egui::Ui) -> R,
+) -> (bool, R) {
+    let mut author_clicked = false;
+    let result = egui::Frame::default()
+        .fill(p.field_bg)
+        .corner_radius(egui::CornerRadius {
+            nw: 9,
+            ne: 9,
+            sw: 0,
+            se: 0,
+        })
+        .inner_margin(egui::Margin::symmetric(12, 7))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if clickable_name_colored(ui, p, &tr_fmt!("@{}", author), p.brand_strong, true)
+                    .on_hover_text(tr_fmt!("View {}'s profile", author))
+                    .clicked()
+                {
+                    author_clicked = true;
+                }
+                if let Some(created) = created_at {
+                    ui.label(
+                        RichText::new(tr_fmt!("commented {}", super::relative_time(created)))
+                            .small()
+                            .color(p.muted),
+                    )
+                    .on_hover_text(created.format("%Y-%m-%d %H:%M UTC").to_string());
+                }
+                if is_author {
+                    badge(ui, p, tr("Author"), p.brand_soft, p.brand_strong);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right)
+                    .inner
+            })
+            .inner
+        });
+    (author_clicked, result.inner)
+}
+
 fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue) {
     app.ensure_issue_meta(&issue.account_id, &issue.repo_full_name, issue.number);
+    app.ensure_timeline(&issue.account_id, &issue.repo_full_name, issue.number);
+    let forge = app.forge_for(&issue.account_id);
+    let key = comments_key(&issue.account_id, &issue.repo_full_name, issue.number);
     ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(&issue.title)
+                .size(24.0)
+                .strong()
+                .color(p.text),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, tr("Open on forge"), &issue.html_url);
+            if let Some(url) = Some(issue.html_url.clone()) {
+                link_button(ui, p, tr("Open on forge"), &url);
+            }
         });
     });
     ui.add_space(4.0);
-    let forge = app.forge_for(&issue.account_id);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            state_badge(ui, p, issue.state);
+    ui.horizontal_wrapped(|ui| {
+        state_badge(ui, p, issue.state);
+        if let Some(created) = issue.created_at {
             ui.label(
-                RichText::new(tr_fmt!("#{} {}", issue.number, issue.title))
-                    .heading()
-                    .color(p.text),
+                RichText::new(tr_fmt!("opened {}", super::relative_time(created)))
+                    .small()
+                    .color(p.muted),
+            )
+            .on_hover_text(created.format("%Y-%m-%d %H:%M UTC").to_string());
+        }
+        ui.label(RichText::new(tr("by")).small().color(p.muted));
+        if clickable_name_colored(ui, p, &tr_fmt!("@{}", issue.author), p.brand_strong, true)
+            .on_hover_text(tr_fmt!("View {}'s profile", issue.author))
+            .clicked()
+        {
+            app.open_owner_profile(&issue.account_id, &issue.author);
+        }
+        if issue.comments > 0 {
+            ui.label(
+                RichText::new(tr_fmt!("· {} comments", issue.comments))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+    });
+    ui.add_space(10.0);
+    let full_width = ui.available_width();
+    if full_width >= 720.0 {
+        let side_width = 260.0;
+        let main_width = (full_width - side_width - 16.0).max(320.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(main_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(main_width);
+                    ui.set_max_width(main_width);
+                    issue_main_column(app, ui, p, &forge, issue, &key);
+                },
+            );
+            ui.add_space(16.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(side_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(side_width);
+                    ui.set_max_width(side_width);
+                    issue_sidebar(app, ui, p, issue, &key);
+                },
             );
         });
+    } else {
+        issue_main_column(app, ui, p, &forge, issue, &key);
+        ui.add_space(12.0);
+        issue_sidebar(app, ui, p, issue, &key);
+    }
+}
+
+fn issue_main_column(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    forge: &ForgeKind,
+    issue: &Issue,
+    key: &str,
+) {
+    // Issue description as the first comment-style card.
+    ui.horizontal_top(|ui| {
+        commit_avatar(
+            app,
+            ui,
+            p,
+            forge,
+            &issue.author,
+            issue.avatar_url.as_deref(),
+            32.0,
+        );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            commit_avatar(
+        let card_width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(card_width, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_width(card_width);
+                egui::Frame::default()
+                    .fill(p.panel)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(9.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (author_clicked, _) = issue_comment_header(
+                            ui,
+                            p,
+                            &issue.author,
+                            issue.created_at,
+                            true,
+                            |_ui| (),
+                        );
+                        if author_clicked {
+                            app.open_owner_profile(&issue.account_id, &issue.author);
+                        }
+                        ui.separator();
+                        egui::Frame::default()
+                            .inner_margin(egui::Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                if app.repository_view.editing {
+                                    edit_form(
+                                        app,
+                                        ui,
+                                        p,
+                                        &issue.account_id,
+                                        &issue.repo_full_name,
+                                        issue.number,
+                                        false,
+                                    );
+                                } else {
+                                    body_view(app, ui, p, issue.body.as_deref());
+                                }
+                                reactions_section(
+                                    app,
+                                    ui,
+                                    p,
+                                    &issue.account_id,
+                                    &issue.repo_full_name,
+                                    issue.number,
+                                    false,
+                                );
+                            });
+                    });
+            },
+        );
+    });
+    ui.add_space(8.0);
+
+    let own_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == issue.account_id.to_string())
+        .map(|account| account.username);
+    let supports_reactions = app.is_demo(&issue.account_id)
+        || app
+            .registry
+            .get(&app.forge_for(&issue.account_id))
+            .is_some_and(|adapter| adapter.supports_reactions());
+    let delete_busy = app.repository_view.comment_delete_busy;
+    let comments = app.repository_view.comments.get(key).cloned();
+    let comments_loading = app
+        .repository_view
+        .comment_loading
+        .iter()
+        .any(|entry| entry == key);
+    let comments_error = app.repository_view.comment_errors.get(key).cloned();
+    let events = app.repository_view.timelines.get(key).cloned();
+    let timeline_loading = app
+        .repository_view
+        .timeline_loading
+        .iter()
+        .any(|entry| entry == key);
+    let timeline_error = app.repository_view.timeline_errors.get(key).cloned();
+
+    enum Feed<'a> {
+        Event(&'a TimelineEvent),
+        Comment(&'a Comment),
+    }
+    let mut feed: Vec<(i64, u8, Feed<'_>)> = Vec::new();
+    if let Some(events) = &events {
+        for event in events {
+            let kind = event.kind.to_ascii_lowercase();
+            if kind.contains("comment") {
+                continue;
+            }
+            let ts = event
+                .created_at
+                .map(|date| date.timestamp())
+                .unwrap_or(i64::MAX);
+            feed.push((ts, 0, Feed::Event(event)));
+        }
+    }
+    if let Some(comments) = &comments {
+        for comment in comments {
+            let ts = comment
+                .created_at
+                .map(|date| date.timestamp())
+                .unwrap_or(i64::MAX);
+            feed.push((ts, 1, Feed::Comment(comment)));
+        }
+    }
+    feed.sort_by_key(|(ts, order, _)| (*ts, *order));
+    for (_, _, item) in feed {
+        match item {
+            Feed::Event(event) => issue_timeline_row(app, ui, p, &issue.account_id, forge, event),
+            Feed::Comment(comment) => issue_comment_card(
                 app,
                 ui,
                 p,
-                &forge,
+                forge,
+                &issue.account_id,
+                &issue.repo_full_name,
+                issue.number,
                 &issue.author,
-                issue.avatar_url.as_deref(),
-                28.0,
-            );
-            ui.add_space(2.0);
-            ui.label(RichText::new(tr("opened by")).small().color(p.muted));
-            if clickable_name(ui, p, &tr_fmt!("@{}", issue.author), true)
-                .on_hover_text(tr_fmt!("View {}'s profile", issue.author))
-                .clicked()
-            {
-                app.open_owner_profile(&issue.account_id, &issue.author);
-            }
-            if let Some(created) = issue.created_at {
+                own_username.as_deref(),
+                comment,
+                delete_busy,
+                supports_reactions,
+            ),
+        }
+    }
+    if comments.is_none() {
+        if comments_loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
                 ui.label(
-                    RichText::new(super::relative_time(created))
+                    RichText::new(tr("Loading comments..."))
                         .small()
                         .color(p.muted),
-                )
-                .on_hover_text(created.format("%Y-%m-%d %H:%M UTC").to_string());
+                );
+            });
+        } else if let Some(error) = comments_error {
+            status_line(ui, p, &tr_fmt!("Could not load comments: {}", error), true);
+            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                app.retry_comments(&issue.account_id, &issue.repo_full_name, issue.number);
+            }
+        }
+    }
+    if events.is_none() {
+        if timeline_loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(tr("Loading activity..."))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+        } else if let Some(error) = timeline_error {
+            ui.label(
+                RichText::new(tr_fmt!("Activity timeline unavailable: {}", error))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+    }
+    ui.add_space(8.0);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        let draft_label = ui.label(
+            RichText::new(tr("Add a comment"))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        ui.add(
+            egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
+                .desired_rows(3)
+                .hint_text(tr("Write a comment...")),
+        )
+        .labelled_by(draft_label.id);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let can_send = !app.repository_view.comment_draft.trim().is_empty()
+                && !app.repository_view.comment_pending;
+            if ui
+                .add_enabled(can_send, primary_button(p, tr("Comment")))
+                .clicked()
+            {
+                app.submit_comment(&issue.account_id, &issue.repo_full_name, issue.number);
+            }
+            if app.repository_view.comment_pending {
+                ui.spinner();
             }
         });
-        if !issue.labels.is_empty() {
-            ui.add_space(4.0);
+    });
+}
+
+fn timeline_event_icon(kind: &str) -> icons::Icon {
+    let lower = kind.to_ascii_lowercase();
+    if lower.contains("label") {
+        icons::Icon::Filter
+    } else if lower.contains("commit") || lower.contains("referenc") || lower.contains("push") {
+        icons::Icon::Commit
+    } else if lower.contains("close") || lower.contains("reopen") || lower.contains("merge") {
+        icons::Icon::Issues
+    } else if lower.contains("assign") {
+        icons::Icon::User
+    } else if lower.contains("milestone") {
+        icons::Icon::Pin
+    } else if lower.contains("review") {
+        icons::Icon::Comment
+    } else {
+        icons::Icon::History
+    }
+}
+
+fn issue_timeline_row(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    forge: &ForgeKind,
+    event: &TimelineEvent,
+) {
+    ui.horizontal_wrapped(|ui| {
+        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(icon_rect.center(), 11.0, p.field_bg);
+        icons::paint(
+            ui.painter(),
+            icon_rect.shrink(5.0),
+            timeline_event_icon(&event.kind),
+            p.muted,
+        );
+        commit_avatar(
+            app,
+            ui,
+            p,
+            forge,
+            &event.actor,
+            event.avatar_url.as_deref(),
+            20.0,
+        );
+        if clickable_name(ui, p, &tr_fmt!("@{}", event.actor), true)
+            .on_hover_text(tr_fmt!("View {}'s profile", event.actor))
+            .clicked()
+        {
+            app.open_owner_profile(account_id, &event.actor);
+        }
+        ui.label(RichText::new(&event.summary).small().color(p.text));
+        if let Some(date) = event.created_at {
+            ui.label(
+                RichText::new(super::relative_time(date))
+                    .small()
+                    .color(p.muted),
+            )
+            .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+        }
+    });
+    ui.add_space(4.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn issue_comment_card(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    forge: &ForgeKind,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    issue_author: &str,
+    own_username: Option<&str>,
+    comment: &Comment,
+    delete_busy: bool,
+    supports_reactions: bool,
+) {
+    let can_delete =
+        own_username.is_some_and(|username| username.eq_ignore_ascii_case(&comment.author));
+    let confirming =
+        app.repository_view.comment_delete_confirm.as_deref() == Some(comment.id.as_str());
+    ui.horizontal_top(|ui| {
+        commit_avatar(
+            app,
+            ui,
+            p,
+            forge,
+            &comment.author,
+            comment.avatar_url.as_deref(),
+            32.0,
+        );
+        ui.add_space(4.0);
+        let card_width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(card_width, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_width(card_width);
+                egui::Frame::default()
+                    .fill(p.panel)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(9.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (author_clicked, action) = issue_comment_header(
+                            ui,
+                            p,
+                            &comment.author,
+                            comment.created_at,
+                            comment.author.eq_ignore_ascii_case(issue_author),
+                            |ui| {
+                                let mut action = CommentHeaderAction::default();
+                                if can_delete && confirming {
+                                    if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel"))
+                                        .clicked()
+                                    {
+                                        action.cancel_delete = true;
+                                    }
+                                    if ui
+                                        .add_enabled_ui(!delete_busy, |ui| {
+                                            icons::icon_button_colored(
+                                                ui,
+                                                p,
+                                                icons::Icon::Trash,
+                                                tr("Confirm delete"),
+                                                p.danger,
+                                            )
+                                        })
+                                        .inner
+                                        .clicked()
+                                    {
+                                        action.confirm_delete = true;
+                                    }
+                                } else if can_delete
+                                    && ui
+                                        .add_enabled_ui(!delete_busy, |ui| {
+                                            icons::icon_button_colored(
+                                                ui,
+                                                p,
+                                                icons::Icon::Trash,
+                                                tr("Delete this comment"),
+                                                p.danger,
+                                            )
+                                        })
+                                        .inner
+                                        .clicked()
+                                {
+                                    action.ask_delete = true;
+                                }
+                                action
+                            },
+                        );
+                        if author_clicked {
+                            app.open_owner_profile(account_id, &comment.author);
+                        }
+                        if action.cancel_delete {
+                            app.repository_view.comment_delete_confirm = None;
+                        }
+                        if action.ask_delete {
+                            app.repository_view.comment_delete_confirm = Some(comment.id.clone());
+                        }
+                        if action.confirm_delete {
+                            app.delete_comment(account_id, repo, number, &comment.id);
+                        }
+                        ui.separator();
+                        egui::Frame::default()
+                            .inner_margin(egui::Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                super::markdown::render_markdown(app, ui, p, &comment.body);
+                                if supports_reactions {
+                                    comment_reactions_section(
+                                        app,
+                                        ui,
+                                        p,
+                                        account_id,
+                                        repo,
+                                        number,
+                                        &comment.id,
+                                    );
+                                }
+                            });
+                    });
+            },
+        );
+    });
+    ui.add_space(8.0);
+}
+
+fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue, key: &str) {
+    let account_id = issue.account_id.as_ref();
+    let repo = issue.repo_full_name.as_ref();
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+
+        // Labels
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Labels")).small().strong().color(p.muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_toggle(
+                    ui,
+                    p,
+                    icons::Icon::Edit,
+                    app.repository_view.editing_labels,
+                    tr("Edit labels"),
+                )
+                .clicked()
+                {
+                    app.toggle_label_editor(account_id, repo, &issue.labels);
+                }
+            });
+        });
+        if issue.labels.is_empty() {
+            ui.label(RichText::new(tr("None")).small().color(p.muted));
+        } else {
             ui.horizontal_wrapped(|ui| {
                 for label in &issue.labels {
-                    badge(ui, p, label, p.canvas, p.muted);
+                    badge(ui, p, label, p.brand_soft, p.brand_strong);
                 }
             });
         }
-        item_meta_line(ui, p, &issue.assignees, issue.milestone.as_ref());
-        ui.add_space(6.0);
-        action_buttons(
-            app,
-            ui,
-            p,
-            &issue.account_id,
-            &issue.repo_full_name,
-            issue.number,
-            issue.state,
-            false,
-            &issue.title,
-            issue.body.as_deref(),
-            &issue.labels,
-            &issue.assignees,
-            issue.milestone.as_ref(),
-        );
         if app.repository_view.editing_labels {
-            label_editor(
-                app,
-                ui,
-                p,
-                &issue.account_id,
-                &issue.repo_full_name,
-                issue.number,
-                false,
-            );
+            label_editor(app, ui, p, account_id, repo, issue.number, false);
         }
-        if app.repository_view.editing_assignees {
-            assignee_editor(
-                app,
-                ui,
-                p,
-                &issue.account_id,
-                &issue.repo_full_name,
-                issue.number,
-                false,
-            );
-        }
-        if app.repository_view.editing_milestone {
-            milestone_editor(
-                app,
-                ui,
-                p,
-                &issue.account_id,
-                &issue.repo_full_name,
-                issue.number,
-                false,
-            );
-        }
-        reactions_section(
-            app,
-            ui,
-            p,
-            &issue.account_id,
-            &issue.repo_full_name,
-            issue.number,
-        );
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);
-        if app.repository_view.editing {
-            edit_form(
-                app,
-                ui,
-                p,
-                &issue.account_id,
-                &issue.repo_full_name,
-                issue.number,
-                false,
+
+        // Assignees
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Assignees"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_toggle(
+                    ui,
+                    p,
+                    icons::Icon::Edit,
+                    app.repository_view.editing_assignees,
+                    tr("Edit assignees"),
+                )
+                .clicked()
+                {
+                    app.toggle_assignee_editor(account_id, repo, &issue.assignees);
+                }
+            });
+        });
+        if issue.assignees.is_empty() {
+            ui.label(RichText::new(tr("None")).small().color(p.muted));
         } else {
-            body_view(app, ui, p, issue.body.as_deref());
+            ui.horizontal_wrapped(|ui| {
+                for login in &issue.assignees {
+                    user_label(ui, p, login);
+                }
+            });
         }
-        app.ensure_timeline(&issue.account_id, &issue.repo_full_name, issue.number);
-        timeline_section(
-            app,
-            ui,
-            p,
-            &issue.account_id,
-            &issue.repo_full_name,
-            issue.number,
-        );
-        comment_section(
-            app,
-            ui,
-            p,
-            &issue.account_id,
-            &issue.repo_full_name,
-            issue.number,
-        );
-        ui.add_space(12.0);
+        if app.repository_view.editing_assignees {
+            assignee_editor(app, ui, p, account_id, repo, issue.number, false);
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // Milestone
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Milestone"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_toggle(
+                    ui,
+                    p,
+                    icons::Icon::Edit,
+                    app.repository_view.editing_milestone,
+                    tr("Edit milestone"),
+                )
+                .clicked()
+                {
+                    app.toggle_milestone_editor(account_id, repo, issue.milestone.as_ref());
+                }
+            });
+        });
+        if let Some(milestone) = &issue.milestone {
+            badge(ui, p, &milestone.title, p.brand_soft, p.brand_strong);
+        } else {
+            ui.label(RichText::new(tr("No milestone")).small().color(p.muted));
+        }
+        if app.repository_view.editing_milestone {
+            milestone_editor(app, ui, p, account_id, repo, issue.number, false);
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // Participants
         ui.label(
-            RichText::new(tr_fmt!("{} comments", issue.comments))
+            RichText::new(tr("Participants"))
                 .small()
+                .strong()
                 .color(p.muted),
         );
+        let mut participants: Vec<(String, Option<String>)> = vec![(
+            issue.author.clone(),
+            issue.avatar_url.as_ref().map(|value| value.to_string()),
+        )];
+        if let Some(comments) = app.repository_view.comments.get(key) {
+            for comment in comments {
+                if !participants
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(&comment.author))
+                {
+                    participants.push((
+                        comment.author.clone(),
+                        comment.avatar_url.as_ref().map(|value| value.to_string()),
+                    ));
+                }
+            }
+        }
+        let forge = app.forge_for(account_id);
+        ui.horizontal_wrapped(|ui| {
+            for (name, avatar) in &participants {
+                commit_avatar(app, ui, p, &forge, name, avatar.as_deref(), 22.0);
+            }
+        });
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // Notifications
+        ui.label(
+            RichText::new(tr("Notifications"))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        let subscription = app.repository_view.subscription.get(key).copied().flatten();
+        if let Some(subscribed) = subscription {
+            let label = if subscribed {
+                tr("Subscribed")
+            } else {
+                tr("Subscribe")
+            };
+            if icons::labeled_button(
+                ui,
+                p,
+                icons::Icon::Bell,
+                label,
+                tr("Toggle notifications for this issue"),
+            )
+            .clicked()
+            {
+                app.toggle_subscription(account_id, repo, issue.number, !subscribed);
+            }
+        } else if app
+            .repository_view
+            .subscription_loading
+            .iter()
+            .any(|id| id == key)
+        {
+            ui.spinner();
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // Reference
+        ui.label(
+            RichText::new(tr("Reference"))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        let reference = tr_fmt!("{}#{}", repo, issue.number);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&reference).monospace().small().color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_button(ui, p, icons::Icon::Link, tr("Copy reference")).clicked() {
+                    ui.ctx().copy_text(reference.clone());
+                    app.set_status(tr_fmt!("Copied {}", reference), false);
+                }
+                if icons::icon_button(ui, p, icons::Icon::External, tr("Open on forge")).clicked() {
+                    let _ = open::that(&issue.html_url);
+                }
+            });
+        });
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // Actions
+        ui.label(RichText::new(tr("Actions")).small().strong().color(p.muted));
+        ui.horizontal_wrapped(|ui| {
+            let editing = app.repository_view.editing;
+            if icons::labeled_button(
+                ui,
+                p,
+                icons::Icon::Edit,
+                if editing {
+                    tr("Cancel edit")
+                } else {
+                    tr("Edit")
+                },
+                tr("Edit title and description"),
+            )
+            .clicked()
+            {
+                if editing {
+                    app.repository_view.editing = false;
+                } else {
+                    app.repository_view.editing = true;
+                    app.repository_view.edit_title = issue.title.clone();
+                    app.repository_view.edit_body = issue.body.clone().unwrap_or_default();
+                }
+            }
+            let state_label = if issue.state == ItemState::Closed {
+                tr("Reopen")
+            } else {
+                tr("Close")
+            };
+            let state_icon = if issue.state == ItemState::Closed {
+                icons::Icon::Check
+            } else {
+                icons::Icon::Close
+            };
+            if icons::labeled_button(ui, p, state_icon, state_label, tr("Change issue state"))
+                .clicked()
+            {
+                app.set_item_state(
+                    account_id,
+                    repo,
+                    issue.number,
+                    false,
+                    if issue.state == ItemState::Closed {
+                        ItemState::Open
+                    } else {
+                        ItemState::Closed
+                    },
+                );
+            }
+        });
     });
 }
 
@@ -9451,6 +10127,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             &pull.account_id,
             &pull.repo_full_name,
             pull.number,
+            true,
         );
         let detail_tab = app.repository_view.pull_detail_tab;
         ui.add_space(8.0);
@@ -9929,6 +10606,7 @@ fn reactions_section(
     account_id: &str,
     repo: &str,
     number: u64,
+    show_subscription: bool,
 ) {
     let key = comments_key(account_id, repo, number);
     let reactions = app.repository_view.reactions.get(&key).cloned();
@@ -9938,6 +10616,11 @@ fn reactions_section(
         .get(&key)
         .copied()
         .flatten();
+    let subscription = if show_subscription {
+        subscription
+    } else {
+        None
+    };
     if reactions.is_none() && subscription.is_none() {
         return;
     }

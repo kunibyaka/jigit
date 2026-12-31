@@ -1,6 +1,7 @@
 //! Issue and pull request composer.
 
 use super::JigitApp;
+use super::icons;
 use super::widgets::{badge, card, status_line};
 use crate::git::LocalRepoInfo;
 use crate::i18n::tr;
@@ -75,32 +76,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .heading()
             .color(p.text),
     );
-    ui.label(
-        RichText::new(tr(
-            "Pick an account and repository, then write the details.",
-        ))
-        .color(p.muted),
-    );
-    ui.add_space(10.0);
-
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
-        for mode in [ComposeMode::Issue, ComposeMode::PullRequest] {
-            let selected = app.compose.mode == mode;
-            let label = if mode == ComposeMode::Issue {
-                "Issue"
-            } else {
-                "Pull request"
-            };
-            if ui
-                .add(
-                    crate::theme::subtle_button(
-                        p,
-                        RichText::new(label).color(if selected { p.on_brand } else { p.text }),
-                    )
-                    .fill(if selected { p.brand } else { p.panel }),
-                )
-                .clicked()
-            {
+        for (mode, icon, label) in [
+            (ComposeMode::Issue, icons::Icon::Issues, tr("Issue")),
+            (
+                ComposeMode::PullRequest,
+                icons::Icon::PullRequest,
+                tr("Pull request"),
+            ),
+        ] {
+            if icons::tab_button(ui, p, icon, label, app.compose.mode == mode).clicked() {
                 app.compose.mode = mode;
             }
         }

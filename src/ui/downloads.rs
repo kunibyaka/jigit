@@ -1,11 +1,11 @@
 //! Downloads tab: active, completed, and failed release asset downloads.
 
+use super::icons;
 use super::repository::RepoPageTab;
 use super::widgets::{badge, card, clickable_name, section_title};
 use super::{DownloadStatus, JigitApp};
 use crate::i18n::tr;
 use crate::theme::Palette;
-use crate::theme::subtle_button;
 use crate::tr_fmt;
 use egui::RichText;
 use std::path::Path;
@@ -76,7 +76,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             summary.push_str(&tr_fmt!(" · {} queued", queued));
         }
         ui.label(RichText::new(summary).small().color(p.muted));
-        if has_finished && ui.add(subtle_button(p, tr("Clear finished"))).clicked() {
+        if has_finished
+            && icons::icon_button_colored(ui, p, icons::Icon::Trash, tr("Clear finished"), p.danger)
+                .clicked()
+        {
             app.clear_finished_downloads();
         }
     });
@@ -187,17 +190,24 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                                     .small()
                                     .color(p.muted),
                             );
-                        } else if ui
-                            .add(subtle_button(p, tr("Pause")))
-                            .on_hover_text(tr("Pause and keep the partial file for resuming"))
-                            .clicked()
+                        } else if icons::icon_button(
+                            ui,
+                            p,
+                            icons::Icon::Stop,
+                            tr("Pause and keep the partial file for resuming"),
+                        )
+                        .clicked()
                         {
                             app.pause_download(entry.id);
                         }
-                        if ui
-                            .add(subtle_button(p, tr("Cancel download")))
-                            .on_hover_text(tr("Stop and delete the partial file"))
-                            .clicked()
+                        if icons::icon_button_colored(
+                            ui,
+                            p,
+                            icons::Icon::Close,
+                            tr("Stop and delete the partial file"),
+                            p.danger,
+                        )
+                        .clicked()
                         {
                             app.cancel_download(entry.id);
                         }
@@ -210,10 +220,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .color(p.muted),
                     );
                     ui.add_space(4.0);
-                    if ui
-                        .add(subtle_button(p, tr("Cancel")))
-                        .on_hover_text(tr("Remove this queued download"))
-                        .clicked()
+                    if icons::icon_button_colored(
+                        ui,
+                        p,
+                        icons::Icon::Close,
+                        tr("Remove this queued download"),
+                        p.danger,
+                    )
+                    .clicked()
                     {
                         app.cancel_download(entry.id);
                     }
@@ -243,17 +257,24 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui
-                            .add(subtle_button(p, tr("Resume")))
-                            .on_hover_text(tr("Continue downloading from where it stopped"))
-                            .clicked()
+                        if icons::icon_button(
+                            ui,
+                            p,
+                            icons::Icon::Play,
+                            tr("Continue downloading from where it stopped"),
+                        )
+                        .clicked()
                         {
                             app.resume_download(entry.id);
                         }
-                        if ui
-                            .add(subtle_button(p, tr("Cancel")))
-                            .on_hover_text(tr("Delete the partial file"))
-                            .clicked()
+                        if icons::icon_button_colored(
+                            ui,
+                            p,
+                            icons::Icon::Close,
+                            tr("Delete the partial file"),
+                            p.danger,
+                        )
+                        .clicked()
                         {
                             app.cancel_download(entry.id);
                         }
@@ -267,11 +288,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     );
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.add(subtle_button(p, tr("Open file"))).clicked() {
+                        if icons::icon_button(ui, p, icons::Icon::External, tr("Open file"))
+                            .clicked()
+                        {
                             let _ = open::that(path);
                         }
                         if let Some(parent) = Path::new(path).parent()
-                            && ui.add(subtle_button(p, tr("Show folder"))).clicked()
+                            && icons::icon_button(ui, p, icons::Icon::Folder, tr("Show folder"))
+                                .clicked()
                         {
                             let _ = open::that(parent);
                         }
@@ -284,7 +308,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .color(p.muted),
                     );
                     ui.add_space(4.0);
-                    if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                    if icons::icon_button(ui, p, icons::Icon::Refresh, tr("Retry")).clicked() {
                         app.retry_download(entry.id);
                     }
                 }
@@ -295,7 +319,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .color(p.danger),
                     );
                     ui.add_space(4.0);
-                    if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                    if icons::icon_button(ui, p, icons::Icon::Refresh, tr("Retry")).clicked() {
                         app.retry_download(entry.id);
                     }
                 }
