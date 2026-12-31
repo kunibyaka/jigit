@@ -246,6 +246,18 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   touching the current file. Markdown enables GFM (tables, task lists, alerts
   such as `> [!NOTE]`) and footnotes, renders raw `<img>` tags, and loads
   repository images with the account token so private README images work.
+- **Local git & file editing:** `src/ui/local_git.rs` renders a working copy
+  panel in the repository Code tab (persisted `UiPrefs.local_git_path`) backed
+  by `git.rs` (`pull --ff-only`, `checkout`, `commit -a` via `add -A`, `push`)
+  and worker `LocalGit*` commands. The file viewer has an inline editor that
+  commits through `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents,
+  GitLab PUT repository file) using `RepoFile.sha` when available.
+- **Global search & CI logs:** Enter in the top search box opens `View::Search`
+  (`src/ui/search.rs`), calling `search_issues`/`search_users` on every live
+  account (GitHub search API, GitLab `/search` + `/users`, Forgejo user search;
+  Forgejo has no global issue search). PR Checks includes **Show check logs**,
+  loaded via `pull_request_check_logs` (GitHub check-run output, GitLab failed
+  job traces) into a scrollable monospace panel.
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
