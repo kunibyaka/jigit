@@ -8312,17 +8312,17 @@ fn timeline_section(
     }
 }
 
-fn reaction_emoji(content: &str) -> &str {
+fn reaction_label(content: &str) -> &'static str {
     match content {
-        "+1" => "👍",
-        "-1" => "👎",
-        "laugh" => "😄",
-        "hooray" => "🎉",
-        "confused" => "😕",
-        "heart" => "❤️",
-        "rocket" => "🚀",
-        "eyes" => "👀",
-        other => other,
+        "+1" => "+1",
+        "-1" => "-1",
+        "laugh" => tr("laugh"),
+        "hooray" => tr("hooray"),
+        "confused" => tr("confused"),
+        "heart" => tr("heart"),
+        "rocket" => tr("rocket"),
+        "eyes" => tr("eyes"),
+        _ => tr("other"),
     }
 }
 
@@ -8357,11 +8357,11 @@ fn reactions_section(
                     .find(|reaction| reaction.content == content);
                 let count = existing.map(|reaction| reaction.count).unwrap_or(0);
                 let reacted = existing.is_some_and(|reaction| reaction.reacted);
-                let emoji = reaction_emoji(content);
+                let label_text = reaction_label(content);
                 let label = if count > 0 {
-                    format!("{emoji} {count}")
+                    format!("{label_text} {count}")
                 } else {
-                    emoji.to_owned()
+                    label_text.to_owned()
                 };
                 let mut button = subtle_button(
                     p,

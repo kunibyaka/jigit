@@ -2056,6 +2056,12 @@ fn russian(text: &str) -> Option<&'static str> {
         "Show check logs" => "Показать логи проверок",
         "Loading check logs..." => "Загрузка логов проверок...",
         "Load output for the pull request checks" => "Загрузить вывод проверок pull request",
+        "laugh" => "смешно",
+        "hooray" => "ура",
+        "confused" => "непонятно",
+        "heart" => "сердце",
+        "rocket" => "ракета",
+        "eyes" => "глаза",
         _ => return None,
     })
 }
