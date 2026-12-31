@@ -2912,6 +2912,24 @@ fn russian(text: &str) -> Option<&'static str> {
         "Create a new pull request in this repository" => {
             "Создать новый pull request в этом репозитории"
         }
+        "Heading" => "Заголовок",
+        "Bold" => "Жирный",
+        "Italic" => "Курсив",
+        "Inline code" => "Встроенный код",
+        "Link" => "Ссылка",
+        "Quote" => "Цитата",
+        "Bulleted list" => "Маркированный список",
+        "Numbered list" => "Нумерованный список",
+        "Task list" => "Список задач",
+        "Markdown is supported in the description." => "В описании поддерживается Markdown.",
+        "Create issue" => "Создать issue",
+        "Create pull request" => "Создать pull request",
+        "Repository & account" => "Репозиторий и аккаунт",
+        "Branches & git" => "Ветки и git",
+        "Create as draft" => "Создать как черновик",
+        "Push the checked-out local branch before creating" => {
+            "Отправить текущую локальную ветку перед созданием"
+        }
         _ => return None,
     })
 }
