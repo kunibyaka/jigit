@@ -444,6 +444,7 @@ pub enum Command {
     },
     LocalGitLog {
         path: String,
+        limit: usize,
     },
     LocalGitDeleteBranch {
         path: String,
@@ -453,6 +454,28 @@ pub enum Command {
         path: String,
         message: String,
         remote: String,
+    },
+    LocalGitMerge {
+        path: String,
+        branch: String,
+    },
+    LocalGitRebase {
+        path: String,
+        branch: String,
+    },
+    LocalGitMergeAbort {
+        path: String,
+    },
+    LocalGitRebaseAbort {
+        path: String,
+    },
+    LocalGitRebaseContinue {
+        path: String,
+    },
+    LocalGitStageHunk {
+        path: String,
+        file: String,
+        hunk_index: usize,
     },
     LocalGitDiscardAll {
         path: String,
@@ -2622,8 +2645,8 @@ async fn handle_command(
                 result: result.map_err(|err| err.to_string()),
             }
         }
-        Command::LocalGitLog { path } => {
-            let result = crate::git::log(&path, 10).await;
+        Command::LocalGitLog { path, limit } => {
+            let result = crate::git::log(&path, limit.clamp(1, 500)).await;
             Event::LocalGitLogLoaded {
                 path,
                 result: result.map_err(|err| err.to_string()),
@@ -2659,6 +2682,62 @@ async fn handle_command(
         }
         Command::LocalGitDiscardAll { path } => {
             let result = crate::git::discard_all(&path).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitMerge { path, branch } => {
+            let result = crate::git::merge_branch(&path, &branch).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitRebase { path, branch } => {
+            let result = crate::git::rebase_branch(&path, &branch).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitMergeAbort { path } => {
+            let result = crate::git::merge_abort(&path).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitRebaseAbort { path } => {
+            let result = crate::git::rebase_abort(&path).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitRebaseContinue { path } => {
+            let result = crate::git::rebase_continue(&path).await;
+            let info = crate::git::probe(&path).await.ok();
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitStageHunk {
+            path,
+            file,
+            hunk_index,
+        } => {
+            let result = crate::git::stage_hunk(&path, &file, hunk_index).await;
             let info = if result.is_ok() {
                 crate::git::probe(&path).await.ok()
             } else {

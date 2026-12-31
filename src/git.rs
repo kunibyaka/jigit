@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Upper bound for a single git invocation (a push over a slow link included).
@@ -38,6 +39,7 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, GitError> {
             .arg(path)
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_EDITOR", "true")
             .stdin(Stdio::null())
             .output(),
     )
@@ -58,6 +60,26 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, GitError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+async fn in_progress_rebase_branch(path: &str) -> Option<String> {
+    let git_dir = run_git(path, &["rev-parse", "--absolute-git-dir"])
+        .await
+        .ok()?;
+    for state_dir in ["rebase-merge", "rebase-apply"] {
+        let head_file = Path::new(&git_dir).join(state_dir).join("head-name");
+        let Ok(name) = std::fs::read_to_string(head_file) else {
+            continue;
+        };
+        let name = name.trim();
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            return Some(branch.to_owned());
+        }
+        if !name.is_empty() {
+            return Some(name.to_owned());
+        }
+    }
+    None
+}
+
 /// Inspect a local working tree: current branch, dirty state, and remotes.
 pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
     let path = path.trim();
@@ -72,11 +94,13 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
         return Err(GitError::new(format!("{path} is not a git work tree")));
     }
     let branch = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-    if branch.is_empty() || branch == "HEAD" {
-        return Err(GitError::new(
-            "detached HEAD: check out a branch before creating a pull request",
-        ));
-    }
+    let branch = if branch.is_empty() || branch == "HEAD" {
+        in_progress_rebase_branch(path).await.ok_or_else(|| {
+            GitError::new("detached HEAD: check out a branch before creating a pull request")
+        })?
+    } else {
+        branch
+    };
     let status = run_git(path, &["status", "--porcelain"]).await?;
     let changed_files = status
         .lines()
@@ -419,6 +443,114 @@ pub async fn checkout(path: &str, branch: &str) -> Result<String, GitError> {
     probe(path).await?;
     run_git(path, &["checkout", branch]).await?;
     Ok(format!("Checked out {branch}."))
+}
+
+/// Merge `branch` into the checked-out branch (`git merge --no-edit`).
+pub async fn merge_branch(path: &str, branch: &str) -> Result<String, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::new("branch name is empty"));
+    }
+    probe(path).await?;
+    let output = run_git(path, &["merge", "--no-edit", branch]).await?;
+    Ok(output.lines().next().unwrap_or("Merged.").to_owned())
+}
+
+/// Rebase the checked-out branch onto `branch`.
+pub async fn rebase_branch(path: &str, branch: &str) -> Result<String, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::new("branch name is empty"));
+    }
+    probe(path).await?;
+    let output = run_git(path, &["rebase", branch]).await?;
+    Ok(output.lines().next().unwrap_or("Rebased.").to_owned())
+}
+
+pub async fn merge_abort(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(path, &["merge", "--abort"]).await?;
+    Ok("Merge aborted.".to_owned())
+}
+
+pub async fn rebase_abort(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(path, &["rebase", "--abort"]).await?;
+    Ok("Rebase aborted.".to_owned())
+}
+
+pub async fn rebase_continue(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(path, &["rebase", "--continue"]).await?;
+    Ok("Rebase continued.".to_owned())
+}
+
+/// Split a unified diff into its file header and individual hunks.
+pub fn split_diff_hunks(patch: &str) -> (String, Vec<String>) {
+    let mut header = String::new();
+    let mut hunks: Vec<String> = Vec::new();
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            hunks.push(format!("{line}\n"));
+        } else if let Some(current) = hunks.last_mut() {
+            current.push_str(line);
+            current.push('\n');
+        } else {
+            header.push_str(line);
+            header.push('\n');
+        }
+    }
+    (header, hunks)
+}
+
+async fn run_git_input(path: &str, args: &[&str], input: &str) -> Result<String, GitError> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| GitError::new(format!("could not run git: {err}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input.as_bytes())
+            .await
+            .map_err(|err| GitError::new(format!("could not write git input: {err}")))?;
+    }
+    let output = tokio::time::timeout(GIT_TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| GitError::new(format!("git {} timed out", args.join(" "))))?
+        .map_err(|err| GitError::new(format!("could not run git: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(GitError::new(if stderr.is_empty() {
+            format!("git {} failed with {}", args.join(" "), output.status)
+        } else {
+            format!("git {}: {stderr}", args.join(" "))
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Stage a single unstaged hunk (0-based index) of a tracked file.
+pub async fn stage_hunk(path: &str, file: &str, hunk_index: usize) -> Result<String, GitError> {
+    probe(path).await?;
+    let diff = run_git(path, &["diff", "--", file]).await?;
+    let (header, hunks) = split_diff_hunks(&diff);
+    let Some(hunk) = hunks.get(hunk_index) else {
+        return Err(GitError::new("selected diff hunk is no longer available"));
+    };
+    let patch = format!("{header}{hunk}");
+    run_git_input(
+        path,
+        &["apply", "--cached", "--whitespace=nowarn", "-"],
+        &patch,
+    )
+    .await?;
+    Ok(format!("Staged hunk {} of {file}.", hunk_index + 1))
 }
 
 /// Stage all changes in the working tree and create a commit.

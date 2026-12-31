@@ -303,3 +303,87 @@ async fn branches_fetch_pull_and_discard_workflow() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn stages_single_hunks_and_handles_merge_and_rebase_conflicts() {
+    let root = temp_root("git-conflicts");
+    let work = root.join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo(&work, "main");
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    let initial = (1..=10)
+        .map(|line| format!("line{line}\n"))
+        .collect::<String>();
+    std::fs::write(work.join("hunks.txt"), &initial).unwrap();
+    std::fs::write(work.join("shared.txt"), "base\n").unwrap();
+    run_ok(&work, &["add", "hunks.txt", "shared.txt"]);
+    run_ok(&work, &["commit", "-m", "initial"]);
+    let path = work.to_str().unwrap().to_owned();
+
+    let mut edited = initial.replace("line1\n", "line1 changed\n");
+    edited = edited.replace("line10\n", "line10 changed\n");
+    std::fs::write(work.join("hunks.txt"), edited).unwrap();
+    let (_, hunks) = jigit::git::split_diff_hunks(&jigit::git::diff(&path, false).await.unwrap());
+    assert_eq!(hunks.len(), 2);
+    jigit::git::stage_hunk(&path, "hunks.txt", 0).await.unwrap();
+    let staged = jigit::git::diff(&path, true).await.unwrap();
+    let unstaged = jigit::git::diff(&path, false).await.unwrap();
+    assert!(staged.contains("+line1 changed"));
+    assert!(!staged.contains("+line10 changed"));
+    assert!(unstaged.contains("+line10 changed"));
+    assert!(!unstaged.contains("+line1 changed"));
+    jigit::git::unstage(&path, Some("hunks.txt")).await.unwrap();
+    jigit::git::discard(&path, "hunks.txt", false)
+        .await
+        .unwrap();
+
+    jigit::git::create_branch(&path, "feature").await.unwrap();
+    std::fs::write(work.join("shared.txt"), "feature\n").unwrap();
+    run_ok(&work, &["commit", "-am", "feature change"]);
+    jigit::git::checkout(&path, "main").await.unwrap();
+    std::fs::write(work.join("shared.txt"), "main\n").unwrap();
+    run_ok(&work, &["commit", "-am", "main change"]);
+
+    let merge = jigit::git::merge_branch(&path, "feature").await;
+    assert!(merge.is_err());
+    assert_eq!(jigit::git::probe(&path).await.unwrap().conflicts, 1);
+    jigit::git::merge_abort(&path).await.unwrap();
+    let after_abort = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(after_abort.branch, "main");
+    assert_eq!(after_abort.conflicts, 0);
+    assert_eq!(
+        std::fs::read_to_string(work.join("shared.txt")).unwrap(),
+        "main\n"
+    );
+
+    jigit::git::checkout(&path, "feature").await.unwrap();
+    let rebase = jigit::git::rebase_branch(&path, "main").await;
+    assert!(rebase.is_err());
+    assert_eq!(jigit::git::probe(&path).await.unwrap().conflicts, 1);
+    jigit::git::rebase_abort(&path).await.unwrap();
+    let after_abort = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(after_abort.branch, "feature");
+    assert_eq!(after_abort.conflicts, 0);
+
+    let rebase = jigit::git::rebase_branch(&path, "main").await;
+    assert!(rebase.is_err());
+    std::fs::write(work.join("shared.txt"), "resolved\n").unwrap();
+    jigit::git::stage(&path, Some("shared.txt")).await.unwrap();
+    jigit::git::rebase_continue(&path).await.unwrap();
+    let after_continue = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(after_continue.branch, "feature");
+    assert_eq!(after_continue.conflicts, 0);
+    assert_eq!(
+        std::fs::read_to_string(work.join("shared.txt")).unwrap(),
+        "resolved\n"
+    );
+
+    jigit::git::checkout(&path, "main").await.unwrap();
+    jigit::git::merge_branch(&path, "feature").await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.join("shared.txt")).unwrap(),
+        "resolved\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
