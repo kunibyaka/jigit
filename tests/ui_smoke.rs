@@ -192,6 +192,7 @@ fn harness() -> egui_kittest::Harness<'static, JigitApp> {
         unsafe {
             std::env::set_var("JIGIT_CONFIG_DIR", &dir);
             std::env::set_var("JIGIT_DISABLE_TRAY", "1");
+            std::env::set_var("JIGIT_DISABLE_UPDATE_CHECK", "1");
         }
     }
     HarnessBuilder::default()
@@ -252,6 +253,31 @@ fn all_views_render_with_demo_data() {
         let frame = h.render().expect("render view");
         maybe_save(&frame, name);
     }
+
+    // Settings > Behaviour updates card with an available release preview.
+    h.state_mut().view = View::Settings;
+    h.state_mut().settings.tab = jigit::ui::settings::SettingsTab::Behaviour;
+    h.state_mut().settings.update_result = Some(Ok(jigit::updater::UpdateInfo {
+        current_version: "0.1.0".into(),
+        latest_version: "0.2.0".into(),
+        available: true,
+        release_url: "https://github.com/kunibyaka/jigit/releases/tag/v0.2.0".into(),
+        notes: "Release notes preview.".into(),
+        asset: Some(jigit::updater::UpdateAsset {
+            name: "Jigit-0.2.0-x86_64.AppImage".into(),
+            download_url: "https://example.test/Jigit.AppImage".into(),
+            size: 12_345_678,
+        }),
+        checksum_url: Some("https://example.test/SHA256SUMS".into()),
+        checksum_name: Some("SHA256SUMS".into()),
+        appimage_path: None,
+        can_self_update: false,
+    }));
+    h.run();
+    let settings_update = h.render().expect("render settings updates");
+    maybe_save(&settings_update, "settings-updates.png");
+    h.state_mut().settings.update_result = None;
+    h.state_mut().settings.tab = jigit::ui::settings::SettingsTab::Appearance;
 
     h.state_mut().open_owner_profile(&account_id, "mira");
     h.run();
@@ -356,6 +382,45 @@ fn all_views_render_with_demo_data() {
     let repository_review_img = h.render().expect("render repository review composer");
     maybe_save(&repository_review_img, "repository-review.png");
     h.state_mut().repository_view.reset_review_composer();
+
+    // Pull request tabs and the comment composer preview.
+    for (tab, name) in [
+        (
+            jigit::ui::repository::PullDetailTab::Files,
+            "repository-pr-files.png",
+        ),
+        (
+            jigit::ui::repository::PullDetailTab::Commits,
+            "repository-pr-commits.png",
+        ),
+        (
+            jigit::ui::repository::PullDetailTab::Overview,
+            "repository-pr-overview.png",
+        ),
+    ] {
+        h.state_mut().repository_view.pull_detail_tab = tab;
+        h.run();
+        let frame = h.render().expect("render pull request tab");
+        maybe_save(&frame, name);
+    }
+    h.state_mut().repository_view.comment_preview = true;
+    h.state_mut().repository_view.comment_draft =
+        "Thanks **@mira** for the review!\n\n- [x] tests pass".into();
+    h.run();
+    let comment_preview = h.render().expect("render comment preview");
+    maybe_save(&comment_preview, "repository-comment-preview.png");
+    h.state_mut().repository_view.comment_preview = false;
+    h.state_mut().repository_view.comment_draft.clear();
+
+    // Repository settings form (admin controls in demo mode).
+    h.state_mut().open_repo_settings();
+    h.state_mut().repository_view.settings_new_name = "relay-renamed".into();
+    h.state_mut().repository_view.settings_topics = "rust, gui".into();
+    h.run();
+    let repo_settings = h.render().expect("render repository settings");
+    maybe_save(&repo_settings, "repository-settings.png");
+    h.state_mut().repository_view.repo_settings_open = false;
+    h.run();
 
     for (tab, name) in [
         (
@@ -469,6 +534,56 @@ fn all_views_render_with_demo_data() {
         maybe_save(&themed, name);
     }
     h.state_mut().config.theme = ThemeMode::Light;
+
+    // Permission fallback rules for non-demo accounts/repositories.
+    let mut viewer = h.state().all_accounts()[0].clone();
+    viewer.id = "github:perm-viewer".into();
+    viewer.username = "viewer".into();
+    let mut foreign = h
+        .state()
+        .find_repo(&account_id, "acme/relay")
+        .expect("demo repo");
+    foreign.account_id = viewer.id.clone();
+    foreign.full_name = "other/repo".into();
+    foreign.permissions = jigit::model::RepoPermissions::NONE;
+    h.state_mut().config.accounts.push(viewer);
+    h.state_mut().workspaces.insert(
+        "github:perm-viewer".into(),
+        jigit::model::Workspace {
+            repos: vec![foreign.clone()],
+            notifications: Vec::new(),
+            warnings: Vec::new(),
+        },
+    );
+    let none = h
+        .state()
+        .repo_permissions("github:perm-viewer", "other/repo");
+    assert!(!none.push && !none.triage && !none.admin);
+    foreign.permissions = jigit::model::RepoPermissions {
+        push: true,
+        triage: false,
+        admin: false,
+    };
+    h.state_mut()
+        .workspaces
+        .get_mut("github:perm-viewer")
+        .unwrap()
+        .repos = vec![foreign.clone()];
+    let push = h
+        .state()
+        .repo_permissions("github:perm-viewer", "other/repo");
+    assert!(push.push && push.triage && !push.admin);
+    foreign.permissions = jigit::model::RepoPermissions::NONE;
+    foreign.full_name = "viewer/repo".into();
+    h.state_mut()
+        .workspaces
+        .get_mut("github:perm-viewer")
+        .unwrap()
+        .repos = vec![foreign];
+    let own = h
+        .state()
+        .repo_permissions("github:perm-viewer", "viewer/repo");
+    assert!(own.push && own.triage && own.admin);
 
     // First-launch onboarding screen and the account setup form.
     h.state_mut().config.demo_enabled = false;

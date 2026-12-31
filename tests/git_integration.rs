@@ -394,3 +394,42 @@ async fn stages_single_hunks_and_handles_merge_and_rebase_conflicts() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn continues_merge_after_resolving_conflicts() {
+    let root = temp_root("git-merge-continue");
+    let work = root.join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo(&work, "main");
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("shared.txt"), "base\n").unwrap();
+    run_ok(&work, &["add", "shared.txt"]);
+    run_ok(&work, &["commit", "-m", "base"]);
+    let path = work.to_str().unwrap().to_owned();
+
+    jigit::git::create_branch(&path, "feature").await.unwrap();
+    std::fs::write(work.join("shared.txt"), "feature\n").unwrap();
+    run_ok(&work, &["commit", "-am", "feature change"]);
+    jigit::git::checkout(&path, "main").await.unwrap();
+    std::fs::write(work.join("shared.txt"), "main\n").unwrap();
+    run_ok(&work, &["commit", "-am", "main change"]);
+
+    assert!(jigit::git::merge_branch(&path, "feature").await.is_err());
+    assert_eq!(
+        jigit::git::probe(&path).await.unwrap().operation.as_deref(),
+        Some("merge")
+    );
+    std::fs::write(work.join("shared.txt"), "resolved\n").unwrap();
+    jigit::git::stage(&path, Some("shared.txt")).await.unwrap();
+    jigit::git::merge_continue(&path).await.unwrap();
+    let info = jigit::git::probe(&path).await.unwrap();
+    assert_eq!(info.branch, "main");
+    assert_eq!(info.conflicts, 0);
+    assert_eq!(info.operation, None);
+    assert_eq!(
+        std::fs::read_to_string(work.join("shared.txt")).unwrap(),
+        "resolved\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
