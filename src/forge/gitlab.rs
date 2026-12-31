@@ -653,11 +653,15 @@ impl ForgeAdapter for GitlabAdapter {
                     .get("state")
                     .and_then(|value| value.as_str())
                     .unwrap_or("");
-                let project = item
-                    .get("project_id")
-                    .and_then(|value| value.as_u64())
-                    .map(|id| format!("project {id}"))
-                    .unwrap_or_default();
+                let repo_full_name = gitlab_repo_from_url(html_url);
+                let project = if repo_full_name.is_empty() {
+                    item.get("project_id")
+                        .and_then(|value| value.as_u64())
+                        .map(|id| format!("project {id}"))
+                        .unwrap_or_default()
+                } else {
+                    repo_full_name.clone()
+                };
                 hits.push(GlobalSearchHit {
                     account_id: account.id.clone(),
                     kind: kind.into(),
@@ -668,6 +672,12 @@ impl ForgeAdapter for GitlabAdapter {
                         .to_owned(),
                     subtitle: format!("#{iid} · {project} · {state}"),
                     html_url: html_url.to_owned(),
+                    author: item
+                        .pointer("/author/username")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    repo_full_name,
                 });
             }
         }
@@ -697,11 +707,92 @@ impl ForgeAdapter for GitlabAdapter {
             .map(|user| GlobalSearchHit {
                 account_id: account.id.clone(),
                 kind: "user".into(),
-                title: user.username,
+                title: user.username.clone(),
                 subtitle: user.name.unwrap_or_else(|| "GitLab user".into()),
                 html_url: user.web_url.unwrap_or_default(),
+                author: user.username,
+                repo_full_name: String::new(),
             })
             .collect())
+    }
+
+    async fn search_code(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let mut url = reqwest::Url::parse(&format!("{}/search", self.api_base(&account.host)))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid search URL: {err}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("scope", "blobs");
+            pairs.append_pair("search", query.trim());
+            pairs.append_pair("per_page", &limit.clamp(1, 20).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let items: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        let mut projects: std::collections::HashMap<u64, (String, String)> =
+            std::collections::HashMap::new();
+        let mut hits = Vec::new();
+        for item in items.into_iter().take(limit.clamp(1, 20)) {
+            let Some(project_id) = item.get("project_id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            if let std::collections::hash_map::Entry::Vacant(entry) = projects.entry(project_id) {
+                let project_url = format!("{}/projects/{project_id}", self.api_base(&account.host));
+                let project = async {
+                    let response = send_with_retry(|| {
+                        self.request(http, Method::GET, project_url.clone(), token)
+                    })
+                    .await?;
+                    let raw: serde_json::Value = response.json().await?;
+                    let path = raw
+                        .get("path_with_namespace")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let web = raw
+                        .get("web_url")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    Ok::<_, ForgeError>((path, web))
+                }
+                .await
+                .unwrap_or_default();
+                entry.insert(project);
+            }
+            let (repo_full_name, web_url) = projects.get(&project_id).cloned().unwrap_or_default();
+            let path = item
+                .get("path")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let reference = item
+                .get("ref")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let html_url =
+                gitlab_blob_url(&web_url, reference, &path).unwrap_or_else(|| web_url.clone());
+            hits.push(GlobalSearchHit {
+                account_id: account.id.clone(),
+                kind: "code".into(),
+                title: path.clone(),
+                subtitle: if repo_full_name.is_empty() {
+                    path
+                } else {
+                    format!("{repo_full_name} · {path}")
+                },
+                html_url,
+                author: String::new(),
+                repo_full_name,
+            });
+        }
+        Ok(hits)
     }
 
     async fn repo_file_raw(
@@ -2673,6 +2764,43 @@ impl GlAward {
 #[derive(Debug, Deserialize)]
 struct GlUpload {
     full_path: String,
+}
+
+fn gitlab_repo_from_url(url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return String::new();
+    };
+    let path = parsed.path().trim_matches('/');
+    let repo = if let Some((before, _)) = path.split_once("/-/") {
+        before
+    } else if let Some(index) = path.find("/issues/") {
+        &path[..index]
+    } else if let Some(index) = path.find("/merge_requests/") {
+        &path[..index]
+    } else {
+        ""
+    };
+    let repo = repo.trim_matches('/');
+    if repo.matches('/').count() >= 1 {
+        repo.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+fn gitlab_blob_url(web_url: &str, reference: &str, path: &str) -> Option<String> {
+    if web_url.is_empty() || reference.is_empty() || path.is_empty() {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(web_url).ok()?;
+    {
+        let mut segments = url.path_segments_mut().ok()?;
+        segments.push("-").push("blob").push(reference);
+        for segment in path.trim_matches('/').split('/') {
+            segments.push(segment);
+        }
+    }
+    Some(url.to_string())
 }
 
 #[derive(Debug, Deserialize)]

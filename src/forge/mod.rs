@@ -474,6 +474,18 @@ pub trait ForgeAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Forge-wide code search (path and repository hits).
+    async fn search_code(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// Raw bytes of a repository file, used for image previews.
     async fn repo_file_raw(
         &self,

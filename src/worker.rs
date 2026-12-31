@@ -2413,6 +2413,14 @@ async fn handle_command(
             }
         }
         Command::GlobalSearch { accounts, query } => {
+            let parsed = crate::search_query::parse(&query);
+            let text = if parsed.text.is_empty() {
+                query.trim().to_owned()
+            } else {
+                parsed.text.clone()
+            };
+            let search_users = !parsed.is_pull && !parsed.is_issue;
+            let search_code = search_users && !parsed.text.is_empty() && parsed.author.is_none();
             let mut hits = Vec::new();
             let mut errors = Vec::new();
             for account in accounts {
@@ -2430,15 +2438,34 @@ async fn handle_command(
                         continue;
                     }
                 };
-                let (issues, users) = tokio::join!(
-                    adapter.search_issues(http, &account, &token, &query, 20),
-                    adapter.search_users(http, &account, &token, &query, 10),
+                let (issues, users, code) = tokio::join!(
+                    adapter.search_issues(http, &account, &token, &text, 20),
+                    async {
+                        if search_users {
+                            adapter
+                                .search_users(http, &account, &token, &text, 10)
+                                .await
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    },
+                    async {
+                        if search_code {
+                            adapter.search_code(http, &account, &token, &text, 10).await
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    },
                 );
                 match issues {
                     Ok(mut found) => hits.append(&mut found),
                     Err(err) => errors.push(format!("{}: {err}", account.label())),
                 }
                 match users {
+                    Ok(mut found) => hits.append(&mut found),
+                    Err(err) => errors.push(format!("{}: {err}", account.label())),
+                }
+                match code {
                     Ok(mut found) => hits.append(&mut found),
                     Err(err) => errors.push(format!("{}: {err}", account.label())),
                 }

@@ -939,6 +939,12 @@ impl ForgeAdapter for GithubAdapter {
                         .to_owned(),
                     subtitle: format!("#{number} · {repo} · {state}"),
                     html_url,
+                    author: item
+                        .pointer("/user/login")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    repo_full_name: repo,
                 })
             })
             .collect())
@@ -982,6 +988,62 @@ impl ForgeAdapter for GithubAdapter {
                         .and_then(|value| value.as_str())
                         .unwrap_or_default()
                         .to_owned(),
+                    author: login,
+                    repo_full_name: String::new(),
+                })
+            })
+            .collect())
+    }
+
+    async fn search_code(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let mut url = reqwest::Url::parse(&format!("{}/search/code", self.api_base(&account.host)))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid search URL: {err}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("q", query.trim());
+            pairs.append_pair("per_page", &limit.clamp(1, 50).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let items = raw
+            .get("items")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                let path = item.get("path")?.as_str()?.to_owned();
+                let repo = item
+                    .pointer("/repository/full_name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let html_url = item.get("html_url")?.as_str()?.to_owned();
+                Some(GlobalSearchHit {
+                    account_id: account.id.clone(),
+                    kind: "code".into(),
+                    title: path.clone(),
+                    subtitle: if repo.is_empty() {
+                        path
+                    } else {
+                        format!("{repo} · {path}")
+                    },
+                    html_url,
+                    author: item
+                        .pointer("/repository/owner/login")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    repo_full_name: repo,
                 })
             })
             .collect())

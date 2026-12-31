@@ -2181,6 +2181,24 @@ fn russian(text: &str) -> Option<&'static str> {
         "Snooze 1 day" => "Отложить на 1 день",
         "Snooze 1 week" => "Отложить на 1 неделю",
         "Unsnooze" => "Вернуть из отложенных",
+        "Search issues, pull requests, code and users across every connected forge." => {
+            "Поиск issues, pull requests, кода и пользователей по всем подключённым forge."
+        }
+        "Search issues, pull requests, code and users..." => {
+            "Поиск issues, pull requests, кода и пользователей..."
+        }
+        "Qualifiers: is:pr, is:issue, author:name, repo:owner/name" => {
+            "Квалификаторы: is:pr, is:issue, author:name, repo:owner/name"
+        }
+        "Recent:" => "Недавние:",
+        "Run this search again" => "Повторить этот поиск",
+        "Clear history" => "Очистить историю",
+        "Forget recent searches" => "Забыть недавние запросы",
+        "Filters:" => "Фильтры:",
+        "code" => "код",
+        "No issues, pull requests, code or users matched." => {
+            "Ничего не найдено среди issues, pull requests, кода и пользователей."
+        }
         _ => return None,
     })
 }

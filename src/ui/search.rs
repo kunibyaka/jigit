@@ -39,6 +39,13 @@ impl JigitApp {
         self.global_search.searched = true;
         self.global_search.hits.clear();
         self.global_search.errors.clear();
+        self.config
+            .ui
+            .search_history
+            .retain(|entry| entry != &query);
+        self.config.ui.search_history.insert(0, query.clone());
+        self.config.ui.search_history.truncate(10);
+        self.persist_ui_prefs();
         self.worker.send(crate::worker::Command::GlobalSearch {
             accounts,
             query: query.clone(),
@@ -59,7 +66,11 @@ impl JigitApp {
             return;
         }
         self.global_search.loading = false;
-        self.global_search.hits = hits;
+        let parsed = crate::search_query::parse(&query);
+        self.global_search.hits = hits
+            .into_iter()
+            .filter(|hit| crate::search_query::matches(hit, &parsed))
+            .collect();
         self.global_search.errors = errors;
         self.set_status(
             format!(
@@ -76,10 +87,20 @@ impl JigitApp {
             self.open_owner_profile(&hit.account_id, &hit.title);
             return;
         }
-        let Some(full_name) = repo_full_name_from_hit(&hit.html_url) else {
+        let full_name = if !hit.repo_full_name.is_empty() {
+            Some(hit.repo_full_name.clone())
+        } else {
+            repo_full_name_from_hit(&hit.html_url)
+        };
+        let Some(full_name) = full_name else {
             let _ = open::that(&hit.html_url);
             return;
         };
+        if hit.kind == "code" {
+            self.open_repository(&hit.account_id, &full_name);
+            self.open_repo_file(hit.title.clone());
+            return;
+        }
         self.open_repository_at(
             &hit.account_id,
             &full_name,
@@ -88,7 +109,7 @@ impl JigitApp {
             } else {
                 RepositoryTab::Issues
             },
-            None,
+            Some(hit.html_url.clone()),
         );
     }
 }
@@ -119,7 +140,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.label(RichText::new(tr("Global search")).heading().color(p.text));
     ui.label(
         RichText::new(tr(
-            "Search issues, pull requests and users across every connected forge.",
+            "Search issues, pull requests, code and users across every connected forge.",
         ))
         .color(p.muted),
     );
@@ -127,7 +148,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.horizontal(|ui| {
         let response = ui.add(
             egui::TextEdit::singleline(&mut app.search)
-                .hint_text(tr("Search issues, pull requests and users..."))
+                .hint_text(tr("Search issues, pull requests, code and users..."))
                 .desired_width(420.0),
         );
         let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -151,6 +172,69 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.set_view(View::Repositories);
         }
     });
+    ui.label(
+        RichText::new(tr(
+            "Qualifiers: is:pr, is:issue, author:name, repo:owner/name",
+        ))
+        .small()
+        .color(p.muted),
+    );
+    let history = app.config.ui.search_history.clone();
+    if !history.is_empty() {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("Recent:")).small().strong().color(p.muted));
+            let mut run_query: Option<String> = None;
+            for entry in &history {
+                if ui
+                    .add(subtle_button(p, entry))
+                    .on_hover_text(tr("Run this search again"))
+                    .clicked()
+                {
+                    run_query = Some(entry.clone());
+                }
+            }
+            if let Some(query) = run_query {
+                app.search = query;
+                app.start_global_search();
+            }
+            if ui
+                .add(subtle_button(p, tr("Clear history")))
+                .on_hover_text(tr("Forget recent searches"))
+                .clicked()
+            {
+                app.config.ui.search_history.clear();
+                app.persist_ui_prefs();
+            }
+        });
+    }
+    let parsed = crate::search_query::parse(app.search.trim());
+    let mut active_filters: Vec<String> = Vec::new();
+    if parsed.is_pull {
+        active_filters.push("is:pr".into());
+    }
+    if parsed.is_issue {
+        active_filters.push("is:issue".into());
+    }
+    if let Some(author) = &parsed.author {
+        active_filters.push(tr_fmt!("author:{}", author));
+    }
+    if let Some(repo) = &parsed.repo {
+        active_filters.push(tr_fmt!("repo:{}", repo));
+    }
+    if !active_filters.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(tr("Filters:"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            for filter in &active_filters {
+                badge(ui, p, filter, p.brand_soft, p.brand_strong);
+            }
+        });
+    }
     ui.add_space(10.0);
 
     if !app.global_search.errors.is_empty() {
@@ -192,7 +276,8 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if !app.global_search.loading {
             card(ui, p, |ui| {
                 ui.label(
-                    RichText::new(tr("No issues, pull requests or users matched.")).color(p.muted),
+                    RichText::new(tr("No issues, pull requests, code or users matched."))
+                        .color(p.muted),
                 );
             });
         }
@@ -212,6 +297,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 "issue" => tr("Issues"),
                 "pull" => tr("Pull requests"),
                 "user" => tr("Users"),
+                "code" => tr("Code"),
                 _ => tr("Other"),
             };
             ui.label(RichText::new(label).strong().color(p.text));
@@ -224,6 +310,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     "issue" => tr("issue"),
                     "pull" => tr("pull"),
                     "user" => tr("user"),
+                    "code" => tr("code"),
                     _ => tr("other"),
                 };
                 badge(ui, p, kind, p.canvas, p.muted);

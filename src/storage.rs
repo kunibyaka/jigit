@@ -210,6 +210,9 @@ pub struct UiPrefs {
     /// Locally snoozed notification threads with their expiry.
     #[serde(default)]
     pub snoozed_notifications: Vec<SnoozedNotification>,
+    /// Recent global search queries (newest first).
+    #[serde(default)]
+    pub search_history: Vec<String>,
 }
 
 impl Default for UiPrefs {
@@ -229,6 +232,7 @@ impl Default for UiPrefs {
             muted_notification_repos: Vec::new(),
             muted_notification_threads: Vec::new(),
             snoozed_notifications: Vec::new(),
+            search_history: Vec::new(),
         }
     }
 }

@@ -950,6 +950,8 @@ impl ForgeAdapter for CodebergAdapter {
                         .and_then(|value| value.as_str())
                         .map(str::to_owned)
                         .unwrap_or_else(|| format!("{}/{login}", account.web_base())),
+                    author: login,
+                    repo_full_name: String::new(),
                 })
             })
             .collect())

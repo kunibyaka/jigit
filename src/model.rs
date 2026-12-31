@@ -256,12 +256,16 @@ pub struct CiJob {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GlobalSearchHit {
     pub account_id: String,
-    /// Normalized kind: `issue`, `pull`, `user`, `repo`.
+    /// Normalized kind: `issue`, `pull`, `user`, `repo`, `code`.
     pub kind: String,
     pub title: String,
     #[serde(default)]
     pub subtitle: String,
     pub html_url: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub repo_full_name: String,
 }
 
 /// Aggregated reaction on an issue or pull request.
