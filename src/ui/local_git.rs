@@ -1,9 +1,11 @@
-//! Local working copy panel: inspect, pull, checkout, commit and push via git.
+//! Local working copy panel: inspect, diff, branches, clone, fetch, pull,
+//! checkout, commit and push via the git CLI.
 
 use super::JigitApp;
 use super::widgets::{card, section_title, status_line};
-use crate::git::{LocalChangedFile, LocalRepoInfo};
+use crate::git::{LocalBranch, LocalChangedFile, LocalRepoInfo, PullMode};
 use crate::i18n::tr;
+use crate::storage::RepoLocalLink;
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
 use crate::worker::Command;
@@ -18,13 +20,20 @@ pub struct LocalGitState {
     pub commit_message: String,
     pub clone_url: String,
     pub clone_dest: String,
+    pub pull_mode: PullMode,
     pub busy: bool,
     pub info: Option<LocalRepoInfo>,
     pub result: Option<Result<String, String>>,
     pub changes: Vec<LocalChangedFile>,
     pub changes_loading: bool,
+    pub branches: Vec<LocalBranch>,
+    pub branches_loading: bool,
     pub diff: Option<(String, String)>,
     pub diff_loading: bool,
+    pub confirm_discard: Option<String>,
+    context_key: Option<String>,
+    context_account: Option<String>,
+    context_repo: Option<String>,
     clone_dest_pending: Option<String>,
 }
 
@@ -33,6 +42,7 @@ impl LocalGitState {
         Self {
             path,
             remote: "origin".into(),
+            pull_mode: PullMode::FfOnly,
             ..Default::default()
         }
     }
@@ -51,7 +61,7 @@ impl JigitApp {
         {
             self.local_git.path = dest.clone();
             self.config.ui.local_git_path = dest;
-            self.save_config();
+            self.local_git.confirm_discard = None;
         }
         if let Some(info) = info {
             if self.local_git.branch.trim().is_empty() || cloned {
@@ -60,12 +70,18 @@ impl JigitApp {
             self.local_git.info = Some(info);
         }
         match &result {
-            Ok(message) => self.set_status(message.clone(), false),
+            Ok(message) => {
+                self.set_status(message.clone(), false);
+                if cloned || result.as_ref().is_ok() {
+                    self.remember_local_repo_link();
+                }
+            }
             Err(err) => self.set_status(format!("Local git: {err}"), true),
         }
         self.local_git.result = Some(result);
         if self.local_git.info.is_some() {
             self.request_local_git_status();
+            self.request_local_git_branches();
         }
     }
 
@@ -97,6 +113,61 @@ impl JigitApp {
         }
     }
 
+    pub fn apply_local_git_branches(
+        &mut self,
+        path: String,
+        result: Result<Vec<LocalBranch>, String>,
+    ) {
+        if path.trim() != self.local_git.path.trim() {
+            return;
+        }
+        self.local_git.branches_loading = false;
+        match result {
+            Ok(branches) => {
+                if let Some(current) = branches.iter().find(|branch| branch.current)
+                    && (self.local_git.branch.trim().is_empty() || self.local_git.info.is_some())
+                {
+                    self.local_git.branch = current.name.clone();
+                }
+                self.local_git.branches = branches;
+            }
+            Err(err) => self.local_git.result = Some(Err(err)),
+        }
+    }
+
+    fn remember_local_repo_link(&mut self) {
+        let (Some(account_id), Some(full_name)) = (
+            self.local_git.context_account.clone(),
+            self.local_git.context_repo.clone(),
+        ) else {
+            return;
+        };
+        let path = self.local_git.path.trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        self.config.ui.local_git_path = path.clone();
+        if let Some(link) = self
+            .config
+            .ui
+            .local_repo_links
+            .iter_mut()
+            .find(|link| link.account_id == account_id && link.full_name == full_name)
+        {
+            if link.path != path {
+                link.path = path;
+                self.save_config();
+            }
+        } else {
+            self.config.ui.local_repo_links.push(RepoLocalLink {
+                account_id,
+                full_name,
+                path,
+            });
+            self.save_config();
+        }
+    }
+
     fn request_local_git_status(&mut self) {
         let path = self.local_git.path.trim().to_owned();
         if path.is_empty() {
@@ -104,6 +175,15 @@ impl JigitApp {
         }
         self.local_git.changes_loading = true;
         self.worker.send(Command::LocalGitStatus { path });
+    }
+
+    fn request_local_git_branches(&mut self) {
+        let path = self.local_git.path.trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        self.local_git.branches_loading = true;
+        self.worker.send(Command::LocalGitBranches { path });
     }
 
     fn local_git_command(&mut self, command: impl FnOnce(&str) -> Command) {
@@ -115,19 +195,84 @@ impl JigitApp {
         self.local_git.path = path.clone();
         self.local_git.busy = true;
         self.local_git.result = None;
+        self.local_git.confirm_discard = None;
         self.config.ui.local_git_path = path.clone();
+        self.remember_local_repo_link();
         self.save_config();
         self.worker.send(command(&path));
+    }
+
+    /// Bind the panel to the repository page currently on screen.
+    fn bind_local_git_context(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = format!("{}|{}", selection.account_id, selection.full_name);
+        if self.local_git.context_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let account = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id);
+        self.local_git.context_key = Some(key);
+        self.local_git.context_account = Some(selection.account_id.clone());
+        self.local_git.context_repo = Some(selection.full_name.clone());
+        if let Some(account) = &account {
+            self.local_git.clone_url = tr_fmt!(
+                "{}/{}.git",
+                account.web_base().trim_end_matches('/'),
+                selection.full_name
+            );
+        }
+        if self.local_git.clone_dest.trim().is_empty()
+            && let Some(home) = dirs::home_dir()
+        {
+            let name = selection
+                .full_name
+                .rsplit('/')
+                .next()
+                .unwrap_or("repository");
+            self.local_git.clone_dest = home.join(name).to_string_lossy().into_owned();
+        }
+        let linked = self
+            .config
+            .ui
+            .local_repo_links
+            .iter()
+            .find(|link| {
+                link.account_id == selection.account_id && link.full_name == selection.full_name
+            })
+            .map(|link| link.path.clone());
+        if let Some(path) = linked
+            && self.local_git.path.trim() != path
+        {
+            self.local_git.path = path;
+            self.config.ui.local_git_path = self.local_git.path.clone();
+            self.local_git.branch.clear();
+            self.local_git.info = None;
+            self.local_git.changes.clear();
+            self.local_git.branches.clear();
+            self.local_git.diff = None;
+            self.local_git.confirm_discard = None;
+            self.save_config();
+            self.local_git_command(|path| Command::LocalGitInspect {
+                path: path.to_owned(),
+            });
+        }
     }
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    app.bind_local_git_context();
     ui.add_space(12.0);
     section_title(
         ui,
         p,
         tr("Local working copy"),
-        Some(tr("inspect, pull, checkout, commit and push with git")),
+        Some(tr(
+            "inspect working tree, diff, branches, clone, fetch, pull, commit and push with git",
+        )),
     );
     ui.add_space(6.0);
     card(ui, p, |ui| {
@@ -137,7 +282,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.local_git.path)
                     .hint_text("/path/to/repository")
-                    .desired_width(320.0),
+                    .desired_width(300.0),
             )
             .labelled_by(label.id);
             if ui
@@ -149,12 +294,48 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 });
             }
             if ui
-                .add_enabled(!app.local_git.busy, subtle_button(p, tr("Pull")))
-                .on_hover_text(tr("git pull --ff-only"))
+                .add_enabled(!app.local_git.busy, subtle_button(p, tr("Fetch")))
+                .on_hover_text(tr("git fetch --all --prune"))
                 .clicked()
             {
-                app.local_git_command(|path| Command::LocalGitPull {
+                app.local_git_command(|path| Command::LocalGitFetch {
                     path: path.to_owned(),
+                });
+            }
+            let selected_mode = match app.local_git.pull_mode {
+                PullMode::FfOnly => tr("Fast-forward only"),
+                PullMode::Merge => tr("Merge"),
+                PullMode::Rebase => tr("Rebase"),
+            };
+            egui::ComboBox::new(
+                "local_git_pull_mode",
+                RichText::new(tr("Pull mode")).small().color(p.muted),
+            )
+            .selected_text(RichText::new(selected_mode).small().color(p.text))
+            .width(120.0)
+            .show_ui(ui, |ui| {
+                for (mode, label) in [
+                    (PullMode::FfOnly, tr("Fast-forward only")),
+                    (PullMode::Merge, tr("Merge")),
+                    (PullMode::Rebase, tr("Rebase")),
+                ] {
+                    ui.selectable_value(&mut app.local_git.pull_mode, mode, label);
+                }
+            });
+            if ui
+                .add_enabled(!app.local_git.busy, subtle_button(p, tr("Pull")))
+                .on_hover_text(tr("git pull with the selected strategy"))
+                .clicked()
+            {
+                let mode = match app.local_git.pull_mode {
+                    PullMode::FfOnly => "ff-only",
+                    PullMode::Merge => "merge",
+                    PullMode::Rebase => "rebase",
+                }
+                .to_owned();
+                app.local_git_command(|path| Command::LocalGitPullMode {
+                    path: path.to_owned(),
+                    mode: mode.clone(),
                 });
             }
             if ui
@@ -177,13 +358,47 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            let label = ui.label(RichText::new(tr("Branch")).small().strong().color(p.muted));
-            ui.add(
-                egui::TextEdit::singleline(&mut app.local_git.branch)
-                    .hint_text("main")
-                    .desired_width(140.0),
-            )
-            .labelled_by(label.id);
+            if app.local_git.branches.is_empty() {
+                let label = ui.label(RichText::new(tr("Branch")).small().strong().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.local_git.branch)
+                        .hint_text("main")
+                        .desired_width(140.0),
+                )
+                .labelled_by(label.id);
+            } else {
+                let branches = app.local_git.branches.clone();
+                let current = if app.local_git.branch.trim().is_empty() {
+                    branches
+                        .iter()
+                        .find(|branch| branch.current)
+                        .map(|branch| branch.name.clone())
+                        .unwrap_or_default()
+                } else {
+                    app.local_git.branch.trim().to_owned()
+                };
+                egui::ComboBox::new(
+                    "local_git_branch_picker",
+                    RichText::new(tr("Branch")).small().strong().color(p.muted),
+                )
+                .selected_text(RichText::new(&current).small().color(p.text))
+                .width(160.0)
+                .show_ui(ui, |ui| {
+                    for branch in &branches {
+                        let text = if branch.current {
+                            tr_fmt!("{} (current)", branch.name)
+                        } else {
+                            branch.name.clone()
+                        };
+                        if ui.selectable_label(branch.name == current, text).clicked() {
+                            app.local_git.branch = branch.name.clone();
+                        }
+                    }
+                });
+            }
+            if app.local_git.branches_loading {
+                ui.spinner();
+            }
             if ui
                 .add_enabled(
                     !app.local_git.busy && !app.local_git.branch.trim().is_empty(),
@@ -295,20 +510,26 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         if let Some(info) = &app.local_git.info {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(tr_fmt!(
-                    "On branch {} · {} changed file(s) · remotes: {}",
-                    info.branch,
-                    info.changed_files,
-                    if info.remotes.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        info.remotes.join(", ")
-                    }
-                ))
-                .small()
-                .color(if info.dirty { p.warning } else { p.muted }),
+            let mut summary = tr_fmt!(
+                "On branch {} · {} changed file(s) · remotes: {}",
+                info.branch,
+                info.changed_files,
+                if info.remotes.is_empty() {
+                    "none".to_owned()
+                } else {
+                    info.remotes.join(", ")
+                }
             );
+            if info.conflicts > 0 {
+                summary = tr_fmt!("{} · {} conflict(s)", summary, info.conflicts);
+            }
+            ui.label(RichText::new(summary).small().color(if info.conflicts > 0 {
+                p.danger
+            } else if info.dirty {
+                p.warning
+            } else {
+                p.muted
+            }));
         }
         if let Some(result) = app.local_git.result.clone() {
             ui.add_space(4.0);
@@ -390,6 +611,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
         let changes = app.local_git.changes.clone();
+        if changes.iter().any(LocalChangedFile::is_conflict) {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(tr(
+                    "Conflicts detected. Resolve them in your editor, then stage each resolved file.",
+                ))
+                .small()
+                .color(p.danger),
+            );
+        }
         if changes.is_empty() {
             ui.label(
                 RichText::new(tr("No local changes in the working tree."))
@@ -407,7 +638,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     (true, false) => worktree.to_owned(),
                     (true, true) => "?".to_owned(),
                 };
-                super::widgets::badge(ui, p, &status_text, p.canvas, p.muted);
+                if change.is_conflict() {
+                    super::widgets::badge(ui, p, &status_text, p.danger_soft, p.danger);
+                    super::widgets::badge(ui, p, tr("conflict"), p.danger_soft, p.danger);
+                } else {
+                    super::widgets::badge(ui, p, &status_text, p.canvas, p.muted);
+                }
                 if super::widgets::clickable_name(ui, p, &change.path, true)
                     .on_hover_text(tr("Show diff for this file"))
                     .clicked()
@@ -444,6 +680,37 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         path: path.to_owned(),
                         file: Some(file.clone()),
                     });
+                }
+                let can_discard = !change.is_conflict()
+                    && (!worktree.is_empty() && worktree != "?" || change.is_untracked());
+                if can_discard {
+                    let confirming =
+                        app.local_git.confirm_discard.as_deref() == Some(change.path.as_str());
+                    let label = if confirming {
+                        tr("Confirm discard")
+                    } else {
+                        tr("Discard")
+                    };
+                    if ui
+                        .add_enabled(!app.local_git.busy, subtle_button(p, label))
+                        .on_hover_text(tr(
+                            "Discard worktree changes for this file (cannot be undone)",
+                        ))
+                        .clicked()
+                    {
+                        if confirming {
+                            let file = change.path.clone();
+                            let untracked = change.is_untracked();
+                            app.local_git.confirm_discard = None;
+                            app.local_git_command(|path| Command::LocalGitDiscard {
+                                path: path.to_owned(),
+                                file: file.clone(),
+                                untracked,
+                            });
+                        } else {
+                            app.local_git.confirm_discard = Some(change.path.clone());
+                        }
+                    }
                 }
             });
         }

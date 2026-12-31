@@ -168,6 +168,14 @@ pub struct TrackedRepo {
     pub full_name: String,
 }
 
+/// A repository remembered with its local clone path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoLocalLink {
+    pub account_id: String,
+    pub full_name: String,
+    pub path: String,
+}
+
 /// A notification hidden locally until a timestamp (seconds since epoch).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnoozedNotification {
@@ -213,6 +221,9 @@ pub struct UiPrefs {
     /// Recent global search queries (newest first).
     #[serde(default)]
     pub search_history: Vec<String>,
+    /// Local clone paths linked to individual repositories.
+    #[serde(default)]
+    pub local_repo_links: Vec<RepoLocalLink>,
 }
 
 impl Default for UiPrefs {
@@ -233,6 +244,7 @@ impl Default for UiPrefs {
             muted_notification_threads: Vec::new(),
             snoozed_notifications: Vec::new(),
             search_history: Vec::new(),
+            local_repo_links: Vec::new(),
         }
     }
 }

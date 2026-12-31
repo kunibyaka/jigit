@@ -16,6 +16,7 @@ pub struct LocalRepoInfo {
     pub branch: String,
     pub dirty: bool,
     pub changed_files: usize,
+    pub conflicts: usize,
     pub remotes: Vec<String>,
 }
 
@@ -81,6 +82,10 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .count();
+    let conflicts = status
+        .lines()
+        .filter(|line| line.len() >= 2 && is_conflict_status(&line[0..1], &line[1..2]))
+        .count();
     let remotes_output = run_git(path, &["remote"]).await.unwrap_or_default();
     let remotes = remotes_output
         .lines()
@@ -92,6 +97,7 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
         branch,
         dirty: changed_files > 0,
         changed_files,
+        conflicts,
         remotes,
     })
 }
@@ -102,6 +108,96 @@ pub struct LocalChangedFile {
     pub path: String,
     pub index_status: String,
     pub worktree_status: String,
+}
+
+fn is_conflict_status(index: &str, worktree: &str) -> bool {
+    matches!(
+        format!("{index}{worktree}").as_str(),
+        "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU"
+    )
+}
+
+impl LocalChangedFile {
+    pub fn is_conflict(&self) -> bool {
+        is_conflict_status(&self.index_status, &self.worktree_status)
+    }
+
+    pub fn is_untracked(&self) -> bool {
+        self.index_status == "?" || self.worktree_status == "?"
+    }
+}
+
+/// One local branch reported by `git for-each-ref`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalBranch {
+    pub name: String,
+    pub current: bool,
+}
+
+/// Merge strategy for `git pull`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PullMode {
+    #[default]
+    FfOnly,
+    Merge,
+    Rebase,
+}
+
+impl PullMode {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "merge" => Self::Merge,
+            "rebase" => Self::Rebase,
+            _ => Self::FfOnly,
+        }
+    }
+}
+
+/// List local branches sorted by most recent commit.
+pub async fn branches(path: &str) -> Result<Vec<LocalBranch>, GitError> {
+    let info = probe(path).await?;
+    let output = run_git(
+        path,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    )
+    .await?;
+    Ok(output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|name| LocalBranch {
+            name: name.to_owned(),
+            current: name == info.branch,
+        })
+        .collect())
+}
+
+/// Fetch all remotes and prune stale remote-tracking branches.
+pub async fn fetch(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(path, &["fetch", "--all", "--prune"]).await?;
+    Ok("Fetched all remotes.".to_owned())
+}
+
+/// Discard worktree changes for one tracked file, or remove an untracked file.
+pub async fn discard(path: &str, file: &str, untracked: bool) -> Result<String, GitError> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Err(GitError::new("file path is empty"));
+    }
+    probe(path).await?;
+    if untracked {
+        run_git(path, &["clean", "-f", "--", file]).await?;
+        Ok(format!("Removed untracked {file}."))
+    } else {
+        run_git(path, &["restore", "--worktree", "--", file]).await?;
+        Ok(format!("Discarded changes in {file}."))
+    }
 }
 
 /// List changed files in the working tree (`git status --porcelain`).
@@ -222,15 +318,25 @@ pub async fn clone(url: &str, destination: &str) -> Result<String, GitError> {
     Ok(format!("Cloned into {destination}."))
 }
 
-/// Pull the current branch with a fast-forward-only merge.
-pub async fn pull(path: &str) -> Result<String, GitError> {
+/// Pull the current branch with the requested merge strategy.
+pub async fn pull_with_mode(path: &str, mode: PullMode) -> Result<String, GitError> {
     probe(path).await?;
-    let output = run_git(path, &["pull", "--ff-only"]).await?;
+    let args = match mode {
+        PullMode::FfOnly => vec!["pull", "--ff-only"],
+        PullMode::Merge => vec!["pull", "--no-rebase"],
+        PullMode::Rebase => vec!["pull", "--rebase"],
+    };
+    let output = run_git(path, &args).await?;
     if output.is_empty() {
         Ok("Already up to date.".to_owned())
     } else {
         Ok(output.lines().next().unwrap_or("Pulled").to_owned())
     }
+}
+
+/// Pull the current branch with a fast-forward-only merge.
+pub async fn pull(path: &str) -> Result<String, GitError> {
+    pull_with_mode(path, PullMode::FfOnly).await
 }
 
 /// Check out an existing local branch.

@@ -58,6 +58,20 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} (current)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} (текущая)" $(, $args)*)
+        } else {
+            format!("{} (current)" $(, $args)*)
+        }
+    };
+    ("{} · {} conflict(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · конфликтов: {}" $(, $args)*)
+        } else {
+            format!("{} · {} conflict(s)" $(, $args)*)
+        }
+    };
     ("Could not open link: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось открыть ссылку: {}" $(, $args)*)
@@ -2199,6 +2213,27 @@ fn russian(text: &str) -> Option<&'static str> {
         "No issues, pull requests, code or users matched." => {
             "Ничего не найдено среди issues, pull requests, кода и пользователей."
         }
+        "inspect working tree, diff, branches, clone, fetch, pull, commit and push with git" => {
+            "осмотр рабочего дерева, diff, ветки, clone, fetch, pull, commit и push через git"
+        }
+        "Fetch" => "Fetch",
+        "git fetch --all --prune" => "git fetch --all --prune",
+        "Fast-forward only" => "Только fast-forward",
+        "Merge" => "Merge",
+        "Rebase" => "Rebase",
+        "git pull with the selected strategy" => "git pull выбранной стратегией",
+        "{} (current)" => "{} (текущая)",
+        "{} · {} conflict(s)" => "{} · конфликтов: {}",
+        "Conflicts detected. Resolve them in your editor, then stage each resolved file." => {
+            "Обнаружены конфликты. Разрешите их в редакторе, затем добавьте каждый файл в индекс."
+        }
+        "conflict" => "конфликт",
+        "Confirm discard" => "Подтвердить сброс",
+        "Discard" => "Сбросить",
+        "Discard worktree changes for this file (cannot be undone)" => {
+            "Сбросить изменения файла в рабочем дереве (нельзя отменить)"
+        }
+        "Pull mode" => "Режим pull",
         _ => return None,
     })
 }

@@ -382,6 +382,21 @@ pub enum Command {
         url: String,
         dest: String,
     },
+    LocalGitBranches {
+        path: String,
+    },
+    LocalGitFetch {
+        path: String,
+    },
+    LocalGitPullMode {
+        path: String,
+        mode: String,
+    },
+    LocalGitDiscard {
+        path: String,
+        file: String,
+        untracked: bool,
+    },
     UpdateRepoFile {
         account: Account,
         repo: String,
@@ -689,6 +704,10 @@ pub enum Event {
     LocalGitDiffLoaded {
         staged: bool,
         result: Result<String, String>,
+    },
+    LocalGitBranchesLoaded {
+        path: String,
+        result: Result<Vec<crate::git::LocalBranch>, String>,
     },
     RepoFileUpdated {
         key: String,
@@ -2251,6 +2270,54 @@ async fn handle_command(
             let result = crate::git::changed_files(&path).await;
             Event::LocalGitStatusLoaded {
                 result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitBranches { path } => {
+            let result = crate::git::branches(&path).await;
+            Event::LocalGitBranchesLoaded {
+                path,
+                result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitFetch { path } => {
+            let result = crate::git::fetch(&path).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitPullMode { path, mode } => {
+            let result =
+                crate::git::pull_with_mode(&path, crate::git::PullMode::from_key(&mode)).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitDiscard {
+            path,
+            file,
+            untracked,
+        } => {
+            let result = crate::git::discard(&path, &file, untracked).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
             }
         }
         Command::LocalGitDiff { path, staged } => {

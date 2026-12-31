@@ -267,6 +267,7 @@ fn all_views_render_with_demo_data() {
         branch: "feature/x".into(),
         dirty: true,
         changed_files: 2,
+        conflicts: 0,
         remotes: vec!["origin".into()],
     }));
     h.run();

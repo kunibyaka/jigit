@@ -177,3 +177,77 @@ async fn status_stage_diff_branch_and_clone_workflow() {
     assert!(cloned.join(".git").is_dir());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn branches_fetch_pull_and_discard_workflow() {
+    let root = temp_root("git-branches");
+    let work = root.join("work");
+    let other = root.join("other");
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo(&work, "main");
+    run_ok(&root, &["init", "--bare", remote.to_str().unwrap()]);
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("README.md"), "hello\n").unwrap();
+    run_ok(&work, &["add", "README.md"]);
+    run_ok(&work, &["commit", "-m", "initial"]);
+    run_ok(
+        &work,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    run_ok(&work, &["push", "-u", "origin", "main"]);
+
+    let work_path = work.to_str().unwrap().to_owned();
+    let other_path = other.to_str().unwrap().to_owned();
+    jigit::git::clone(remote.to_str().unwrap(), &other_path)
+        .await
+        .unwrap();
+    run_ok(&other, &["config", "user.name", "Test"]);
+    run_ok(&other, &["config", "user.email", "test@example.com"]);
+
+    jigit::git::create_branch(&work_path, "feature/x")
+        .await
+        .unwrap();
+    let branches = jigit::git::branches(&work_path).await.unwrap();
+    assert!(
+        branches
+            .iter()
+            .any(|branch| branch.name == "main" && !branch.current)
+    );
+    assert!(
+        branches
+            .iter()
+            .any(|branch| branch.name == "feature/x" && branch.current)
+    );
+
+    jigit::git::checkout(&work_path, "main").await.unwrap();
+    std::fs::write(work.join("new.txt"), "new\n").unwrap();
+    run_ok(&work, &["add", "new.txt"]);
+    run_ok(&work, &["commit", "-m", "add new"]);
+    run_ok(&work, &["push", "origin", "main"]);
+
+    jigit::git::fetch(&other_path).await.unwrap();
+    jigit::git::pull_with_mode(&other_path, jigit::git::PullMode::FfOnly)
+        .await
+        .unwrap();
+    assert!(other.join("new.txt").is_file());
+
+    std::fs::write(other.join("README.md"), "changed\n").unwrap();
+    jigit::git::discard(&other_path, "README.md", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(other.join("README.md")).unwrap(),
+        "hello\n"
+    );
+    std::fs::write(other.join("extra.txt"), "temp\n").unwrap();
+    let changed = jigit::git::changed_files(&other_path).await.unwrap();
+    assert!(changed[0].is_untracked());
+    jigit::git::discard(&other_path, "extra.txt", true)
+        .await
+        .unwrap();
+    assert!(!other.join("extra.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
