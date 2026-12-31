@@ -95,11 +95,16 @@ jobs:
 
   macos:
     runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     strategy:
       fail-fast: false
       matrix:
+        # Build both architectures on the Intel runner: Apple clang can
+        # cross-compile the arm64 target, while the arm64 macOS runner pool has
+        # recurring capacity/queue issues.
         include:
-          - runner: macos-15
+          - runner: macos-15-intel
             target: aarch64-apple-darwin
             arch: aarch64
           - runner: macos-15-intel

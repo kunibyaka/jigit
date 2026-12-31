@@ -48,7 +48,7 @@ The release workflow produces:
 
 - Linux: `Jigit-<version>-x86_64.AppImage` and `Jigit-<version>-aarch64.AppImage` (single-file AppImages, built on x86_64 and arm64 runners; in-app verified self-update works when running the AppImage);
 - Windows: `Jigit-<version>-x86_64-windows.zip` (portable executable);
-- macOS: `Jigit-<version>-aarch64.dmg` and `Jigit-<version>-x86_64.dmg` (ad-hoc signed app bundles with drag-to-Applications layout, built natively on `macos-15` arm64 and `macos-15-intel` runners);
+- macOS: `Jigit-<version>-aarch64.dmg` and `Jigit-<version>-x86_64.dmg` (ad-hoc signed app bundles with drag-to-Applications layout, both built on `macos-15-intel` runners — the arm64 target is cross-compiled to avoid arm64 runner capacity queues);
 - a combined `SHA256SUMS` file for all assets.
 
 The workflow also verifies that the tag matches the version in `Cargo.toml`. You can build packages locally with `./scripts/package-appimage.sh` (Linux), `./scripts/package-macos.sh` (macOS), or `./scripts/package-windows.ps1` (Windows). In-app update checks compare against the latest GitHub Release and can verify and install the Linux AppImage from **Settings → Behaviour → Updates**.

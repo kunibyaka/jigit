@@ -528,8 +528,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   `aarch64-apple-darwin` and `x86_64-apple-darwin` (`hdiutil`).
   `.github/workflows/release.yml` runs Linux AppImage matrix on `ubuntu-latest`
   (x86_64) and `ubuntu-24.04-arm` (aarch64), Windows zip on `windows-latest`,
-  and macOS DMG matrix on `macos-15` (arm64) and `macos-15-intel` (x86_64) for
-  `v*` tags (and workflow_dispatch artifacts), verifies the tag matches
+  and macOS DMG matrix on `macos-15-intel` for both `aarch64-apple-darwin`
+  (cross-compiled) and `x86_64-apple-darwin` (the arm64 runner pool is avoided
+  due to capacity queues) for `v*` tags (and workflow_dispatch artifacts),
+  verifies the tag matches
   `Cargo.toml`, collects all files into one release job, generates a combined
   `SHA256SUMS`, and publishes them to the GitHub Release. Workflows use
   Node-24 action majors (`actions/checkout@v7`, `actions/upload-artifact@v7`,
