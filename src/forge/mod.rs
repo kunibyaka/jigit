@@ -13,8 +13,8 @@ use crate::model::{
     Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
     ForgeCapabilities, ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
     LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
-    RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput,
-    ReviewEvent, ReviewThread, TimelineEvent, UserOverview,
+    RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, RepoSettingsUpdate, Review,
+    ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1025,6 +1025,19 @@ pub trait ForgeAdapter: Send + Sync {
     ) -> Result<Repo, ForgeError> {
         Err(ForgeError::Unsupported(
             "creating repositories is not supported by this forge".into(),
+        ))
+    }
+
+    async fn update_repo_settings(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _update: &RepoSettingsUpdate,
+    ) -> Result<Repo, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "updating repository settings is not supported by this forge".into(),
         ))
     }
 

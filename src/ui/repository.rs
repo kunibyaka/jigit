@@ -348,6 +348,15 @@ pub struct RepositoryState {
     pub repo_flags: HashMap<String, RepoFlags>,
     pub repo_flags_loading: Vec<String>,
     pub repo_flags_busy: bool,
+    pub repo_settings_open: bool,
+    pub settings_description: String,
+    pub settings_homepage: String,
+    pub settings_topics: String,
+    pub settings_default_branch: String,
+    pub settings_new_name: String,
+    pub settings_new_owner: String,
+    pub settings_archived: bool,
+    pub settings_busy: bool,
     pub release_form: Option<ReleaseForm>,
     pub release_delete_confirm: Option<String>,
     pub release_asset_target: Option<String>,
@@ -465,6 +474,15 @@ impl RepositoryState {
         self.repo_flags.clear();
         self.repo_flags_loading.clear();
         self.repo_flags_busy = false;
+        self.repo_settings_open = false;
+        self.settings_description.clear();
+        self.settings_homepage.clear();
+        self.settings_topics.clear();
+        self.settings_default_branch.clear();
+        self.settings_new_name.clear();
+        self.settings_new_owner.clear();
+        self.settings_archived = false;
+        self.settings_busy = false;
         self.release_form = None;
         self.release_delete_confirm = None;
         self.release_asset_target = None;
@@ -2344,6 +2362,173 @@ impl JigitApp {
             .get(&repo_items_key(account_id, repo))
             .cloned()
             .unwrap_or_default()
+    }
+
+    pub fn open_repo_settings(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(repo) = self.find_repo(&selection.account_id, &selection.full_name) else {
+            return;
+        };
+        self.repository_view.settings_description = repo.description.clone().unwrap_or_default();
+        self.repository_view.settings_homepage = repo.homepage.clone().unwrap_or_default();
+        self.repository_view.settings_topics = repo.topics.join(", ");
+        self.repository_view.settings_default_branch = repo.default_branch.clone();
+        self.repository_view.settings_new_name = selection
+            .full_name
+            .rsplit('/')
+            .next()
+            .unwrap_or(selection.full_name.as_str())
+            .to_owned();
+        self.repository_view.settings_new_owner.clear();
+        self.repository_view.settings_archived = repo.archived;
+        self.repository_view.repo_settings_open = true;
+    }
+
+    pub fn save_repo_settings(&mut self, account_id: &str, repo_name: &str) {
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        let topics: Vec<String> = self
+            .repository_view
+            .settings_topics
+            .split(|ch: char| ch == ',' || ch.is_whitespace())
+            .map(str::trim)
+            .filter(|topic| !topic.is_empty())
+            .map(|topic| topic.trim_start_matches('#').to_lowercase())
+            .collect();
+        let current_name = repo_name.rsplit('/').next().unwrap_or(repo_name);
+        let current_owner = repo_name
+            .split_once('/')
+            .map(|(owner, _)| owner)
+            .unwrap_or_default();
+        let requested_name = self.repository_view.settings_new_name.trim().to_owned();
+        let requested_owner = self.repository_view.settings_new_owner.trim().to_owned();
+        let update = crate::model::RepoSettingsUpdate {
+            description: Some(self.repository_view.settings_description.trim().to_owned()),
+            homepage: Some(self.repository_view.settings_homepage.trim().to_owned()),
+            topics,
+            archived: Some(self.repository_view.settings_archived),
+            default_branch: Some(
+                self.repository_view
+                    .settings_default_branch
+                    .trim()
+                    .to_owned(),
+            ),
+            new_name: (!requested_name.is_empty() && requested_name != current_name)
+                .then_some(requested_name),
+            new_owner: (!requested_owner.is_empty()
+                && !requested_owner.eq_ignore_ascii_case(current_owner))
+            .then_some(requested_owner),
+        };
+        if self.is_demo(&account.id) {
+            let mut renamed_to = None;
+            if let Some(workspace) = self.workspaces.get_mut(account_id)
+                && let Some(repo) = workspace
+                    .repos
+                    .iter_mut()
+                    .find(|r| r.full_name == repo_name)
+            {
+                repo.description = update.description.clone().filter(|value| !value.is_empty());
+                repo.homepage = update.homepage.clone().filter(|value| !value.is_empty());
+                repo.topics = update.topics.clone();
+                repo.archived = update.archived.unwrap_or(false);
+                if let Some(branch) = update.default_branch.clone().filter(|b| !b.is_empty()) {
+                    repo.default_branch = branch;
+                }
+                if let Some(name) = update.new_name.clone() {
+                    let owner = update
+                        .new_owner
+                        .clone()
+                        .unwrap_or_else(|| current_owner.to_owned());
+                    repo.full_name = format!("{owner}/{name}");
+                    renamed_to = Some(repo.full_name.clone());
+                } else if let Some(owner) = update.new_owner.clone() {
+                    repo.full_name = format!("{owner}/{current_name}");
+                    renamed_to = Some(repo.full_name.clone());
+                }
+            }
+            if let Some(new_name) = renamed_to {
+                self.apply_repo_rename_state(account_id, repo_name, &new_name);
+            }
+            self.invalidate_combined_cache();
+            self.repository_view.repo_settings_open = false;
+            self.set_status(tr("Demo: repository settings updated locally."), false);
+            return;
+        }
+        self.repository_view.settings_busy = true;
+        self.worker.send(Command::UpdateRepoSettings {
+            account,
+            repo: repo_name.to_owned(),
+            update,
+        });
+        self.set_status(tr("Saving repository settings..."), false);
+    }
+
+    fn apply_repo_rename_state(&mut self, account_id: &str, old_name: &str, new_name: &str) {
+        if let Some(selection) = self.repository_view.selection.as_mut()
+            && selection.account_id == account_id
+            && selection.full_name == old_name
+        {
+            selection.full_name = new_name.to_owned();
+        }
+        let old_key = repo_items_key(account_id, old_name);
+        let new_key = repo_items_key(account_id, new_name);
+        if let Some(repo) = self.tracked_repo_cache.remove(&old_key) {
+            self.tracked_repo_cache.insert(new_key, repo);
+        }
+        for tracked in &mut self.config.ui.tracked_repos {
+            if tracked.account_id == account_id && tracked.full_name == old_name {
+                tracked.full_name = new_name.to_owned();
+            }
+        }
+        for link in &mut self.config.ui.local_repo_links {
+            if link.account_id == account_id && link.full_name == old_name {
+                link.full_name = new_name.to_owned();
+            }
+        }
+        self.save_config();
+    }
+
+    pub fn apply_repo_settings_updated(
+        &mut self,
+        account_id: String,
+        repo_name: String,
+        result: Result<crate::model::Repo, String>,
+    ) {
+        self.repository_view.settings_busy = false;
+        match result {
+            Ok(updated) => {
+                if let Some(workspace) = self.workspaces.get_mut(&account_id)
+                    && let Some(repo) = workspace
+                        .repos
+                        .iter_mut()
+                        .find(|repo| repo.full_name == repo_name)
+                {
+                    *repo = updated.clone();
+                }
+                let old_key = repo_items_key(&account_id, &repo_name);
+                let was_tracked = self.tracked_repo_cache.contains_key(&old_key);
+                if updated.full_name != repo_name {
+                    self.apply_repo_rename_state(&account_id, &repo_name, &updated.full_name);
+                }
+                let new_key = repo_items_key(&account_id, &updated.full_name);
+                if was_tracked {
+                    self.tracked_repo_cache.insert(new_key, updated.clone());
+                }
+                self.invalidate_combined_cache();
+                self.repository_view.repo_settings_open = false;
+                self.set_status(tr("Repository settings saved."), false);
+            }
+            Err(err) => {
+                self.set_status(tr_fmt!("Failed to save repository settings: {}", err), true)
+            }
+        }
     }
 
     pub fn fork_repository(&mut self, key: &str) {
@@ -4986,6 +5171,12 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.close();
                     }
                 }
+                if app.current_repo_permissions().admin
+                    && icons::menu_item(ui, p, icons::Icon::Settings, tr("Repository settings"))
+                {
+                    app.open_repo_settings();
+                    ui.close();
+                }
                 if app.repository_view.repo_flags.contains_key(&key)
                     && app.current_repo_permissions().admin
                 {
@@ -5097,6 +5288,36 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
     if let Some(description) = repo.as_ref().and_then(|r| r.description.as_deref()) {
         ui.label(RichText::new(description).color(p.muted));
+    }
+    if let Some(repo) = &repo {
+        if repo.archived {
+            badge(ui, p, tr("archived"), p.gold_soft, p.warning);
+        }
+        if let Some(homepage) = repo
+            .homepage
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Homepage")).small().color(p.muted));
+                if clickable_name_colored(ui, p, homepage, p.brand_strong, false)
+                    .on_hover_text(tr("Open homepage"))
+                    .clicked()
+                {
+                    let _ = open::that(homepage);
+                }
+            });
+        }
+        if !repo.topics.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for topic in &repo.topics {
+                    badge(ui, p, &format!("#{topic}"), p.canvas, p.muted);
+                }
+            });
+        }
+    }
+    if app.repository_view.repo_settings_open && app.current_repo_permissions().admin {
+        repo_settings_form(app, ui, p, &selection.account_id, &selection.full_name);
     }
     if let Some(repo) = &repo {
         ui.horizontal_wrapped(|ui| {
@@ -6161,6 +6382,142 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         });
     }
     super::local_git::show(app, ui, p);
+}
+
+fn repo_settings_form(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo_name: &str,
+) {
+    let mut save = false;
+    let mut cancel = false;
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Repository settings"))
+                    .strong()
+                    .color(p.text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(
+                RichText::new(tr("Description"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_description)
+                    .desired_width(360.0),
+            )
+            .labelled_by(label.id);
+            let label = ui.label(
+                RichText::new(tr("Homepage"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_homepage)
+                    .hint_text("https://example.org")
+                    .desired_width(240.0),
+            )
+            .labelled_by(label.id);
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(RichText::new(tr("Topics")).small().strong().color(p.muted));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_topics)
+                    .hint_text(tr("rust, cli, desktop"))
+                    .desired_width(360.0),
+            )
+            .labelled_by(label.id);
+            let label = ui.label(
+                RichText::new(tr("Default branch"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_default_branch)
+                    .hint_text("main")
+                    .desired_width(140.0),
+            )
+            .labelled_by(label.id);
+            ui.checkbox(
+                &mut app.repository_view.settings_archived,
+                RichText::new(tr("Archived")).color(p.text),
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(
+                RichText::new(tr("New name"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            let current_name = repo_name.rsplit('/').next().unwrap_or(repo_name);
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_new_name)
+                    .hint_text(current_name)
+                    .desired_width(180.0),
+            )
+            .labelled_by(label.id);
+            let label = ui.label(
+                RichText::new(tr("Transfer to owner"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            let current_owner = repo_name
+                .split_once('/')
+                .map(|(owner, _)| owner)
+                .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::singleline(&mut app.repository_view.settings_new_owner)
+                    .hint_text(tr_fmt!("current: {}", current_owner))
+                    .desired_width(180.0),
+            )
+            .labelled_by(label.id)
+            .on_hover_text(tr(
+                "Leave blank to keep the current owner; enter an organization or group to transfer",
+            ));
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !app.repository_view.settings_busy,
+                    primary_button(p, tr("Save settings")),
+                )
+                .clicked()
+            {
+                save = true;
+            }
+            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                cancel = true;
+            }
+            if app.repository_view.settings_busy {
+                ui.spinner();
+            }
+        });
+    });
+    if cancel {
+        app.repository_view.repo_settings_open = false;
+    } else if save {
+        app.save_repo_settings(account_id, repo_name);
+    }
 }
 
 fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {

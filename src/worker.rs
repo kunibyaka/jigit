@@ -12,8 +12,8 @@ use crate::model::{
     Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
     ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod,
     Milestone, OwnerProfile, PullRequest, Reaction, Repo, RepoCommit, RepoFile, RepoFlags,
-    RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
-    TimelineEvent, UserOverview, Workspace,
+    RepoOverview, RepoRelease, RepoSettingsUpdate, Review, ReviewCommentInput, ReviewEvent,
+    ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -531,6 +531,11 @@ pub enum Command {
     LoadRepoOwners {
         account: Account,
     },
+    UpdateRepoSettings {
+        account: Account,
+        repo: String,
+        update: RepoSettingsUpdate,
+    },
     DeleteRepo {
         account: Account,
         repo: String,
@@ -951,6 +956,11 @@ pub enum Event {
     RepoOwnersLoaded {
         account_id: String,
         result: Result<Vec<String>, String>,
+    },
+    RepoSettingsUpdated {
+        account_id: String,
+        repo: String,
+        result: Result<Repo, String>,
     },
     RepoDeleted {
         account_id: String,
@@ -3310,6 +3320,30 @@ async fn handle_command(
             .await;
             Event::RepoOwnersLoaded {
                 account_id: account.id,
+                result,
+            }
+        }
+        Command::UpdateRepoSettings {
+            account,
+            repo,
+            update,
+        } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .update_repo_settings(http, &account, &token, &repo, &update)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::RepoSettingsUpdated {
+                account_id: account.id,
+                repo,
                 result,
             }
         }

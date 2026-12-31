@@ -15,8 +15,9 @@ use crate::model::{
     CreateRepoRequest, ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate,
     Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
     ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
-    RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
-    ReviewThreadComment, SubjectType, TimelineEvent, UserOverview, UserProfile,
+    RepoReadme, RepoRelease, RepoSettingsUpdate, RepoUpstream, Review, ReviewCommentInput,
+    ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent, UserOverview,
+    UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1521,6 +1522,81 @@ impl ForgeAdapter for CodebergAdapter {
                     .map(str::to_owned)
             })
             .collect())
+    }
+
+    async fn update_repo_settings(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        update: &RepoSettingsUpdate,
+    ) -> Result<Repo, ForgeError> {
+        let (current_owner, current_name) = split_repo(repo_full_name)?;
+        let new_name = update
+            .new_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && *name != current_name);
+        let new_owner = update
+            .new_owner
+            .as_deref()
+            .map(str::trim)
+            .filter(|owner| !owner.is_empty() && !owner.eq_ignore_ascii_case(current_owner));
+        let url = self.owned_repo_url(account, repo_full_name)?;
+        let mut payload = json!({});
+        if let Some(object) = payload.as_object_mut() {
+            if let Some(description) = &update.description {
+                object.insert("description".into(), json!(description));
+            }
+            if let Some(homepage) = &update.homepage {
+                object.insert("website".into(), json!(homepage));
+            }
+            object.insert("topics".into(), json!(update.topics));
+            if let Some(archived) = update.archived {
+                object.insert("archived".into(), json!(archived));
+            }
+            if let Some(branch) = update
+                .default_branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|branch| !branch.is_empty())
+            {
+                object.insert("default_branch".into(), json!(branch));
+            }
+            if let Some(name) = new_name {
+                object.insert("name".into(), json!(name));
+            }
+        }
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let mut raw: CbRepo = response.json().await?;
+        if let Some(transfer_owner) = new_owner {
+            let renamed = new_name.unwrap_or(current_name);
+            let transfer_url = format!(
+                "{}/repos/{current_owner}/{renamed}/transfer",
+                self.api_base(&account.host)
+            );
+            let transfer_payload = json!({ "new_owner": transfer_owner });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, transfer_url.clone(), token)
+                    .json(&transfer_payload)
+            })
+            .await?;
+            let final_name = new_name.unwrap_or(current_name);
+            let lookup = format!(
+                "{}/repos/{transfer_owner}/{final_name}",
+                self.api_base(&account.host)
+            );
+            let fresh =
+                send_with_retry(|| self.request(http, Method::GET, lookup.clone(), token)).await?;
+            raw = fresh.json().await?;
+        }
+        self.cache.clear();
+        Ok(merge_repo(raw, account))
     }
 
     async fn delete_repo(
@@ -3181,6 +3257,9 @@ fn merge_repo(raw: CbRepo, account: &Account) -> Repo {
         open_issues: raw.open_issues_count.unwrap_or_default(),
         updated_at: raw.updated_at,
         html_url: raw.html_url,
+        homepage: raw.website.filter(|value| !value.trim().is_empty()),
+        topics: raw.topics,
+        archived: raw.archived,
         permissions,
     }
 }
@@ -3359,6 +3438,12 @@ struct CbPermissions {
 struct CbRepo {
     #[serde(default)]
     permissions: Option<CbPermissions>,
+    #[serde(default)]
+    website: Option<String>,
+    #[serde(default, deserialize_with = "crate::forge::deserialize_null_default")]
+    topics: Vec<String>,
+    #[serde(default)]
+    archived: bool,
     full_name: String,
     description: Option<String>,
     #[serde(default)]

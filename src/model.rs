@@ -501,7 +501,27 @@ pub struct Repo {
     pub updated_at: Option<DateTime<Utc>>,
     pub html_url: String,
     #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
     pub permissions: RepoPermissions,
+}
+
+/// Editable repository settings. `None` fields are left unchanged.
+#[derive(Clone, Debug, Default)]
+pub struct RepoSettingsUpdate {
+    pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub topics: Vec<String>,
+    pub archived: Option<bool>,
+    pub default_branch: Option<String>,
+    /// New repository name (rename) when it differs from the current name.
+    pub new_name: Option<String>,
+    /// New owner namespace (transfer) when it differs from the current owner.
+    pub new_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -223,6 +223,9 @@ fn repo(
         open_issues,
         updated_at: Some(updated_at),
         html_url: format!("{base}/{full_name}"),
+        homepage: None,
+        topics: Vec::new(),
+        archived: false,
         permissions: crate::model::RepoPermissions::OWNER,
     }
 }

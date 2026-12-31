@@ -441,6 +441,9 @@ fn all_views_render_with_demo_data() {
         open_issues: 2,
         updated_at: None,
         html_url: "https://github.com/someone/remote-player".into(),
+        homepage: None,
+        topics: Vec::new(),
+        archived: false,
         permissions: jigit::model::RepoPermissions::NONE,
     });
     h.run();
