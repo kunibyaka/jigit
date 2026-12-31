@@ -98,6 +98,29 @@ impl GitlabAdapter {
             .unwrap_or(false)
     }
 
+    async fn resolve_user_id(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        username: &str,
+    ) -> Result<u64, ForgeError> {
+        let username = username.trim().trim_start_matches('@');
+        let mut url = reqwest::Url::parse(&format!("{}/users", self.api_base(&account.host)))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid users URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("username", username)
+            .append_pair("per_page", "5");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let users: Vec<GlUser> = response.json().await.unwrap_or_default();
+        users
+            .into_iter()
+            .find(|user| user.username.eq_ignore_ascii_case(username))
+            .map(|user| user.id)
+            .ok_or_else(|| ForgeError::Unsupported(format!("GitLab user not found: {username}")))
+    }
+
     async fn get_notes(
         &self,
         http: &Client,
@@ -1197,6 +1220,133 @@ impl ForgeAdapter for GitlabAdapter {
         true
     }
 
+    fn supports_reviewers(&self) -> bool {
+        true
+    }
+
+    fn supports_draft_toggle(&self) -> bool {
+        true
+    }
+
+    async fn pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<String>, ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!("{base}/merge_requests/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        Ok(raw
+            .get("reviewers")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|user| {
+                user.get("username")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
+    }
+
+    async fn update_pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<(), ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let mr_url = format!("{base}/merge_requests/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, mr_url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let mut ids: Vec<u64> = raw
+            .get("reviewers")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|user| user.get("id").and_then(|value| value.as_u64()))
+            .collect();
+        for username in add {
+            let id = self.resolve_user_id(http, account, token, username).await?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        for username in remove {
+            if let Ok(id) = self.resolve_user_id(http, account, token, username).await {
+                ids.retain(|existing| *existing != id);
+            }
+        }
+        let payload = json!({ "reviewer_ids": ids });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, mr_url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn set_pull_request_draft(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        draft: bool,
+    ) -> Result<PullRequest, ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let mr_url = format!("{base}/merge_requests/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, mr_url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let title = raw
+            .get("title")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let new_title = if draft {
+            if title.to_ascii_lowercase().starts_with("draft:")
+                || title.to_ascii_lowercase().starts_with("wip:")
+            {
+                title.to_owned()
+            } else {
+                format!("Draft: {title}")
+            }
+        } else {
+            let lower = title.to_ascii_lowercase();
+            if lower.starts_with("draft:") || lower.starts_with("draft ") {
+                title[6..].trim_start().to_owned()
+            } else if lower.starts_with("wip:") {
+                title[4..].trim_start().to_owned()
+            } else {
+                title.to_owned()
+            }
+        };
+        let payload = json!({ "title": new_title });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, mr_url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: GlMergeRequest = response.json().await?;
+        self.cache.clear();
+        Ok(merge_mr(raw, account.id.as_str(), repo_full_name))
+    }
+
     async fn issue_reactions(
         &self,
         http: &Client,
@@ -1724,6 +1874,123 @@ impl ForgeAdapter for GitlabAdapter {
             )
             .await?;
         Ok(merge_note(note))
+    }
+
+    async fn delete_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        comment_id: &str,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let prefer_mr = self.is_mr(account, repo_full_name, number);
+        let (first, second) = if prefer_mr {
+            ("merge_requests", "issues")
+        } else {
+            ("issues", "merge_requests")
+        };
+        let delete = |kind: &'static str| {
+            let url = format!("{base}/{kind}/{number}/notes/{comment_id}");
+            async move {
+                send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                    .await
+            }
+        };
+        match delete(first).await {
+            Ok(_) => {}
+            Err(ForgeError::Api { status: 404, .. }) => {
+                delete(second).await?;
+            }
+            Err(err) => return Err(err),
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn comment_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        comment_id: &str,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let url = format!("{base}/{kind}/{number}/notes/{comment_id}/award_emoji?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GlAward> = response.json().await?;
+        let collected: Vec<(String, bool)> = raw
+            .into_iter()
+            .map(|award| {
+                (
+                    award.content().to_owned(),
+                    award.user.username.eq_ignore_ascii_case(&account.username),
+                )
+            })
+            .collect();
+        Ok(aggregate_reactions(collected.into_iter(), REACTION_ORDER))
+    }
+
+    async fn toggle_comment_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        comment_id: &str,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let emoji = gitlab_emoji_name(content).unwrap_or(content);
+        if active {
+            let url = format!("{base}/{kind}/{number}/notes/{comment_id}/award_emoji?per_page=100");
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+            let raw: Vec<GlAward> = response.json().await?;
+            if let Some(mine) = raw.into_iter().find(|award| {
+                award.name == emoji && award.user.username.eq_ignore_ascii_case(&account.username)
+            }) {
+                let delete_url = format!(
+                    "{base}/{kind}/{number}/notes/{comment_id}/award_emoji/{}",
+                    mine.id
+                );
+                send_mutation_with_retry(|| {
+                    self.request(http, Method::DELETE, delete_url.clone(), token)
+                })
+                .await?;
+            }
+        } else {
+            let mut url = reqwest::Url::parse(&format!(
+                "{base}/{kind}/{number}/notes/{comment_id}/award_emoji"
+            ))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid award URL: {err}")))?;
+            url.query_pairs_mut().append_pair("name", emoji);
+            let url = url.to_string();
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
     }
 
     async fn update_issue(

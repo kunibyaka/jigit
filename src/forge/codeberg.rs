@@ -13,8 +13,8 @@ use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
     Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
     GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit,
-    RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
+    Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
+    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
     ReviewCommentInput, ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
@@ -1656,6 +1656,234 @@ impl ForgeAdapter for CodebergAdapter {
         Ok(merge_comment(raw))
     }
 
+    fn supports_reactions(&self) -> bool {
+        true
+    }
+
+    fn supports_reviewers(&self) -> bool {
+        true
+    }
+
+    async fn delete_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/comments/{comment_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn issue_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let url = format!(
+            "{}/issues/{number}/reactions",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<CbReaction> = response.json().await.unwrap_or_default();
+        Ok(aggregate_reactions(
+            raw.into_iter().map(|reaction| {
+                (
+                    reaction.content,
+                    reaction
+                        .user
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username)),
+                )
+            }),
+            &[],
+        ))
+    }
+
+    async fn toggle_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        if active {
+            let list_url = format!("{repo_url}/issues/{number}/reactions");
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, list_url.clone(), token))
+                    .await?;
+            let raw: Vec<CbReaction> = response.json().await.unwrap_or_default();
+            if raw.iter().any(|reaction| {
+                reaction.content == content
+                    && reaction
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username))
+            }) {
+                let url = format!("{repo_url}/issues/{number}/reactions/{content}");
+                send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                    .await?;
+            }
+        } else {
+            let url = format!("{repo_url}/issues/{number}/reactions");
+            let payload = json!({ "content": content });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn comment_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let url = format!(
+            "{}/issues/comments/{comment_id}/reactions",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<CbReaction> = response.json().await.unwrap_or_default();
+        Ok(aggregate_reactions(
+            raw.into_iter().map(|reaction| {
+                (
+                    reaction.content,
+                    reaction
+                        .user
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username)),
+                )
+            }),
+            &[],
+        ))
+    }
+
+    async fn toggle_comment_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let base_url = format!("{repo_url}/issues/comments/{comment_id}/reactions");
+        if active {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, base_url.clone(), token))
+                    .await?;
+            let raw: Vec<CbReaction> = response.json().await.unwrap_or_default();
+            if raw.iter().any(|reaction| {
+                reaction.content == content
+                    && reaction
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username))
+            }) {
+                let url = format!("{base_url}/{content}");
+                send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                    .await?;
+            }
+        } else {
+            let payload = json!({ "content": content });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, base_url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        Ok(raw
+            .get("requested_reviewers")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|user| {
+                user.get("login")
+                    .or_else(|| user.get("username"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
+    }
+
+    async fn update_pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/requested_reviewers",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        if !add.is_empty() {
+            let payload = json!({ "reviewers": add });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        if !remove.is_empty() {
+            let payload = json!({ "reviewers": remove });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::DELETE, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn update_issue(
         &self,
         http: &Client,
@@ -2391,6 +2619,37 @@ fn merge_pull(raw: CbPull, account_id: String, repo_full_name: &str) -> PullRequ
     }
 }
 
+fn aggregate_reactions(
+    reactions: impl Iterator<Item = (String, bool)>,
+    order: &[&str],
+) -> Vec<Reaction> {
+    let mut counts: std::collections::BTreeMap<String, (u64, bool)> =
+        std::collections::BTreeMap::new();
+    for (content, mine) in reactions {
+        let entry = counts.entry(content).or_insert((0, false));
+        entry.0 += 1;
+        entry.1 |= mine;
+    }
+    let mut result: Vec<Reaction> = order
+        .iter()
+        .filter_map(|content| {
+            counts.remove(*content).map(|(count, reacted)| Reaction {
+                content: (*content).to_owned(),
+                count,
+                reacted,
+            })
+        })
+        .collect();
+    for (content, (count, reacted)) in counts {
+        result.push(Reaction {
+            content,
+            count,
+            reacted,
+        });
+    }
+    result
+}
+
 fn merge_comment(raw: CbComment) -> Comment {
     Comment {
         id: raw.id.to_string(),
@@ -2566,6 +2825,13 @@ struct CbReview {
     body: Option<String>,
     #[serde(default)]
     submitted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbReaction {
+    content: String,
+    #[serde(default)]
+    user: Option<CbUserShort>,
 }
 
 #[derive(Debug, Deserialize)]

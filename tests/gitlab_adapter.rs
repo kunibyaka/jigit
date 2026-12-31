@@ -629,3 +629,252 @@ async fn github_global_search_ci_jobs_logs_and_actions() {
             .any(|line| line.starts_with("POST /api/v3/repos/acme/demo/actions/runs/501/cancel"))
     );
 }
+
+#[tokio::test]
+async fn gitlab_comment_delete_reactions_reviewers_and_draft() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        if method == "DELETE" && target.contains("/notes/77") {
+            return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
+        }
+        if method == "DELETE" && target.contains("/award_emoji/1") {
+            return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
+        }
+        if target.contains("/award_emoji") && method == "GET" {
+            return json_response(
+                r#"[{"id":1,"name":"thumbsup","user":{"id":1,"username":"alice"}},{"id":2,"name":"heart","user":{"id":2,"username":"bob"}}]"#,
+            );
+        }
+        if target.contains("/award_emoji") && method == "POST" {
+            return json_response(r#"{"id":3,"name":"thumbsup","user":{"id":1,"username":"alice"}}"#);
+        }
+        if target.starts_with("/api/v4/users?username=") {
+            return json_response(r#"[{"id":3,"username":"carol"}]"#);
+        }
+        if target.contains("/merge_requests/5") && method == "PUT" {
+            return json_response(
+                r#"{"iid":5,"title":"Draft: Add tests","draft":true,"state":"opened","source_branch":"feature","target_branch":"main","author":{"id":1,"username":"alice"},"labels":[],"assignees":[],"web_url":"http://gitlab.test/group/project/-/merge_requests/5","created_at":"2026-01-04T00:00:00Z"}"#,
+            );
+        }
+        if target.contains("/merge_requests/5") {
+            return json_response(
+                r#"{"iid":5,"title":"Add tests","draft":false,"state":"opened","source_branch":"feature","target_branch":"main","author":{"id":1,"username":"alice"},"labels":[],"assignees":[],"reviewers":[{"id":2,"username":"bob"}],"web_url":"http://gitlab.test/group/project/-/merge_requests/5","created_at":"2026-01-04T00:00:00Z"}"#,
+            );
+        }
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+
+    adapter
+        .delete_comment(&http, &account, "test-token", "group/project", 4, "77")
+        .await
+        .unwrap();
+    let reactions = adapter
+        .comment_reactions(&http, &account, "test-token", "group/project", 4, "77")
+        .await
+        .unwrap();
+    let thumbs = reactions
+        .iter()
+        .find(|reaction| reaction.content == "+1")
+        .unwrap();
+    assert_eq!(thumbs.count, 1);
+    assert!(thumbs.reacted);
+    adapter
+        .toggle_comment_reaction(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            4,
+            "77",
+            "+1",
+            true,
+        )
+        .await
+        .unwrap();
+    adapter
+        .toggle_comment_reaction(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            4,
+            "77",
+            "+1",
+            false,
+        )
+        .await
+        .unwrap();
+
+    let reviewers = adapter
+        .pull_request_reviewers(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert_eq!(reviewers, vec!["bob"]);
+    adapter
+        .update_pull_request_reviewers(
+            &http,
+            &account,
+            "test-token",
+            "group/project",
+            5,
+            &["carol".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    let updated = adapter
+        .set_pull_request_draft(&http, &account, "test-token", "group/project", 5, true)
+        .await
+        .unwrap();
+    assert!(updated.draft);
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("DELETE /api/v4/projects/group%2Fproject/issues/4/notes/77")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with(
+            "POST /api/v4/projects/group%2Fproject/issues/4/notes/77/award_emoji?name=thumbsup",
+        )
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PUT /api/v4/projects/group%2Fproject/merge_requests/5")
+            && request.contains("\"title\":\"Draft: Add tests\"")
+    }));
+}
+
+#[tokio::test]
+async fn github_comment_reactions_reviewers_and_draft() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        if method == "DELETE" && target.contains("/issues/comments/77/reactions/5") {
+            return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
+        }
+        if method == "DELETE" && target.contains("/issues/comments/77") {
+            return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
+        }
+        if target.contains("/issues/comments/77/reactions") && method == "GET" {
+            return json_response(
+                r#"[{"id":5,"content":"+1","user":{"login":"alice"}},{"id":6,"content":"heart","user":{"login":"bob"}}]"#,
+            );
+        }
+        if target.contains("/issues/comments/77/reactions") && method == "POST" {
+            return json_response(r#"{"id":7,"content":"rocket","user":{"login":"alice"}}"#);
+        }
+        if target.contains("/requested_reviewers") {
+            return json_response(r#"{}"#);
+        }
+        if target.ends_with("/api/graphql") && request.contains("convertPullRequestToDraft") {
+            return json_response(
+                r#"{"data":{"convertPullRequestToDraft":{"pullRequest":{"id":"PR_1","isDraft":true}}}}"#,
+            );
+        }
+        if target.ends_with("/pulls/3") {
+            return json_response(
+                r#"{"number":3,"node_id":"PR_1","title":"Add tests","body":"Body","state":"open","draft":true,"head":{"ref":"feature","sha":"abc"},"base":{"ref":"main"},"user":{"login":"alice"},"labels":[],"assignees":[],"html_url":"https://github.com/acme/demo/pull/3","created_at":"2026-01-04T00:00:00Z"}"#,
+            );
+        }
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+    })
+    .await;
+    let adapter = GithubAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "github");
+
+    adapter
+        .delete_comment(&http, &account, "test-token", "acme/demo", 3, "77")
+        .await
+        .unwrap();
+    let reactions = adapter
+        .comment_reactions(&http, &account, "test-token", "acme/demo", 3, "77")
+        .await
+        .unwrap();
+    let heart = reactions
+        .iter()
+        .find(|reaction| reaction.content == "heart")
+        .unwrap();
+    assert_eq!(heart.count, 1);
+    assert!(!heart.reacted);
+    adapter
+        .toggle_comment_reaction(
+            &http,
+            &account,
+            "test-token",
+            "acme/demo",
+            3,
+            "77",
+            "+1",
+            true,
+        )
+        .await
+        .unwrap();
+    adapter
+        .toggle_comment_reaction(
+            &http,
+            &account,
+            "test-token",
+            "acme/demo",
+            3,
+            "77",
+            "rocket",
+            false,
+        )
+        .await
+        .unwrap();
+
+    let reviewers = adapter
+        .pull_request_reviewers(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert!(reviewers.is_empty());
+    adapter
+        .update_pull_request_reviewers(
+            &http,
+            &account,
+            "test-token",
+            "acme/demo",
+            3,
+            &["carol".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    let updated = adapter
+        .set_pull_request_draft(&http, &account, "test-token", "acme/demo", 3, true)
+        .await
+        .unwrap();
+    assert!(updated.draft);
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("DELETE /api/v3/repos/acme/demo/issues/comments/77/reactions/5")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v3/repos/acme/demo/issues/comments/77/reactions")
+            && request.contains("\"content\":\"rocket\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v3/repos/acme/demo/pulls/3/requested_reviewers")
+            && request.contains("\"reviewers\":[\"carol\"]")
+    }));
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.starts_with("POST /api/graphql")
+                && request.contains("convertPullRequestToDraft"))
+    );
+}

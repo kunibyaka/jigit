@@ -292,6 +292,21 @@ pub trait ForgeAdapter: Send + Sync {
         body: &str,
     ) -> Result<Comment, ForgeError>;
 
+    /// Delete a conversation comment (used for the current user's own comments).
+    async fn delete_comment(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _comment_id: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "deleting comments is not supported by this forge".into(),
+        ))
+    }
+
     /// Change title, body, and/or state of an issue.
     async fn update_issue(
         &self,
@@ -585,6 +600,38 @@ pub trait ForgeAdapter: Send + Sync {
         false
     }
 
+    /// Reaction counts for one conversation comment.
+    #[allow(clippy::too_many_arguments)]
+    async fn comment_reactions(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _comment_id: &str,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Add or remove the current user's reaction on one conversation comment.
+    #[allow(clippy::too_many_arguments)]
+    async fn toggle_comment_reaction(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _comment_id: &str,
+        _content: &str,
+        _active: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "comment reactions are not supported by this forge".into(),
+        ))
+    }
+
     /// Reaction counts for an issue or pull request.
     async fn issue_reactions(
         &self,
@@ -638,6 +685,60 @@ pub trait ForgeAdapter: Send + Sync {
     ) -> Result<(), ForgeError> {
         Err(ForgeError::Unsupported(
             "subscriptions are not supported by this forge".into(),
+        ))
+    }
+
+    /// Whether the forge supports requested reviewers on pull requests.
+    fn supports_reviewers(&self) -> bool {
+        false
+    }
+
+    /// Requested reviewer usernames for a pull request.
+    async fn pull_request_reviewers(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<String>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Add and/or remove requested reviewers on a pull request.
+    #[allow(clippy::too_many_arguments)]
+    async fn update_pull_request_reviewers(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _add: &[String],
+        _remove: &[String],
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "requesting reviewers is not supported by this forge".into(),
+        ))
+    }
+
+    /// Whether the forge supports converting pull requests to/from draft.
+    fn supports_draft_toggle(&self) -> bool {
+        false
+    }
+
+    /// Convert a pull request to draft or mark it ready for review.
+    async fn set_pull_request_draft(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _draft: bool,
+    ) -> Result<PullRequest, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "draft toggling is not supported by this forge".into(),
         ))
     }
 

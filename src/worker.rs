@@ -76,11 +76,49 @@ pub enum Command {
         number: u64,
         body: String,
     },
+    DeleteComment {
+        account: Account,
+        repo: String,
+        number: u64,
+        comment_id: String,
+    },
+    LoadCommentReactions {
+        account: Account,
+        repo: String,
+        number: u64,
+        comment_id: String,
+    },
+    ToggleCommentReaction {
+        account: Account,
+        repo: String,
+        number: u64,
+        comment_id: String,
+        content: String,
+        active: bool,
+    },
     UpdateIssue {
         account: Account,
         repo: String,
         number: u64,
         update: ItemUpdate,
+    },
+    LoadPullReviewers {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    UpdatePullReviewers {
+        account: Account,
+        repo: String,
+        number: u64,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    SetPullDraft {
+        account: Account,
+        repo: String,
+        number: u64,
+        draft: bool,
     },
     UpdatePullRequest {
         account: Account,
@@ -529,6 +567,33 @@ pub enum Event {
     CommentCreated {
         key: String,
         result: Result<Comment, String>,
+    },
+    CommentDeleted {
+        key: String,
+        comment_id: String,
+        result: Result<(), String>,
+    },
+    CommentReactionsLoaded {
+        key: String,
+        comment_id: String,
+        result: Result<Vec<Reaction>, String>,
+    },
+    CommentReactionToggled {
+        key: String,
+        comment_id: String,
+        content: String,
+        active: bool,
+        result: Result<(), String>,
+    },
+    PullReviewersLoaded {
+        key: String,
+        result: Result<Vec<String>, String>,
+    },
+    PullReviewersUpdated {
+        key: String,
+        add: Vec<String>,
+        remove: Vec<String>,
+        result: Result<(), String>,
     },
     IssueUpdated {
         key: String,
@@ -1322,6 +1387,147 @@ async fn handle_command(
             .await;
             Event::CommentCreated {
                 key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::DeleteComment {
+            account,
+            repo,
+            number,
+            comment_id,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .delete_comment(http, &account, &token, &repo, number, &comment_id)
+                    .await
+            }
+            .await;
+            Event::CommentDeleted {
+                key,
+                comment_id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCommentReactions {
+            account,
+            repo,
+            number,
+            comment_id,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .comment_reactions(http, &account, &token, &repo, number, &comment_id)
+                    .await
+            }
+            .await;
+            Event::CommentReactionsLoaded {
+                key,
+                comment_id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::ToggleCommentReaction {
+            account,
+            repo,
+            number,
+            comment_id,
+            content,
+            active,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .toggle_comment_reaction(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        number,
+                        &comment_id,
+                        &content,
+                        active,
+                    )
+                    .await
+            }
+            .await;
+            Event::CommentReactionToggled {
+                key,
+                comment_id,
+                content,
+                active,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullReviewers {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_reviewers(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::PullReviewersLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::UpdatePullReviewers {
+            account,
+            repo,
+            number,
+            add,
+            remove,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .update_pull_request_reviewers(
+                        http, &account, &token, &repo, number, &add, &remove,
+                    )
+                    .await
+            }
+            .await;
+            Event::PullReviewersUpdated {
+                key,
+                add,
+                remove,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetPullDraft {
+            account,
+            repo,
+            number,
+            draft,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_pull_request_draft(http, &account, &token, &repo, number, draft)
+                    .await
+            }
+            .await;
+            Event::PullRequestUpdated {
+                key,
+                number,
                 result: result.map_err(|e| e.to_string()),
             }
         }

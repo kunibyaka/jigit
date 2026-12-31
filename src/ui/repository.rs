@@ -243,6 +243,17 @@ pub struct RepositoryState {
     pub comment_errors: HashMap<String, String>,
     pub comment_draft: String,
     pub comment_pending: bool,
+    pub comment_delete_confirm: Option<String>,
+    pub comment_delete_busy: bool,
+    pub comment_reactions: HashMap<String, Vec<Reaction>>,
+    pub comment_reactions_loading: Vec<String>,
+    pub comment_reactions_errors: HashMap<String, String>,
+    pub comment_reaction_busy: bool,
+    pub pull_reviewers: HashMap<String, Vec<String>>,
+    pub pull_reviewers_loading: Vec<String>,
+    pub pull_reviewers_errors: HashMap<String, String>,
+    pub pull_reviewers_busy: bool,
+    pub reviewer_draft: String,
     pub editing: bool,
     pub edit_title: String,
     pub edit_body: String,
@@ -335,6 +346,17 @@ impl RepositoryState {
         self.comments.clear();
         self.comment_loading.clear();
         self.comment_errors.clear();
+        self.comment_delete_confirm = None;
+        self.comment_delete_busy = false;
+        self.comment_reactions.clear();
+        self.comment_reactions_loading.clear();
+        self.comment_reactions_errors.clear();
+        self.comment_reaction_busy = false;
+        self.pull_reviewers.clear();
+        self.pull_reviewers_loading.clear();
+        self.pull_reviewers_errors.clear();
+        self.pull_reviewers_busy = false;
+        self.reviewer_draft.clear();
         self.labels.clear();
         self.label_loading.clear();
         self.label_errors.clear();
@@ -499,6 +521,8 @@ impl RepositoryState {
         self.edit_title.clear();
         self.edit_body.clear();
         self.comment_draft.clear();
+        self.comment_delete_confirm = None;
+        self.reviewer_draft.clear();
         self.editing_labels = false;
         self.label_draft.clear();
         self.editing_assignees = false;
@@ -4069,6 +4093,361 @@ impl JigitApp {
         }
     }
 
+    pub fn delete_comment(&mut self, account_id: &str, repo: &str, number: u64, comment_id: &str) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(comments) = self.repository_view.comments.get_mut(&key) {
+                comments.retain(|comment| comment.id != comment_id);
+            }
+            let reaction_key = comment_reaction_key(&key, comment_id);
+            self.repository_view.comment_reactions.remove(&reaction_key);
+            self.repository_view.comment_delete_confirm = None;
+            self.set_status(tr("Demo: comment deleted locally."), false);
+            return;
+        }
+        self.repository_view.comment_delete_busy = true;
+        self.repository_view.comment_delete_confirm = None;
+        self.worker.send(Command::DeleteComment {
+            account,
+            repo: repo.to_owned(),
+            number,
+            comment_id: comment_id.to_owned(),
+        });
+        self.set_status(tr("Deleting comment..."), false);
+    }
+
+    pub fn apply_comment_deleted(
+        &mut self,
+        key: String,
+        comment_id: String,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.comment_delete_busy = false;
+        match result {
+            Ok(()) => {
+                if let Some(comments) = self.repository_view.comments.get_mut(&key) {
+                    comments.retain(|comment| comment.id != comment_id);
+                }
+                self.repository_view
+                    .comment_reactions
+                    .remove(&comment_reaction_key(&key, &comment_id));
+                self.set_status(tr("Comment deleted."), false);
+            }
+            Err(err) => self.set_status(tr_fmt!("Failed to delete comment: {}", err), true),
+        }
+    }
+
+    pub fn load_comment_reactions(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        comment_id: &str,
+    ) {
+        let key = comments_key(account_id, repo, number);
+        let reaction_key = comment_reaction_key(&key, comment_id);
+        if self
+            .repository_view
+            .comment_reactions
+            .contains_key(&reaction_key)
+            || self
+                .repository_view
+                .comment_reactions_loading
+                .contains(&reaction_key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.comment_reactions.insert(
+                reaction_key,
+                vec![
+                    Reaction {
+                        content: "+1".into(),
+                        count: 1,
+                        reacted: false,
+                    },
+                    Reaction {
+                        content: "heart".into(),
+                        count: 1,
+                        reacted: false,
+                    },
+                ],
+            );
+            return;
+        }
+        self.repository_view
+            .comment_reactions_errors
+            .remove(&reaction_key);
+        self.repository_view
+            .comment_reactions_loading
+            .push(reaction_key);
+        self.worker.send(Command::LoadCommentReactions {
+            account,
+            repo: repo.to_owned(),
+            number,
+            comment_id: comment_id.to_owned(),
+        });
+    }
+
+    pub fn apply_comment_reactions_loaded(
+        &mut self,
+        key: String,
+        comment_id: String,
+        result: Result<Vec<Reaction>, String>,
+    ) {
+        let reaction_key = comment_reaction_key(&key, &comment_id);
+        self.repository_view
+            .comment_reactions_loading
+            .retain(|entry| entry != &reaction_key);
+        match result {
+            Ok(reactions) => {
+                self.repository_view
+                    .comment_reactions_errors
+                    .remove(&reaction_key);
+                self.repository_view
+                    .comment_reactions
+                    .insert(reaction_key, reactions);
+            }
+            Err(err) => {
+                self.repository_view
+                    .comment_reactions_errors
+                    .insert(reaction_key, err);
+            }
+        }
+    }
+
+    pub fn toggle_comment_reaction(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        comment_id: &str,
+        content: &str,
+        active: bool,
+    ) {
+        let key = comments_key(account_id, repo, number);
+        let reaction_key = comment_reaction_key(&key, comment_id);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(reactions) = self
+                .repository_view
+                .comment_reactions
+                .get_mut(&reaction_key)
+            {
+                apply_local_reaction_toggle(reactions, content, active);
+            }
+            return;
+        }
+        self.repository_view.comment_reaction_busy = true;
+        self.worker.send(Command::ToggleCommentReaction {
+            account,
+            repo: repo.to_owned(),
+            number,
+            comment_id: comment_id.to_owned(),
+            content: content.to_owned(),
+            active,
+        });
+    }
+
+    pub fn apply_comment_reaction_toggled(
+        &mut self,
+        key: String,
+        comment_id: String,
+        content: String,
+        active: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.comment_reaction_busy = false;
+        match result {
+            Ok(()) => {
+                let reaction_key = comment_reaction_key(&key, &comment_id);
+                if let Some(reactions) = self
+                    .repository_view
+                    .comment_reactions
+                    .get_mut(&reaction_key)
+                {
+                    apply_local_reaction_toggle(reactions, &content, active);
+                }
+            }
+            Err(err) => self.set_status(tr_fmt!("Could not update reaction: {}", err), true),
+        }
+    }
+
+    pub fn ensure_pull_reviewers(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.pull_reviewers.contains_key(&key)
+            || self.repository_view.pull_reviewers_loading.contains(&key)
+            || self
+                .repository_view
+                .pull_reviewers_errors
+                .contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.pull_reviewers.insert(key, Vec::new());
+            return;
+        }
+        let supported = self
+            .registry
+            .get(&account.forge)
+            .is_some_and(|adapter| adapter.supports_reviewers());
+        if !supported {
+            return;
+        }
+        self.repository_view.pull_reviewers_loading.push(key);
+        self.worker.send(Command::LoadPullReviewers {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn apply_pull_reviewers_loaded(
+        &mut self,
+        key: String,
+        result: Result<Vec<String>, String>,
+    ) {
+        self.repository_view
+            .pull_reviewers_loading
+            .retain(|entry| entry != &key);
+        match result {
+            Ok(reviewers) => {
+                self.repository_view.pull_reviewers_errors.remove(&key);
+                self.repository_view.pull_reviewers.insert(key, reviewers);
+            }
+            Err(err) => {
+                self.repository_view.pull_reviewers_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn update_pull_reviewers(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let reviewers = self.repository_view.pull_reviewers.entry(key).or_default();
+            reviewers.retain(|existing| !remove.iter().any(|name| name == existing));
+            for name in &add {
+                if !reviewers.iter().any(|existing| existing == name) {
+                    reviewers.push(name.clone());
+                }
+            }
+            self.repository_view.reviewer_draft.clear();
+            self.set_status(tr("Demo: reviewers updated locally."), false);
+            return;
+        }
+        self.repository_view.pull_reviewers_busy = true;
+        self.worker.send(Command::UpdatePullReviewers {
+            account,
+            repo: repo.to_owned(),
+            number,
+            add,
+            remove,
+        });
+        self.set_status(tr("Updating reviewers..."), false);
+    }
+
+    pub fn apply_pull_reviewers_updated(
+        &mut self,
+        key: String,
+        add: Vec<String>,
+        remove: Vec<String>,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.pull_reviewers_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.pull_reviewers_errors.remove(&key);
+                let reviewers = self.repository_view.pull_reviewers.entry(key).or_default();
+                reviewers.retain(|existing| !remove.iter().any(|name| name == existing));
+                for name in add {
+                    if !reviewers.iter().any(|existing| existing == &name) {
+                        reviewers.push(name);
+                    }
+                }
+                self.repository_view.reviewer_draft.clear();
+                self.set_status(tr("Reviewers updated."), false);
+            }
+            Err(err) => self.set_status(tr_fmt!("Failed to update reviewers: {}", err), true),
+        }
+    }
+
+    pub fn set_pull_draft(&mut self, account_id: &str, repo: &str, number: u64, draft: bool) {
+        let key = repo_items_key(account_id, repo);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(pulls) = self.repository_view.pulls.get_mut(&key)
+                && let Some(pull) = pulls.iter_mut().find(|pull| pull.number == number)
+            {
+                pull.draft = draft;
+                pull.state = if draft {
+                    ItemState::Draft
+                } else if pull.state == ItemState::Draft {
+                    ItemState::Open
+                } else {
+                    pull.state
+                };
+            }
+            self.set_status(tr("Demo: draft state updated locally."), false);
+            return;
+        }
+        self.repository_view.action_busy = true;
+        self.worker.send(Command::SetPullDraft {
+            account,
+            repo: repo.to_owned(),
+            number,
+            draft,
+        });
+        self.set_status(tr("Updating draft state..."), false);
+    }
+
     pub fn apply_issue_updated(&mut self, key: String, number: u64, result: Result<Issue, String>) {
         self.repository_view.action_busy = false;
         match result {
@@ -6905,6 +7284,17 @@ fn comment_section(
         None => "Comments".to_owned(),
     };
     ui.label(RichText::new(heading).strong().color(p.text));
+    let own_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == account_id)
+        .map(|account| account.username);
+    let supports_comment_reactions = app.is_demo(account_id)
+        || app
+            .registry
+            .get(&app.forge_for(account_id))
+            .is_some_and(|adapter| adapter.supports_reactions());
+    let delete_busy = app.repository_view.comment_delete_busy;
     match app.repository_view.comments.get(&key).cloned() {
         Some(comments) => {
             if comments.is_empty() {
@@ -6913,6 +7303,9 @@ fn comment_section(
             let forge = app.forge_for(account_id);
             for comment in &comments {
                 ui.add_space(6.0);
+                let can_delete = own_username
+                    .as_deref()
+                    .is_some_and(|username| username.eq_ignore_ascii_case(&comment.author));
                 ui.horizontal(|ui| {
                     commit_avatar(
                         app,
@@ -6943,8 +7336,40 @@ fn comment_section(
                                 .color(p.muted),
                         );
                     }
+                    if can_delete {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let confirming = app.repository_view.comment_delete_confirm.as_deref()
+                                == Some(comment.id.as_str());
+                            let label = if confirming {
+                                tr("Confirm delete")
+                            } else {
+                                tr("Delete")
+                            };
+                            if ui
+                                .add_enabled(
+                                    !delete_busy,
+                                    subtle_button(p, RichText::new(label).small().color(p.danger)),
+                                )
+                                .on_hover_text(tr("Delete this comment"))
+                                .clicked()
+                            {
+                                if confirming {
+                                    app.delete_comment(account_id, repo, number, &comment.id);
+                                } else {
+                                    app.repository_view.comment_delete_confirm =
+                                        Some(comment.id.clone());
+                                }
+                            }
+                            if confirming && ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                                app.repository_view.comment_delete_confirm = None;
+                            }
+                        });
+                    }
                 });
                 super::markdown::render_markdown(app, ui, p, &comment.body);
+                if supports_comment_reactions {
+                    comment_reactions_section(app, ui, p, account_id, repo, number, &comment.id);
+                }
             }
         }
         None => {
@@ -6991,6 +7416,96 @@ fn comment_section(
         .clicked()
     {
         app.submit_comment(account_id, repo, number);
+    }
+}
+
+fn comment_reactions_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+    comment_id: &str,
+) {
+    let key = comments_key(account_id, repo, number);
+    let reaction_key = comment_reaction_key(&key, comment_id);
+    let reactions = app
+        .repository_view
+        .comment_reactions
+        .get(&reaction_key)
+        .cloned();
+    if let Some(reactions) = reactions {
+        let busy = app.repository_view.comment_reaction_busy;
+        ui.horizontal_wrapped(|ui| {
+            for content in [
+                "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
+            ] {
+                let existing = reactions
+                    .iter()
+                    .find(|reaction| reaction.content == content);
+                let count = existing.map(|reaction| reaction.count).unwrap_or(0);
+                let reacted = existing.is_some_and(|reaction| reaction.reacted);
+                let label_text = reaction_label(content);
+                let label = if count > 0 {
+                    format!("{label_text} {count}")
+                } else {
+                    label_text.to_owned()
+                };
+                let mut button = subtle_button(
+                    p,
+                    RichText::new(label).color(if reacted { p.brand_strong } else { p.text }),
+                );
+                if reacted {
+                    button = button.fill(p.brand_soft);
+                }
+                if ui
+                    .add_enabled(!busy, button)
+                    .on_hover_text(tr_fmt!("React with {}", content))
+                    .clicked()
+                {
+                    app.toggle_comment_reaction(
+                        account_id, repo, number, comment_id, content, !reacted,
+                    );
+                }
+            }
+        });
+    } else if app
+        .repository_view
+        .comment_reactions_loading
+        .iter()
+        .any(|entry| entry == &reaction_key)
+    {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(tr("Loading reactions..."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+    } else if let Some(error) = app
+        .repository_view
+        .comment_reactions_errors
+        .get(&reaction_key)
+        .cloned()
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(tr_fmt!("Could not load reactions: {}", error))
+                    .small()
+                    .color(p.danger),
+            );
+            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                app.load_comment_reactions(account_id, repo, number, comment_id);
+            }
+        });
+    } else if ui
+        .add(subtle_button(p, tr("React")))
+        .on_hover_text(tr("Load and add reactions for this comment"))
+        .clicked()
+    {
+        app.load_comment_reactions(account_id, repo, number, comment_id);
     }
 }
 
@@ -7951,6 +8466,7 @@ fn more_items_footer(
 
 fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &PullRequest) {
     app.ensure_issue_meta(&pull.account_id, &pull.repo_full_name, pull.number);
+    app.ensure_pull_reviewers(&pull.account_id, &pull.repo_full_name, pull.number);
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             link_button(ui, p, tr("Open on forge"), &pull.html_url);
@@ -8015,6 +8531,104 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             });
         }
         item_meta_line(ui, p, &pull.assignees, pull.milestone.as_ref());
+        let reviewers_supported = app.is_demo(&pull.account_id)
+            || app
+                .registry
+                .get(&app.forge_for(&pull.account_id))
+                .is_some_and(|adapter| adapter.supports_reviewers());
+        if reviewers_supported {
+            let reviewer_key = comments_key(&pull.account_id, &pull.repo_full_name, pull.number);
+            let reviewers_loading = app
+                .repository_view
+                .pull_reviewers_loading
+                .iter()
+                .any(|entry| entry == &reviewer_key);
+            let reviewers_error = app
+                .repository_view
+                .pull_reviewers_errors
+                .get(&reviewer_key)
+                .cloned();
+            let reviewers = app
+                .repository_view
+                .pull_reviewers
+                .get(&reviewer_key)
+                .cloned()
+                .unwrap_or_default();
+            let reviewers_busy = app.repository_view.pull_reviewers_busy;
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr("Reviewers"))
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                if reviewers_loading {
+                    ui.spinner();
+                } else if let Some(error) = &reviewers_error {
+                    ui.label(
+                        RichText::new(tr_fmt!("Could not load reviewers: {}", error))
+                            .small()
+                            .color(p.danger),
+                    );
+                } else {
+                    if reviewers.is_empty() {
+                        ui.label(RichText::new(tr("None")).small().color(p.muted));
+                    }
+                    for reviewer in &reviewers {
+                        user_label(ui, p, reviewer);
+                        if ui
+                            .add_enabled(
+                                !reviewers_busy,
+                                subtle_button(p, RichText::new("×").small().color(p.danger)),
+                            )
+                            .on_hover_text(tr_fmt!("Remove reviewer {}", reviewer))
+                            .clicked()
+                        {
+                            app.update_pull_reviewers(
+                                &pull.account_id,
+                                &pull.repo_full_name,
+                                pull.number,
+                                Vec::new(),
+                                vec![reviewer.clone()],
+                            );
+                        }
+                    }
+                }
+                let label = ui.label(RichText::new(tr("Add reviewer")).small().color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.repository_view.reviewer_draft)
+                        .hint_text(tr("username"))
+                        .desired_width(140.0),
+                )
+                .labelled_by(label.id);
+                let can_add =
+                    !reviewers_busy && !app.repository_view.reviewer_draft.trim().is_empty();
+                if ui
+                    .add_enabled(can_add, subtle_button(p, tr("Request")))
+                    .clicked()
+                {
+                    let name = app
+                        .repository_view
+                        .reviewer_draft
+                        .trim()
+                        .trim_start_matches('@')
+                        .to_owned();
+                    if !name.is_empty() {
+                        app.update_pull_reviewers(
+                            &pull.account_id,
+                            &pull.repo_full_name,
+                            pull.number,
+                            vec![name],
+                            Vec::new(),
+                        );
+                    }
+                }
+                if reviewers_busy {
+                    ui.spinner();
+                }
+            });
+        }
         ui.add_space(6.0);
         action_buttons(
             app,
@@ -8066,6 +8680,32 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
         }
         if matches!(pull.state, ItemState::Open | ItemState::Draft) {
             ui.add_space(8.0);
+            let draft_supported = app.is_demo(&pull.account_id)
+                || app
+                    .registry
+                    .get(&app.forge_for(&pull.account_id))
+                    .is_some_and(|adapter| adapter.supports_draft_toggle());
+            if draft_supported {
+                let is_draft = pull.state == ItemState::Draft;
+                let label = if is_draft {
+                    tr("Mark ready for review")
+                } else {
+                    tr("Convert to draft")
+                };
+                if ui
+                    .add_enabled(!app.repository_view.action_busy, subtle_button(p, label))
+                    .on_hover_text(tr("Toggle the draft state of this pull request"))
+                    .clicked()
+                {
+                    app.set_pull_draft(
+                        &pull.account_id,
+                        &pull.repo_full_name,
+                        pull.number,
+                        !is_draft,
+                    );
+                }
+                ui.add_space(4.0);
+            }
             if app.repository_view.merge_open {
                 ui.label(
                     RichText::new(tr("Merge method"))
@@ -8525,6 +9165,29 @@ fn timeline_section(
                 )
                 .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
             }
+        });
+    }
+}
+
+fn comment_reaction_key(key: &str, comment_id: &str) -> String {
+    format!("{key}|{comment_id}")
+}
+
+fn apply_local_reaction_toggle(reactions: &mut Vec<Reaction>, content: &str, active: bool) {
+    if let Some(reaction) = reactions.iter_mut().find(|item| item.content == content) {
+        if reaction.reacted != active {
+            reaction.reacted = active;
+            reaction.count = if active {
+                reaction.count.saturating_add(1)
+            } else {
+                reaction.count.saturating_sub(1)
+            };
+        }
+    } else if active {
+        reactions.push(Reaction {
+            content: content.to_owned(),
+            count: 1,
+            reacted: true,
         });
     }
 }

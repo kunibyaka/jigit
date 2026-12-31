@@ -58,6 +58,48 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not load reactions: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить реакции: {}" $(, $args)*)
+        } else {
+            format!("Could not load reactions: {}" $(, $args)*)
+        }
+    };
+    ("Could not load reviewers: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить ревьюеров: {}" $(, $args)*)
+        } else {
+            format!("Could not load reviewers: {}" $(, $args)*)
+        }
+    };
+    ("Remove reviewer {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Убрать ревьюера {}" $(, $args)*)
+        } else {
+            format!("Remove reviewer {}" $(, $args)*)
+        }
+    };
+    ("Failed to update reviewers: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить ревьюеров: {}" $(, $args)*)
+        } else {
+            format!("Failed to update reviewers: {}" $(, $args)*)
+        }
+    };
+    ("Failed to delete comment: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось удалить комментарий: {}" $(, $args)*)
+        } else {
+            format!("Failed to delete comment: {}" $(, $args)*)
+        }
+    };
+    ("Could not update reaction: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось обновить реакцию: {}" $(, $args)*)
+        } else {
+            format!("Could not update reaction: {}" $(, $args)*)
+        }
+    };
     ("{} (current)" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("{} (текущая)" $(, $args)*)
@@ -2234,6 +2276,37 @@ fn russian(text: &str) -> Option<&'static str> {
             "Сбросить изменения файла в рабочем дереве (нельзя отменить)"
         }
         "Pull mode" => "Режим pull",
+        "Delete this comment" => "Удалить этот комментарий",
+        "Loading reactions..." => "Загрузка реакций...",
+        "Could not load reactions: {}" => "Не удалось загрузить реакции: {}",
+        "React" => "Реакция",
+        "Load and add reactions for this comment" => {
+            "Загрузить и добавить реакции к этому комментарию"
+        }
+        "Reviewers" => "Ревьюеры",
+        "Could not load reviewers: {}" => "Не удалось загрузить ревьюеров: {}",
+        "None" => "Нет",
+        "Remove reviewer {}" => "Убрать ревьюера {}",
+        "Add reviewer" => "Добавить ревьюера",
+        "username" => "имя пользователя",
+        "Request" => "Запросить",
+        "Mark ready for review" => "Снять статус черновика",
+        "Convert to draft" => "В черновик",
+        "Toggle the draft state of this pull request" => {
+            "Переключить статус черновика у этого pull request"
+        }
+        "Reviewers updated." => "Ревьюеры обновлены.",
+        "Updating reviewers..." => "Обновление ревьюеров...",
+        "Failed to update reviewers: {}" => "Не удалось обновить ревьюеров: {}",
+        "Demo: reviewers updated locally." => "Demo: ревьюеры обновлены локально.",
+        "Deleting comment..." => "Удаление комментария...",
+        "Comment deleted." => "Комментарий удалён.",
+        "Failed to delete comment: {}" => "Не удалось удалить комментарий: {}",
+        "Demo: comment deleted locally." => "Demo: комментарий удалён локально.",
+        "Could not update reaction: {}" => "Не удалось обновить реакцию: {}",
+        "Updating draft state..." => "Обновление статуса черновика...",
+        "Demo: draft state updated locally." => "Demo: статус черновика обновлён локально.",
+        "Failed to update pull request: {}" => "Не удалось обновить pull request: {}",
         _ => return None,
     })
 }

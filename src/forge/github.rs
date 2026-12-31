@@ -1525,6 +1525,108 @@ impl ForgeAdapter for GithubAdapter {
         true
     }
 
+    fn supports_reviewers(&self) -> bool {
+        true
+    }
+
+    fn supports_draft_toggle(&self) -> bool {
+        true
+    }
+
+    async fn pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        Ok(raw
+            .get("requested_reviewers")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|user| {
+                user.get("login")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
+    }
+
+    async fn update_pull_request_reviewers(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/pulls/{number}/requested_reviewers",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        if !add.is_empty() {
+            let payload = json!({ "reviewers": add });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        if !remove.is_empty() {
+            let payload = json!({ "reviewers": remove });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::DELETE, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn set_pull_request_draft(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        draft: bool,
+    ) -> Result<PullRequest, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pull_url = format!("{repo_url}/pulls/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, pull_url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let node_id = raw
+            .get("node_id")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| ForgeError::Unsupported("pull request has no node id".into()))?;
+        let query = if draft {
+            "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{id isDraft}}}"
+        } else {
+            "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}"
+        };
+        self.graphql(http, account, token, query, json!({ "id": node_id }))
+            .await?;
+        self.cache.clear();
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, pull_url.clone(), token)).await?;
+        let raw: GhPull = response.json().await?;
+        Ok(merge_pull(raw, account.id.clone(), repo_full_name))
+    }
+
     async fn issue_reactions(
         &self,
         http: &Client,
@@ -1576,7 +1678,7 @@ impl ForgeAdapter for GithubAdapter {
                         .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username))
             });
             if let Some(reaction) = mine {
-                let url = format!("{repo_url}/reactions/{}", reaction.id);
+                let url = format!("{repo_url}/issues/{number}/reactions/{}", reaction.id);
                 send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
                     .await?;
             }
@@ -2544,6 +2646,99 @@ impl ForgeAdapter for GithubAdapter {
         let raw: GhComment = response.json().await?;
         self.cache.clear();
         Ok(merge_comment(raw))
+    }
+
+    async fn delete_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!(
+            "{}/issues/comments/{comment_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn comment_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let url = format!(
+            "{}/issues/comments/{comment_id}/reactions?per_page=100",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhReaction> = response.json().await?;
+        Ok(aggregate_reactions(
+            raw.into_iter().map(|reaction| {
+                (
+                    reaction.content,
+                    reaction
+                        .user
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username)),
+                )
+            }),
+            &[],
+        ))
+    }
+
+    async fn toggle_comment_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let list_url = format!("{repo_url}/issues/comments/{comment_id}/reactions?per_page=100");
+        if active {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, list_url.clone(), token))
+                    .await?;
+            let raw: Vec<GhReaction> = response.json().await?;
+            let mine = raw.into_iter().find(|reaction| {
+                reaction.content == content
+                    && reaction
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username))
+            });
+            if let Some(reaction) = mine {
+                let url = format!(
+                    "{repo_url}/issues/comments/{comment_id}/reactions/{}",
+                    reaction.id
+                );
+                send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                    .await?;
+            }
+        } else {
+            let url = format!("{repo_url}/issues/comments/{comment_id}/reactions");
+            let payload = json!({ "content": content });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
     }
 
     async fn update_issue(

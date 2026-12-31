@@ -1594,6 +1594,40 @@ impl JigitApp {
                 Event::CommentCreated { key, result } => {
                     self.apply_comment_created(key, result);
                 }
+                Event::CommentDeleted {
+                    key,
+                    comment_id,
+                    result,
+                } => {
+                    self.apply_comment_deleted(key, comment_id, result);
+                }
+                Event::CommentReactionsLoaded {
+                    key,
+                    comment_id,
+                    result,
+                } => {
+                    self.apply_comment_reactions_loaded(key, comment_id, result);
+                }
+                Event::CommentReactionToggled {
+                    key,
+                    comment_id,
+                    content,
+                    active,
+                    result,
+                } => {
+                    self.apply_comment_reaction_toggled(key, comment_id, content, active, result);
+                }
+                Event::PullReviewersLoaded { key, result } => {
+                    self.apply_pull_reviewers_loaded(key, result);
+                }
+                Event::PullReviewersUpdated {
+                    key,
+                    add,
+                    remove,
+                    result,
+                } => {
+                    self.apply_pull_reviewers_updated(key, add, remove, result);
+                }
                 Event::LabelsLoaded { key, result } => {
                     self.apply_labels_loaded(key, result);
                 }
