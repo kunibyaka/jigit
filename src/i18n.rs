@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("current: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("текущий: {}" $(, $args)*)
+        } else {
+            format!("current: {}" $(, $args)*)
+        }
+    };
     ("Personal (@{})" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Личный (@{})" $(, $args)*)
@@ -2569,6 +2576,74 @@ fn russian(text: &str) -> Option<&'static str> {
         "Overview" => "Обзор",
         "Owner" => "Владелец",
         "Personal (@{})" => "Личный (@{})",
+        "Demo: repository settings updated locally." => {
+            "Демо: настройки репозитория обновлены локально."
+        }
+        "Saving repository settings..." => "Сохранение настроек репозитория...",
+        "Repository settings saved." => "Настройки репозитория сохранены.",
+        "Updating comment..." => "Обновление комментария...",
+        "Repository settings" => "Настройки репозитория",
+        "archived" => "архивный",
+        "Homepage" => "Домашняя страница",
+        "Open homepage" => "Открыть домашнюю страницу",
+        "Topics" => "Темы",
+        "Default branch" => "Ветка по умолчанию",
+        "Archived" => "Архивный",
+        "Save settings" => "Сохранить настройки",
+        "Preview" => "Предпросмотр",
+        "Write" => "Редактирование",
+        "Nothing to preview yet." => "Пока нечего показать.",
+        "Failed to save repository settings: {}" => {
+            "Не удалось сохранить настройки репозитория: {}"
+        }
+        "Failed to update comment: {}" => "Не удалось обновить комментарий: {}",
+        "Loading diff..." => "Загрузка diff...",
+        "Merge the selected branch into the current branch" => "Слить выбранную ветку с текущей",
+        "Rebase the current branch onto the selected branch" => {
+            "Перебазировать текущую ветку на выбранную"
+        }
+        "Abort merge" => "Прервать merge",
+        "Abort the in-progress merge" => "Прервать текущий merge",
+        "Abort rebase" => "Прервать rebase",
+        "Abort the in-progress rebase" => "Прервать текущий rebase",
+        "Continue rebase" => "Продолжить rebase",
+        "Continue the in-progress rebase after staging resolved files" => {
+            "Продолжить текущий rebase после добавления разрешённых файлов"
+        }
+        "Stage hunk" => "Добавить hunk",
+        "Stage only this hunk of the file" => "Добавить в индекс только этот hunk файла",
+        "@mention" => "@упоминание",
+        "Accent color" => "Акцентный цвет",
+        "override the theme accent across buttons, links and highlights" => {
+            "заменить акцент темы для кнопок, ссылок и выделений"
+        }
+        "Text size" => "Размер текста",
+        "Scale interface text independently of overall zoom" => {
+            "Масштабировать текст интерфейса независимо от общего масштаба"
+        }
+        "Density" => "Плотность",
+        "Sidebar background" => "Фон боковой панели",
+        "Reset to theme" => "Сбросить к теме",
+        "Use the sidebar color from the active theme" => {
+            "Использовать цвет боковой панели из активной темы"
+        }
+        "Pick a custom sidebar background color" => "Выбрать свой цвет фона боковой панели",
+        "Theme default" => "Как в теме",
+        "Teal" => "Бирюзовый",
+        "Blue" => "Синий",
+        "Violet" => "Фиолетовый",
+        "Rose" => "Розовый",
+        "Amber" => "Янтарный",
+        "Green" => "Зелёный",
+        "Compact" => "Компактная",
+        "Comfortable" => "Комфортная",
+        "Spacious" => "Просторная",
+        "New name" => "Новое имя",
+        "Transfer to owner" => "Передать владельцу",
+        "current: {}" => "текущий: {}",
+        "Leave blank to keep the current owner; enter an organization or group to transfer" => {
+            "Оставьте пустым, чтобы сохранить владельца; укажите организацию или группу для передачи"
+        }
         _ => return None,
     })
 }
