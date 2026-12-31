@@ -252,10 +252,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   (`mention_candidates`, `mention_token`/`mention_suggestions` in
   `repository.rs`), and unfinished comment/composer drafts persist in
   `UiPrefs.comment_drafts` / `UiPrefs.compose_draft`. PR detail tabs support
-  `Alt+1`/`Alt+2`/`Alt+3` (Overview / Files changed / Commits). PR check actions (refresh, logs, rerun, cancel)
-  are icon buttons; repository header actions are icon toggles (track, watch,
-  star) plus an overflow menu (fork, copy link, upstream, delete) and a red
-  confirmation trash icon. Local git starts collapsed as a one-line summary
+  `Alt+1`/`Alt+2`/`Alt+3` (Overview / Files changed / Commits). Repository
+  Issues/Pull requests tabs render a New issue / New pull request button that
+  calls `open_compose_for_repository` to prefill mode/account/repo (and base
+  branch) in the composer, where Description has Write/Preview Markdown tabs.
+  PR check actions (refresh, logs, rerun, cancel) are icon buttons; repository
+  header actions are icon toggles (track, watch, star) plus an overflow menu
+  (Fork and Copy link are always present, using an `account.web_base()/full_name`
+  fallback when repo metadata is unavailable; admin Settings/Delete are gated)
+  and a red confirmation trash icon. Local git starts collapsed as a one-line summary
   and expands on click.
 - **Commits:** commit viewer supports metadata, stats, per-file unified diffs
   with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;

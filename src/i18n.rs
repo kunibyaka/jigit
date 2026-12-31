@@ -2908,6 +2908,10 @@ fn russian(text: &str) -> Option<&'static str> {
             "Фильтровать результаты поиска по этому инстансу"
         }
         "No results for the selected instances." => "Нет результатов для выбранных инстансов.",
+        "Create a new issue in this repository" => "Создать новый issue в этом репозитории",
+        "Create a new pull request in this repository" => {
+            "Создать новый pull request в этом репозитории"
+        }
         _ => return None,
     })
 }

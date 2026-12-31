@@ -483,6 +483,29 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 }
 
 impl JigitApp {
+    pub fn open_compose_for_repository(&mut self, mode: ComposeMode, account_id: &str, repo: &str) {
+        let changed = self.compose.mode != mode
+            || self.compose.account_id != account_id
+            || self.compose.repo != repo;
+        self.compose.mode = mode;
+        self.compose.account_id = account_id.to_owned();
+        self.compose.repo = repo.to_owned();
+        if changed {
+            self.compose.title.clear();
+            self.compose.body.clear();
+            self.compose.head.clear();
+            self.compose.base.clear();
+            self.compose.preview = false;
+        }
+        if self.compose.base.trim().is_empty()
+            && let Some(repo_info) = self.find_repo(account_id, repo)
+            && !repo_info.default_branch.trim().is_empty()
+        {
+            self.compose.base = repo_info.default_branch;
+        }
+        self.set_view(super::View::Compose);
+    }
+
     pub fn submit_compose(&mut self) {
         let account_id = self.compose.account_id.clone();
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {

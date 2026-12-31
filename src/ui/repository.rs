@@ -5392,7 +5392,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let repository_link = repo
         .as_ref()
         .map(|repo| repo.html_url.clone())
-        .or_else(|| app.current_repository_url());
+        .or_else(|| app.current_repository_url())
+        .or_else(|| {
+            app.all_accounts()
+                .into_iter()
+                .find(|account| account.id == selection.account_id)
+                .map(|account| {
+                    format!(
+                        "{}/{}",
+                        account.web_base().trim_end_matches('/'),
+                        selection.full_name.trim_matches('/')
+                    )
+                })
+        });
     let tracked = app.is_tracked(&selection.account_id, &selection.full_name);
     let flags = app.repository_view.repo_flags.get(&key).copied();
     let flags_busy = app.repository_view.repo_flags_busy;
@@ -5427,18 +5439,16 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             icons::menu_button(ui, p, icons::Icon::More, tr("More actions"), |ui| {
-                if repo.is_some() {
-                    if icons::menu_item(ui, p, icons::Icon::Fork, tr("Fork")) {
-                        app.fork_repository(&key);
-                        ui.close();
-                    }
-                    if let Some(url) = &repository_link
-                        && icons::menu_item(ui, p, icons::Icon::Link, tr("Copy link"))
-                    {
-                        ui.ctx().copy_text(url.clone());
-                        app.set_status(tr_fmt!("Repository link copied: {}", url), false);
-                        ui.close();
-                    }
+                if icons::menu_item(ui, p, icons::Icon::Fork, tr("Fork")) {
+                    app.fork_repository(&key);
+                    ui.close();
+                }
+                if let Some(url) = &repository_link
+                    && icons::menu_item(ui, p, icons::Icon::Link, tr("Copy link"))
+                {
+                    ui.ctx().copy_text(url.clone());
+                    app.set_status(tr_fmt!("Repository link copied: {}", url), false);
+                    ui.close();
                 }
                 if app.current_repo_permissions().admin
                     && icons::menu_item(ui, p, icons::Icon::Settings, tr("Repository settings"))
@@ -5460,11 +5470,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     }
                 }
             });
-            if let Some(url) = repo.as_ref().map(|repo| repo.html_url.as_str()) {
-                let url = url.to_owned();
-                if icons::icon_button(ui, p, icons::Icon::External, tr("Open on forge")).clicked() {
-                    let _ = open::that(&url);
-                }
+            if let Some(url) = repository_link.clone()
+                && icons::icon_button(ui, p, icons::Icon::External, tr("Open on forge")).clicked()
+            {
+                let _ = open::that(&url);
             }
             if let Some(flags) = flags {
                 if icons::icon_toggle(
@@ -5770,6 +5779,26 @@ fn repo_tabs(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, tabs: &[(RepoPa
 }
 
 fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    if let Some(selection) = app.repository_view.selection.clone() {
+        ui.horizontal(|ui| {
+            if icons::labeled_button(
+                ui,
+                p,
+                icons::Icon::Plus,
+                tr("New issue"),
+                tr("Create a new issue in this repository"),
+            )
+            .clicked()
+            {
+                app.open_compose_for_repository(
+                    super::compose::ComposeMode::Issue,
+                    &selection.account_id,
+                    &selection.full_name,
+                );
+            }
+        });
+        ui.add_space(6.0);
+    }
     let slot = tr_fmt!("{}:issues", key);
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
         status_line(ui, p, &tr_fmt!("Could not load issues: {}", error), true);
@@ -5786,6 +5815,26 @@ fn issues_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
 }
 
 fn pulls_panel(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    if let Some(selection) = app.repository_view.selection.clone() {
+        ui.horizontal(|ui| {
+            if icons::labeled_button(
+                ui,
+                p,
+                icons::Icon::Plus,
+                tr("New pull request"),
+                tr("Create a new pull request in this repository"),
+            )
+            .clicked()
+            {
+                app.open_compose_for_repository(
+                    super::compose::ComposeMode::PullRequest,
+                    &selection.account_id,
+                    &selection.full_name,
+                );
+            }
+        });
+        ui.add_space(6.0);
+    }
     let slot = tr_fmt!("{}:pulls", key);
     if let Some(error) = app.repository_view.errors.get(&slot).cloned() {
         status_line(
