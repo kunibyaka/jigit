@@ -224,6 +224,9 @@ pub struct UiPrefs {
     /// Local clone paths linked to individual repositories.
     #[serde(default)]
     pub local_repo_links: Vec<RepoLocalLink>,
+    /// `account_id:notification_id` keys marked unread locally.
+    #[serde(default)]
+    pub locally_unread_notifications: Vec<String>,
 }
 
 impl Default for UiPrefs {
@@ -245,6 +248,7 @@ impl Default for UiPrefs {
             snoozed_notifications: Vec::new(),
             search_history: Vec::new(),
             local_repo_links: Vec::new(),
+            locally_unread_notifications: Vec::new(),
         }
     }
 }

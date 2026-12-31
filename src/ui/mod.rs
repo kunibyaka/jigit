@@ -33,6 +33,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
@@ -54,11 +55,74 @@ pub fn scale_wheel_scroll(events: &mut [egui::Event], point_factor: f32, line_ac
     }
 }
 
+#[derive(Clone, Debug)]
+enum NotificationAction {
+    Open {
+        account_id: String,
+        notification_id: String,
+        url: String,
+    },
+    MarkRead {
+        account_id: String,
+        notification_id: String,
+    },
+}
+
 /// Best-effort desktop notification using the system `notify-send` helper.
 fn notify_desktop(body: &str) {
     let _ = std::process::Command::new("notify-send")
         .args(["Jigit", body])
         .spawn();
+}
+
+/// Desktop notification with Open / Mark read actions. The blocking wait runs
+/// on a background thread and reports the chosen action over `tx`.
+fn notify_desktop_action(
+    body: String,
+    url: String,
+    account_id: String,
+    notification_id: String,
+    tx: Sender<NotificationAction>,
+) {
+    std::thread::spawn(move || {
+        let open_label = tr("Open");
+        let read_label = tr("Mark read");
+        let output = std::process::Command::new("notify-send")
+            .args([
+                "--wait",
+                "-a",
+                "Jigit",
+                "-A",
+                &format!("open={open_label}"),
+                "-A",
+                &format!("read={read_label}"),
+                "-A",
+                &format!("default={open_label}"),
+                "Jigit",
+                &body,
+            ])
+            .output();
+        let Ok(output) = output else {
+            return;
+        };
+        let choice = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        match choice.as_str() {
+            "read" => {
+                let _ = tx.send(NotificationAction::MarkRead {
+                    account_id,
+                    notification_id,
+                });
+            }
+            "open" | "default" => {
+                let _ = tx.send(NotificationAction::Open {
+                    account_id,
+                    notification_id,
+                    url,
+                });
+            }
+            _ => {}
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +279,8 @@ pub struct JigitApp {
     pub tray: crate::tray::TrayHandle,
     last_tray_unread: Option<usize>,
     quitting_via_tray: bool,
+    notification_actions_tx: Sender<NotificationAction>,
+    notification_actions_rx: Receiver<NotificationAction>,
     pub highlight_cache: highlight::HighlightCache,
     last_refresh: Instant,
 }
@@ -245,6 +311,7 @@ impl JigitApp {
             crate::tray::TrayHandle::start(move || ctx.request_repaint())
         };
         let config_local_git_path = config.ui.local_git_path.clone();
+        let (notification_actions_tx, notification_actions_rx) = mpsc::channel();
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
         let repo_sort = repos::RepoSort::from_key(&config.ui.repo_sort);
@@ -309,6 +376,8 @@ impl JigitApp {
             tray,
             last_tray_unread: None,
             quitting_via_tray: false,
+            notification_actions_tx,
+            notification_actions_rx,
             highlight_cache: highlight::HighlightCache::default(),
             last_refresh: Instant::now(),
         };
@@ -501,6 +570,15 @@ impl JigitApp {
             };
             if let Some(ws) = workspace {
                 result.extend(ws.notifications);
+            }
+        }
+        let unread_keys = &self.config.ui.locally_unread_notifications;
+        if !unread_keys.is_empty() {
+            for note in &mut result {
+                let key = notifications::thread_key(&note.account_id, &note.id);
+                if unread_keys.iter().any(|entry| entry == &key) {
+                    note.unread = true;
+                }
             }
         }
         result
@@ -1357,6 +1435,15 @@ impl JigitApp {
         {
             note.unread = false;
         }
+        let key = notifications::thread_key(account_id, notification_id);
+        let before = self.config.ui.locally_unread_notifications.len();
+        self.config
+            .ui
+            .locally_unread_notifications
+            .retain(|entry| entry != &key);
+        if self.config.ui.locally_unread_notifications.len() != before {
+            self.save_config();
+        }
         self.invalidate_combined_cache();
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
             return;
@@ -1370,7 +1457,35 @@ impl JigitApp {
         });
     }
 
+    pub fn mark_notification_unread_local(&mut self, account_id: &str, notification_id: &str) {
+        if let Some(ws) = self.workspaces.get_mut(account_id)
+            && let Some(note) = ws
+                .notifications
+                .iter_mut()
+                .find(|n| n.id == notification_id)
+        {
+            note.unread = true;
+        }
+        let key = notifications::thread_key(account_id, notification_id);
+        if !self
+            .config
+            .ui
+            .locally_unread_notifications
+            .iter()
+            .any(|entry| entry == &key)
+        {
+            self.config.ui.locally_unread_notifications.push(key);
+            self.save_config();
+        }
+        self.invalidate_combined_cache();
+        self.set_status(tr("Marked as unread (locally)."), false);
+    }
+
     pub fn mark_all_notifications_read(&mut self) {
+        if !self.config.ui.locally_unread_notifications.is_empty() {
+            self.config.ui.locally_unread_notifications.clear();
+            self.save_config();
+        }
         let accounts = self.all_accounts();
         let mut live_sent = 0usize;
         for account in accounts {
@@ -1551,13 +1666,33 @@ impl JigitApp {
                             });
                             let new_unread =
                                 ws.notifications.iter().filter(|note| note.unread).count();
+                            let latest_unread = ws
+                                .notifications
+                                .iter()
+                                .filter(|note| note.unread)
+                                .max_by_key(|note| note.updated_at)
+                                .cloned();
                             self.account_errors.remove(&account_id);
-                            self.workspaces.insert(account_id, ws);
+                            self.workspaces.insert(account_id.clone(), ws);
                             self.invalidate_combined_cache();
                             if self.config.desktop_notifications
                                 && previous_unread.is_some_and(|old| new_unread > old)
                             {
-                                notify_desktop(&tr_fmt!("{} unread notifications", new_unread));
+                                match latest_unread {
+                                    Some(note) => notify_desktop_action(
+                                        tr_fmt!("{} · {}", note.repo_full_name, note.subject_title),
+                                        note.html_url.clone(),
+                                        account_id.clone(),
+                                        note.id.clone(),
+                                        self.notification_actions_tx.clone(),
+                                    ),
+                                    None => {
+                                        notify_desktop(&tr_fmt!(
+                                            "{} unread notifications",
+                                            new_unread
+                                        ));
+                                    }
+                                }
                             }
                             match warning {
                                 Some(warning) => self.set_status(
@@ -2085,6 +2220,24 @@ impl eframe::App for JigitApp {
         for action in self.tray.take_actions() {
             self.handle_tray_action(ui.ctx(), action);
         }
+        while let Ok(action) = self.notification_actions_rx.try_recv() {
+            match action {
+                NotificationAction::Open {
+                    account_id,
+                    notification_id,
+                    url,
+                } => {
+                    self.mark_notification_read(&account_id, &notification_id);
+                    let _ = open::that(url);
+                }
+                NotificationAction::MarkRead {
+                    account_id,
+                    notification_id,
+                } => {
+                    self.mark_notification_read(&account_id, &notification_id);
+                }
+            }
+        }
         if ui.ctx().input(|input| input.viewport().close_requested())
             && !self.quitting_via_tray
             && self.config.close_to_tray
@@ -2233,6 +2386,10 @@ impl JigitApp {
             }
             TrayAction::MarkAllRead => {
                 self.mark_all_notifications_read();
+            }
+            TrayAction::OpenNotifications => {
+                show_window(ctx);
+                self.set_view(View::Notifications);
             }
             TrayAction::OpenDownloads => {
                 show_window(ctx);

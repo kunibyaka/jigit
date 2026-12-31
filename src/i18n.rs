@@ -2307,6 +2307,11 @@ fn russian(text: &str) -> Option<&'static str> {
         "Updating draft state..." => "Обновление статуса черновика...",
         "Demo: draft state updated locally." => "Demo: статус черновика обновлён локально.",
         "Failed to update pull request: {}" => "Не удалось обновить pull request: {}",
+        "j/k select · Enter open · m read · u unread · s snooze · x mute repository" => {
+            "j/k выбор · Enter открыть · m прочитано · u непрочитано · s отложить · x отключить репозиторий"
+        }
+        "Marked as unread (locally)." => "Помечено непрочитанным (локально).",
+        "Mark unread" => "Пометить непрочитанным",
         _ => return None,
     })
 }

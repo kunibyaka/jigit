@@ -13,6 +13,7 @@ pub enum TrayAction {
     Show,
     Refresh,
     MarkAllRead,
+    OpenNotifications,
     OpenDownloads,
     OpenSettings,
     Quit,
@@ -167,6 +168,15 @@ impl ksni::Tray for TrayState {
                 label: crate::i18n::tr("Show Jigit").into(),
                 icon_name: "window-new".into(),
                 activate: Box::new(|this: &mut Self, _| this.emit(TrayAction::Show)),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            StandardItem {
+                label: crate::i18n::tr("Notifications").into(),
+                icon_name: "mail-unread".into(),
+                activate: Box::new(|this: &mut Self, _| this.emit(TrayAction::OpenNotifications)),
                 ..Default::default()
             }
             .into(),

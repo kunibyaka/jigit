@@ -66,7 +66,7 @@ fn is_mention(note: &Notification) -> bool {
     note.reason.to_ascii_lowercase().contains("mention")
 }
 
-fn thread_key(account_id: &str, notification_id: &str) -> String {
+pub fn thread_key(account_id: &str, notification_id: &str) -> String {
     format!("{account_id}:{notification_id}")
 }
 
@@ -274,6 +274,7 @@ pub fn handle_keys(app: &mut JigitApp, ctx: &egui::Context) {
     let mark_read = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::M));
     let snooze_day = ctx.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::S));
     let snooze_hour = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::S));
+    let mark_unread = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::U));
     let toggle_mute = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::X));
     let Some(note) = notes.get(app.notification_ui.selected).cloned() else {
         return;
@@ -283,6 +284,9 @@ pub fn handle_keys(app: &mut JigitApp, ctx: &egui::Context) {
     }
     if mark_read {
         app.mark_notification_read(&note.account_id, &note.id);
+    }
+    if mark_unread {
+        app.mark_notification_unread_local(&note.account_id, &note.id);
     }
     if snooze_hour {
         app.snooze_notification(&note.account_id, &note.id, SNOOZE_HOUR);
@@ -409,7 +413,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(6.0);
     ui.label(
         RichText::new(tr(
-            "j/k select · Enter open · m mark read · s snooze · x mute repository",
+            "j/k select · Enter open · m read · u unread · s snooze · x mute repository",
         ))
         .small()
         .color(p.muted),
@@ -749,6 +753,10 @@ fn note_row(
                             }
                         } else if ui.button(tr("Mute this thread")).clicked() {
                             app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                        if ui.button(tr("Mark unread")).clicked() {
+                            app.mark_notification_unread_local(&note.account_id, &note.id);
                             ui.close();
                         }
                         ui.separator();
