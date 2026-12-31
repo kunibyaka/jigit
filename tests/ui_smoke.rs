@@ -441,6 +441,10 @@ fn all_views_render_with_demo_data() {
             jigit::ui::repository::RepoPageTab::Activity,
             "repository-activity.png",
         ),
+        (
+            jigit::ui::repository::RepoPageTab::LocalGit,
+            "repository-local-git.png",
+        ),
     ] {
         h.state_mut().repository_view.page_tab = tab;
         h.run();

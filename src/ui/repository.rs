@@ -119,6 +119,7 @@ pub enum RepoPageTab {
     PullRequests,
     Releases,
     Activity,
+    LocalGit,
 }
 
 impl RepoPageTab {
@@ -129,6 +130,7 @@ impl RepoPageTab {
             Self::PullRequests => tr("Pull requests"),
             Self::Releases => tr("Releases"),
             Self::Activity => tr("Commits"),
+            Self::LocalGit => tr("Local git"),
         }
     }
 }
@@ -5682,6 +5684,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 None => "Commits".to_owned(),
             },
         ),
+        (RepoPageTab::LocalGit, tr("Local git").to_owned()),
     ];
     repo_tabs(app, ui, p, &tabs);
     ui.add_space(8.0);
@@ -5692,6 +5695,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         RepoPageTab::PullRequests => pulls_panel(app, ui, p, &key),
         RepoPageTab::Releases => releases_tab(app, ui, p, &key),
         RepoPageTab::Activity => activity_tab(app, ui, p, &key),
+        RepoPageTab::LocalGit => super::local_git::show_tab(app, ui, p),
     }
 }
 
@@ -6705,7 +6709,6 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             ui.label(RichText::new(tr("No README found on this branch.")).color(p.muted));
         });
     }
-    super::local_git::show(app, ui, p);
 }
 
 fn repo_settings_form(
