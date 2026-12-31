@@ -58,6 +58,125 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Keep current (@{})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Оставить текущего (@{})" $(, $args)*)
+        } else {
+            format!("Keep current (@{})" $(, $args)*)
+        }
+    };
+    ("{} (personal)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} (личный)" $(, $args)*)
+        } else {
+            format!("{} (personal)" $(, $args)*)
+        }
+    };
+    ("Could not load owners: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить владельцев: {}" $(, $args)*)
+        } else {
+            format!("Could not load owners: {}" $(, $args)*)
+        }
+    };
+    ("{} · {} in progress" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · выполняется {}" $(, $args)*)
+        } else {
+            format!("{} · {} in progress" $(, $args)*)
+        }
+    };
+    ("{} in progress" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("выполняется {}" $(, $args)*)
+        } else {
+            format!("{} in progress" $(, $args)*)
+        }
+    };
+    ("Could not open file: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось открыть файл: {}" $(, $args)*)
+        } else {
+            format!("Could not open file: {}" $(, $args)*)
+        }
+    };
+    ("Update {} is available (current {})." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Доступно обновление {} (текущая версия {})." $(, $args)*)
+        } else {
+            format!("Update {} is available (current {})." $(, $args)*)
+        }
+    };
+    ("Current version: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Текущая версия: {}" $(, $args)*)
+        } else {
+            format!("Current version: {}" $(, $args)*)
+        }
+    };
+    ("Version {} is available (current {})." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Доступна версия {} (текущая {})." $(, $args)*)
+        } else {
+            format!("Version {} is available (current {})." $(, $args)*)
+        }
+    };
+    ("Asset: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Файл: {}" $(, $args)*)
+        } else {
+            format!("Asset: {}" $(, $args)*)
+        }
+    };
+    ("Could not open page: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось открыть страницу: {}" $(, $args)*)
+        } else {
+            format!("Could not open page: {}" $(, $args)*)
+        }
+    };
+    ("Jigit is up to date (v{})." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("У Jigit последняя версия (v{})." $(, $args)*)
+        } else {
+            format!("Jigit is up to date (v{})." $(, $args)*)
+        }
+    };
+    ("Update check failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверка обновлений не удалась: {}" $(, $args)*)
+        } else {
+            format!("Update check failed: {}" $(, $args)*)
+        }
+    };
+    ("Update {} installed; restart Jigit." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Обновление {} установлено; перезапустите Jigit." $(, $args)*)
+        } else {
+            format!("Update {} installed; restart Jigit." $(, $args)*)
+        }
+    };
+    ("Update {} installed. Restart Jigit to use it." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Обновление {} установлено. Перезапустите Jigit, чтобы использовать его." $(, $args)*)
+        } else {
+            format!("Update {} installed. Restart Jigit to use it." $(, $args)*)
+        }
+    };
+    ("Update installation failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Установка обновления не удалась: {}" $(, $args)*)
+        } else {
+            format!("Update installation failed: {}" $(, $args)*)
+        }
+    };
+    ("Could not restart Jigit: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось перезапустить Jigit: {}" $(, $args)*)
+        } else {
+            format!("Could not restart Jigit: {}" $(, $args)*)
+        }
+    };
     ("current: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("текущий: {}" $(, $args)*)
@@ -2644,6 +2763,59 @@ fn russian(text: &str) -> Option<&'static str> {
         "Leave blank to keep the current owner; enter an organization or group to transfer" => {
             "Оставьте пустым, чтобы сохранить владельца; укажите организацию или группу для передачи"
         }
+        "Continue merge" => "Продолжить merge",
+        "Continue the in-progress merge after staging resolved files" => {
+            "Продолжить текущий merge после добавления разрешённых файлов"
+        }
+        "Open conflict" => "Открыть конфликт",
+        "Open the first conflicted file in the default editor" => {
+            "Открыть первый конфликтный файл в редакторе по умолчанию"
+        }
+        "Open file in the default editor" => "Открыть файл в редакторе по умолчанию",
+        "Downloading update..." => "Загрузка обновления...",
+        "Updates" => "Обновления",
+        "check GitHub Releases for a new Linux AppImage" => {
+            "проверка новых Linux AppImage в релизах GitHub"
+        }
+        "Check for updates" => "Проверить обновления",
+        "Query GitHub Releases for the latest Jigit AppImage" => {
+            "Запросить в GitHub Releases последний AppImage Jigit"
+        }
+        "Check automatically on startup" => "Проверять автоматически при запуске",
+        "Checking..." => "Проверка...",
+        "Downloading and verifying AppImage..." => "Загрузка и проверка AppImage...",
+        "Install update" => "Установить обновление",
+        "Download the new AppImage, verify its SHA-256 and replace this file" => {
+            "Скачать новый AppImage, проверить SHA-256 и заменить этот файл"
+        }
+        "Automatic replacement is available when running the AppImage." => {
+            "Автоматическая замена доступна при запуске из AppImage."
+        }
+        "Open release page" => "Открыть страницу релиза",
+        "Release notes" => "Заметки к релизу",
+        "Restart Jigit" => "Перезапустить Jigit",
+        "Pick a personal account or organization/group to transfer the repository to" => {
+            "Выберите личный аккаунт или организацию/группу для передачи репозитория"
+        }
+        "Keep current (@{})" => "Оставить текущего (@{})",
+        "{} (personal)" => "{} (личный)",
+        "Could not load owners: {}" => "Не удалось загрузить владельцев: {}",
+        "{} · {} in progress" => "{} · выполняется {}",
+        "{} in progress" => "выполняется {}",
+        "Could not open file: {}" => "Не удалось открыть файл: {}",
+        "Update {} is available (current {})." => "Доступно обновление {} (текущая версия {}).",
+        "Current version: {}" => "Текущая версия: {}",
+        "Version {} is available (current {})." => "Доступна версия {} (текущая {}).",
+        "Asset: {}" => "Файл: {}",
+        "Could not open page: {}" => "Не удалось открыть страницу: {}",
+        "Jigit is up to date (v{})." => "У Jigit последняя версия (v{}).",
+        "Update check failed: {}" => "Проверка обновлений не удалась: {}",
+        "Update {} installed; restart Jigit." => "Обновление {} установлено; перезапустите Jigit.",
+        "Update {} installed. Restart Jigit to use it." => {
+            "Обновление {} установлено. Перезапустите Jigit, чтобы использовать его."
+        }
+        "Update installation failed: {}" => "Установка обновления не удалась: {}",
+        "Could not restart Jigit: {}" => "Не удалось перезапустить Jigit: {}",
         _ => return None,
     })
 }
