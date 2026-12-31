@@ -314,6 +314,22 @@ impl ForgeAdapter for GitlabAdapter {
         format!("Bearer {token}")
     }
 
+    async fn revoke_oauth_token(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<(), ForgeError> {
+        let url = format!("{}/oauth/revoke", account.web_base());
+        send_mutation_with_retry(|| {
+            http.post(url.clone())
+                .header(header::USER_AGENT, crate::forge::USER_AGENT)
+                .form(&[("token", token)])
+        })
+        .await?;
+        Ok(())
+    }
+
     async fn verify(
         &self,
         http: &Client,

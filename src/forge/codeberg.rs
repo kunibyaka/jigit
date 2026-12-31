@@ -176,6 +176,26 @@ impl ForgeAdapter for CodebergAdapter {
         format!("token {token}")
     }
 
+    async fn revoke_oauth_token(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<(), ForgeError> {
+        let client_id = account
+            .oauth_client_id
+            .as_deref()
+            .ok_or_else(|| ForgeError::OAuth("missing OAuth client ID".into()))?;
+        let url = format!("{}/login/oauth/revoke", account.web_base());
+        send_mutation_with_retry(|| {
+            http.post(url.clone())
+                .header(header::USER_AGENT, crate::forge::USER_AGENT)
+                .form(&[("client_id", client_id), ("token", token)])
+        })
+        .await?;
+        Ok(())
+    }
+
     async fn verify(
         &self,
         http: &Client,

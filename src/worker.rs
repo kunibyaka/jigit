@@ -38,6 +38,9 @@ pub enum Command {
         host: String,
         token: String,
     },
+    RecheckAccount {
+        account: Account,
+    },
     RefreshOAuthToken {
         account: Account,
     },
@@ -300,6 +303,7 @@ pub enum Command {
     },
     DeleteAccount {
         account_id: String,
+        account: Option<Account>,
     },
     LoadRepoFileRaw {
         account: Account,
@@ -437,6 +441,18 @@ pub enum Command {
         path: String,
         branch: String,
     },
+    LocalGitCommitPush {
+        path: String,
+        message: String,
+        remote: String,
+    },
+    LocalGitDiscardAll {
+        path: String,
+    },
+    LocalGitShowCommit {
+        path: String,
+        sha: String,
+    },
     LocalGitFetch {
         path: String,
     },
@@ -543,6 +559,10 @@ pub enum Command {
 #[derive(Debug)]
 pub enum Event {
     AccountVerified(Result<Account, String>),
+    AccountRechecked {
+        account_id: String,
+        result: Result<Account, String>,
+    },
     OAuthTokenRefreshed {
         account_id: String,
         expires_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -797,6 +817,10 @@ pub enum Event {
     LocalGitLogLoaded {
         path: String,
         result: Result<Vec<crate::git::LocalCommit>, String>,
+    },
+    LocalGitCommitDiffLoaded {
+        sha: String,
+        result: Result<String, String>,
     },
     RepoFileUpdated {
         key: String,
@@ -1243,6 +1267,24 @@ async fn handle_command(
             }
             .await;
             Event::AccountVerified(result.map_err(|e| e.to_string()))
+        }
+        Command::RecheckAccount { account } => {
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                let user = adapter.verify(http, &account.host, &token).await?;
+                let mut updated = account.clone();
+                updated.username = user.username;
+                updated.display_name = user.display_name;
+                updated.avatar_url = user.avatar_url;
+                updated.token_scopes = user.token_scopes;
+                Ok::<_, ForgeError>(updated)
+            }
+            .await;
+            Event::AccountRechecked {
+                account_id: account.id,
+                result: result.map_err(|e| e.to_string()),
+            }
         }
         Command::LoadWorkspace { account } => {
             let result = async {
@@ -2551,6 +2593,41 @@ async fn handle_command(
                 info,
             }
         }
+        Command::LocalGitCommitPush {
+            path,
+            message,
+            remote,
+        } => {
+            let result = crate::git::commit_and_push(&path, &message, &remote).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitDiscardAll { path } => {
+            let result = crate::git::discard_all(&path).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitShowCommit { path, sha } => {
+            let result = crate::git::show_commit(&path, &sha).await;
+            Event::LocalGitCommitDiffLoaded {
+                sha,
+                result: result.map_err(|err| err.to_string()),
+            }
+        }
         Command::LocalGitFetch { path } => {
             let result = crate::git::fetch(&path).await;
             let info = if result.is_ok() {
@@ -3332,7 +3409,17 @@ async fn handle_command(
             .await;
             Event::ReleaseMutated { key, result }
         }
-        Command::DeleteAccount { account_id } => {
+        Command::DeleteAccount {
+            account_id,
+            account,
+        } => {
+            if let Some(account) = account
+                && account.oauth_client_id.is_some()
+                && let Ok(token) = token_for(tokens, &account.id).await
+                && let Ok(adapter) = registry.adapter_for(&account.forge)
+            {
+                let _ = adapter.revoke_oauth_token(http, &account, &token).await;
+            }
             let tokens = tokens.clone();
             let id = account_id.clone();
             let cache_id = account_id.clone();

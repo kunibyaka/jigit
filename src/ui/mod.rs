@@ -1418,6 +1418,12 @@ impl JigitApp {
     }
 
     pub fn remove_account(&mut self, account_id: &str) {
+        let account = self
+            .config
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .cloned();
         self.config.accounts.retain(|a| a.id != account_id);
         self.config
             .ui
@@ -1448,6 +1454,7 @@ impl JigitApp {
         self.save_config();
         self.worker.send(Command::DeleteAccount {
             account_id: account_id.to_owned(),
+            account,
         });
         self.set_status(tr("Removing account..."), false);
     }
@@ -1669,6 +1676,35 @@ impl JigitApp {
                         );
                     }
                     self.account_form.oauth_url = Some(url);
+                }
+                Event::AccountRechecked { account_id, result } => {
+                    self.account_form.checking.retain(|id| id != &account_id);
+                    match result {
+                        Ok(updated) => {
+                            if let Some(slot) = self
+                                .config
+                                .accounts
+                                .iter_mut()
+                                .find(|account| account.id == account_id)
+                            {
+                                *slot = updated.clone();
+                            }
+                            self.account_form.check_errors.remove(&account_id);
+                            self.save_config();
+                            self.invalidate_combined_cache();
+                            self.ensure_avatar(updated.avatar_url.as_deref());
+                            self.set_status(
+                                tr_fmt!("Token is valid for @{}", updated.username),
+                                false,
+                            );
+                        }
+                        Err(err) => {
+                            self.account_form
+                                .check_errors
+                                .insert(account_id, err.clone());
+                            self.set_status(tr_fmt!("Token check failed: {}", err), true);
+                        }
+                    }
                 }
                 Event::WorkspaceCacheLoaded {
                     account_id,
@@ -2027,6 +2063,9 @@ impl JigitApp {
                 }
                 Event::LocalGitLogLoaded { path, result } => {
                     self.apply_local_git_log(path, result);
+                }
+                Event::LocalGitCommitDiffLoaded { sha, result } => {
+                    self.apply_local_git_commit_diff(sha, result);
                 }
                 Event::RepoFileUpdated { key, path, result } => {
                     self.apply_repo_file_updated(key, path, result);
@@ -2550,11 +2589,11 @@ impl JigitApp {
         let active = accounts
             .iter()
             .find(|account| Some(account.id.as_str()) == active_account.as_deref());
-        let expanded = self.config.ui.sidebar_expanded;
-        let width = if expanded { 212.0 } else { 64.0 };
+        let width = self.config.ui.sidebar_width.clamp(56.0, 280.0);
+        let expanded = width >= 140.0;
         let margin = if expanded { 12 } else { 8 };
 
-        egui::Panel::left("jigit_sidebar")
+        let panel = egui::Panel::left("jigit_sidebar")
             .resizable(false)
             .exact_size(width)
             .frame(
@@ -2681,7 +2720,7 @@ impl JigitApp {
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    let expanded_now = self.config.ui.sidebar_expanded;
+                    let expanded_now = self.config.ui.sidebar_width >= 140.0;
                     nav_item_with_icon(
                         ui,
                         p,
@@ -2699,7 +2738,7 @@ impl JigitApp {
                         None,
                         expanded_now,
                         || {
-                            self.config.ui.sidebar_expanded = !self.config.ui.sidebar_expanded;
+                            self.config.ui.sidebar_width = if expanded_now { 64.0 } else { 212.0 };
                             self.persist_ui_prefs();
                         },
                     );
@@ -2740,6 +2779,41 @@ impl JigitApp {
                     );
                 });
             });
+        let rect = panel.response.rect;
+        let resize_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.right() - 3.0, rect.top()),
+            egui::pos2(rect.right() + 3.0, rect.bottom()),
+        );
+        let resize = ui.interact(
+            resize_rect,
+            ui.scope_id().with("sidebar_resize_handle"),
+            egui::Sense::drag(),
+        );
+        if resize.hovered() || resize.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                ui.scope_id().with("sidebar_resize_line"),
+            ));
+            painter.line_segment(
+                [
+                    egui::pos2(rect.right(), rect.top()),
+                    egui::pos2(rect.right(), rect.bottom()),
+                ],
+                egui::Stroke::new(2.0, p.brand),
+            );
+        }
+        if resize.dragged()
+            && let Some(pointer) = ui.ctx().pointer_interact_pos()
+        {
+            let new_width = (pointer.x + 4.0).clamp(56.0, 280.0);
+            if (new_width - self.config.ui.sidebar_width).abs() > 0.5 {
+                self.config.ui.sidebar_width = new_width;
+            }
+        }
+        if resize.drag_stopped() {
+            self.persist_ui_prefs();
+        }
     }
 
     fn render_main(&mut self, ui: &mut egui::Ui, p: &Palette) {

@@ -36,6 +36,9 @@ pub struct LocalGitState {
     pub diff: Option<(String, String)>,
     pub diff_loading: bool,
     pub confirm_discard: Option<String>,
+    pub confirm_discard_all: bool,
+    pub selected_commit: Option<(String, String)>,
+    pub commit_diff_loading: bool,
     context_key: Option<String>,
     context_account: Option<String>,
     context_repo: Option<String>,
@@ -155,6 +158,17 @@ impl JigitApp {
         }
     }
 
+    pub fn apply_local_git_commit_diff(&mut self, sha: String, result: Result<String, String>) {
+        self.local_git.commit_diff_loading = false;
+        match result {
+            Ok(text) => {
+                let short: String = sha.chars().take(7).collect();
+                self.local_git.selected_commit = Some((short, text));
+            }
+            Err(err) => self.local_git.result = Some(Err(err)),
+        }
+    }
+
     fn remember_local_repo_link(&mut self) {
         let (Some(account_id), Some(full_name)) = (
             self.local_git.context_account.clone(),
@@ -225,6 +239,7 @@ impl JigitApp {
         self.local_git.busy = true;
         self.local_git.result = None;
         self.local_git.confirm_discard = None;
+        self.local_git.confirm_discard_all = false;
         self.local_git.confirm_delete_branch = None;
         self.config.ui.local_git_path = path.clone();
         self.remember_local_repo_link();
@@ -285,6 +300,8 @@ impl JigitApp {
             self.local_git.branches.clear();
             self.local_git.diff = None;
             self.local_git.confirm_discard = None;
+            self.local_git.confirm_discard_all = false;
+            self.local_git.selected_commit = None;
             self.save_config();
             self.local_git_command(|path| Command::LocalGitInspect {
                 path: path.to_owned(),
@@ -581,11 +598,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .desired_width(320.0),
             )
             .labelled_by(label.id);
+            let can_commit = !app.local_git.busy && !app.local_git.commit_message.trim().is_empty();
             if ui
-                .add_enabled(
-                    !app.local_git.busy && !app.local_git.commit_message.trim().is_empty(),
-                    primary_button(p, tr("Commit")),
-                )
+                .add_enabled(can_commit, primary_button(p, tr("Commit")))
                 .on_hover_text(tr("Stage all changes and commit"))
                 .clicked()
             {
@@ -594,6 +609,26 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 app.local_git_command(|path| Command::LocalGitCommit {
                     path: path.to_owned(),
                     message: message.clone(),
+                });
+            }
+            let can_push = can_commit && !app.local_git.remote.trim().is_empty();
+            if can_push
+                && icons::labeled_button(
+                    ui,
+                    p,
+                    icons::Icon::Upload,
+                    tr("Commit & push"),
+                    tr("Stage all changes, commit and push to the selected remote"),
+                )
+                .clicked()
+            {
+                let message = app.local_git.commit_message.trim().to_owned();
+                app.local_git.commit_message.clear();
+                let remote = app.local_git.remote.trim().to_owned();
+                app.local_git_command(|path| Command::LocalGitCommitPush {
+                    path: path.to_owned(),
+                    message: message.clone(),
+                    remote: remote.clone(),
                 });
             }
         });
@@ -729,6 +764,44 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     path: path.to_owned(),
                     file: None,
                 });
+            }
+            if app.local_git.changes.is_empty() {
+            } else if app.local_git.confirm_discard_all {
+                if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel")).clicked() {
+                    app.local_git.confirm_discard_all = false;
+                }
+                if ui
+                    .add_enabled_ui(!app.local_git.busy, |ui| {
+                        icons::icon_button_colored(
+                            ui,
+                            p,
+                            icons::Icon::Trash,
+                            tr("Confirm discard all"),
+                            p.danger,
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
+                    app.local_git.confirm_discard_all = false;
+                    app.local_git_command(|path| Command::LocalGitDiscardAll {
+                        path: path.to_owned(),
+                    });
+                }
+            } else if ui
+                .add_enabled_ui(!app.local_git.busy, |ui| {
+                    icons::icon_button_colored(
+                        ui,
+                        p,
+                        icons::Icon::Trash,
+                        tr("Discard all changes"),
+                        p.danger,
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                app.local_git.confirm_discard_all = true;
             }
         });
         let changes = app.local_git.changes.clone();
@@ -900,7 +973,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         .small()
                         .color(p.brand_strong),
                 );
-                ui.label(RichText::new(&commit.summary).small().color(p.text));
+                if super::widgets::clickable_name(ui, p, &commit.summary, false)
+                    .on_hover_text(tr("Show local commit diff"))
+                    .clicked()
+                {
+                    let path = app.local_git.path.trim().to_owned();
+                    if !path.is_empty() {
+                        app.local_git.commit_diff_loading = true;
+                        app.worker.send(Command::LocalGitShowCommit {
+                            path,
+                            sha: commit.sha.clone(),
+                        });
+                    }
+                }
                 ui.label(
                     RichText::new(tr_fmt!("by {}", commit.author))
                         .small()
@@ -913,7 +998,44 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .color(p.muted),
                     );
                 }
+                if app.local_git.commit_diff_loading {
+                    ui.spinner();
+                }
             });
+        }
+        if let Some((sha, text)) = app.local_git.selected_commit.clone() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tr_fmt!("Local commit {}", sha))
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                if icons::icon_button(ui, p, icons::Icon::Close, tr("Close")).clicked() {
+                    app.local_git.selected_commit = None;
+                }
+            });
+            egui::Frame::default()
+                .fill(p.field_bg)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width());
+                    egui::ScrollArea::both()
+                        .id_salt("local_git_commit_diff")
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).monospace().small().color(p.text),
+                                )
+                                .selectable(true),
+                            );
+                        });
+                });
         }
     });
 }

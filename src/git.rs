@@ -441,6 +441,61 @@ pub async fn commit(path: &str, message: &str) -> Result<String, GitError> {
         .to_owned())
 }
 
+/// Stage all changes, create a commit and push it to `remote`.
+pub async fn commit_and_push(path: &str, message: &str, remote: &str) -> Result<String, GitError> {
+    let committed = commit(path, message).await?;
+    push(path, remote).await?;
+    Ok(committed)
+}
+
+/// Discard all tracked and untracked local changes (`git restore` + `git clean -fd`).
+pub async fn discard_all(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    run_git(
+        path,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            ".",
+        ],
+    )
+    .await?;
+    run_git(path, &["clean", "-fd"]).await?;
+    Ok("Discarded all local changes.".to_owned())
+}
+
+/// Human-readable `git show` output for a local commit (truncated for display).
+pub async fn show_commit(path: &str, sha: &str) -> Result<String, GitError> {
+    let sha = sha.trim();
+    if sha.is_empty() || sha.chars().any(|ch| ch.is_whitespace()) {
+        return Err(GitError::new("invalid commit hash"));
+    }
+    probe(path).await?;
+    let output = run_git(
+        path,
+        &[
+            "show",
+            "--stat",
+            "--patch",
+            "--format=fuller",
+            "--no-color",
+            sha,
+        ],
+    )
+    .await?;
+    const MAX_LEN: usize = 60_000;
+    if output.len() > MAX_LEN {
+        let mut truncated = output.chars().take(MAX_LEN).collect::<String>();
+        truncated.push_str("\n… diff truncated");
+        Ok(truncated)
+    } else {
+        Ok(output)
+    }
+}
+
 /// Push the current branch to `remote`.
 pub async fn push(path: &str, remote: &str) -> Result<String, GitError> {
     let branch = push_branch(path, remote, None).await?;

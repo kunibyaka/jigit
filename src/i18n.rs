@@ -58,6 +58,55 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Copied {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Скопировано {}" $(, $args)*)
+        } else {
+            format!("Copied {}" $(, $args)*)
+        }
+    };
+    ("Local commit {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Локальный коммит {}" $(, $args)*)
+        } else {
+            format!("Local commit {}" $(, $args)*)
+        }
+    };
+    ("Token check failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверка токена не удалась: {}" $(, $args)*)
+        } else {
+            format!("Token check failed: {}" $(, $args)*)
+        }
+    };
+    ("Token is valid for @{}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Токен действителен для @{}" $(, $args)*)
+        } else {
+            format!("Token is valid for @{}" $(, $args)*)
+        }
+    };
+    ("commented {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("прокомментировал {}" $(, $args)*)
+        } else {
+            format!("commented {}" $(, $args)*)
+        }
+    };
+    ("opened {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("открыт {}" $(, $args)*)
+        } else {
+            format!("opened {}" $(, $args)*)
+        }
+    };
+    ("· {} comments" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("· комментариев: {}" $(, $args)*)
+        } else {
+            format!("· {} comments" $(, $args)*)
+        }
+    };
     ("Could not load file commits: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось загрузить коммиты файлов: {}" $(, $args)*)
@@ -2469,6 +2518,42 @@ fn russian(text: &str) -> Option<&'static str> {
         "Could not load file commits: {}" => "Не удалось загрузить коммиты файлов: {}",
         "Fork of" => "Форк от",
         "Open upstream on forge" => "Открыть upstream на forge",
+        "Actions" => "Действия",
+        "Add account" => "Добавить аккаунт",
+        "Author" => "Автор",
+        "Change issue state" => "Изменить состояние issue",
+        "Check token and refresh scopes" => "Проверить токен и обновить scopes",
+        "Checking token..." => "Проверка токена...",
+        "Commit & push" => "Commit и push",
+        "Confirm discard all" => "Подтвердить сброс всего",
+        "Connect another forge account" => "Подключить ещё один аккаунт forge",
+        "Copy reference" => "Скопировать ссылку",
+        "Discard all changes" => "Сбросить все изменения",
+        "Edit assignees" => "Изменить исполнителей",
+        "Edit labels" => "Изменить метки",
+        "Edit milestone" => "Изменить веху",
+        "Edit title and description" => "Изменить заголовок и описание",
+        "Manage accounts" => "Управление аккаунтами",
+        "No milestone" => "Без вехи",
+        "Participants" => "Участники",
+        "Reference" => "Ссылка",
+        "Refresh account" => "Обновить аккаунт",
+        "Remove account" => "Удалить аккаунт",
+        "Show local commit diff" => "Показать локальный diff коммита",
+        "Stage all changes, commit and push to the selected remote" => {
+            "Добавить все изменения, закоммитить и отправить в выбранный remote"
+        }
+        "Toggle notifications for this issue" => "Переключить уведомления по этому issue",
+        "by" => "от",
+        "Copied {}" => "Скопировано {}",
+        "Local commit {}" => "Локальный коммит {}",
+        "Token check failed: {}" => "Проверка токена не удалась: {}",
+        "Token is valid for @{}" => "Токен действителен для @{}",
+        "commented {}" => "прокомментировал {}",
+        "opened {}" => "открыт {}",
+        "· {} comments" => "· комментариев: {}",
+        "Issue" => "Issue",
+        "Pull request" => "Pull request",
         _ => return None,
     })
 }

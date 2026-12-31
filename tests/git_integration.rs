@@ -279,5 +279,27 @@ async fn branches_fetch_pull_and_discard_workflow() {
         .unwrap();
     assert!(!other.join("extra.txt").exists());
 
+    std::fs::write(other.join("local.txt"), "local\n").unwrap();
+    jigit::git::commit_and_push(&other_path, "push from test", "origin")
+        .await
+        .unwrap();
+    let shown = jigit::git::show_commit(&other_path, "HEAD").await.unwrap();
+    assert!(shown.contains("push from test"));
+    assert!(shown.contains("local.txt"));
+    jigit::git::fetch(&work_path).await.unwrap();
+    let commits = jigit::git::log(&other_path, 5).await.unwrap();
+    assert_eq!(commits[0].summary, "push from test");
+
+    std::fs::write(other.join("README.md"), "dirty\n").unwrap();
+    std::fs::write(other.join("untracked.tmp"), "tmp\n").unwrap();
+    jigit::git::discard_all(&other_path).await.unwrap();
+    assert!(
+        jigit::git::changed_files(&other_path)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!other.join("untracked.tmp").exists());
+
     let _ = std::fs::remove_dir_all(&root);
 }

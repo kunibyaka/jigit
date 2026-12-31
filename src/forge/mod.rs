@@ -456,6 +456,18 @@ pub trait ForgeAdapter: Send + Sync {
         notification_id: &str,
     ) -> Result<(), ForgeError>;
 
+    /// Best-effort revocation of an OAuth access token when an account is removed.
+    async fn revoke_oauth_token(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "OAuth token revocation is not supported by this forge".into(),
+        ))
+    }
+
     /// Mark every unread notification for the account as read. Forges with a
     /// bulk endpoint use one request; others fall back to per-thread updates.
     async fn mark_all_notifications_read(
