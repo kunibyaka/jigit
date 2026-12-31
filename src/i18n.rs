@@ -2405,6 +2405,8 @@ fn russian(text: &str) -> Option<&'static str> {
             "Проверки для #{} завершены: {} успешно, {} с ошибкой."
         }
         "Checks passed for #{}: {} passed." => "Проверки для #{} пройдены: {} успешно.",
+        "Focus search (Ctrl+F)" => "Фокус на поиск (Ctrl+F)",
+        "Refresh all connected accounts (Ctrl+R or F5)" => "Обновить все аккаунты (Ctrl+R или F5)",
         _ => return None,
     })
 }

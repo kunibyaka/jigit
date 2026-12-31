@@ -2539,134 +2539,153 @@ impl JigitApp {
         for account in &accounts {
             self.ensure_avatar(account.avatar_url.as_deref());
         }
+        let active = accounts
+            .iter()
+            .find(|account| Some(account.id.as_str()) == active_account.as_deref());
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
-            .exact_size(236.0)
+            .exact_size(208.0)
             .frame(
                 egui::Frame::default()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(12, 18)),
+                    .inner_margin(egui::Margin::symmetric(10, 12)),
             )
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(tr("WORKSPACE"))
-                        .small()
-                        .strong()
-                        .color(p.sidebar_muted),
-                );
+                let switcher_text = active
+                    .map(|account| account.label())
+                    .unwrap_or_else(|| tr("All accounts").to_owned());
+                let texture = active
+                    .map(|account| self.avatar_texture(account.avatar_url.as_deref()))
+                    .unwrap_or(None);
+                let role_status = active
+                    .filter(|account| self.loading.contains(&account.id))
+                    .map(|_| p.gold)
+                    .or_else(|| {
+                        active
+                            .filter(|account| self.account_errors.contains_key(&account.id))
+                            .map(|_| p.danger)
+                    });
+                let switcher =
+                    account_switcher(ui, p, &switcher_text, active, texture.as_ref(), role_status);
+                egui::Popup::menu(&switcher).show(|ui| {
+                    ui.set_min_width(230.0);
+                    icons::menu_heading(ui, p, tr("Accounts"));
+                    if icons::menu_item(ui, p, icons::Icon::User, tr("All accounts")) {
+                        self.set_active_account(None);
+                        ui.close();
+                    }
+                    for account in accounts.iter().rev() {
+                        let selected = active_account.as_deref() == Some(account.id.as_str());
+                        let mut label = account.label().to_owned();
+                        if selected {
+                            label.push_str(" ✓");
+                        }
+                        if icons::menu_item_with_hint(
+                            ui,
+                            p,
+                            icons::Icon::User,
+                            &label,
+                            &account.host,
+                        ) {
+                            self.set_active_account(Some(account.id.clone()));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if icons::menu_item(ui, p, icons::Icon::User, tr("Manage accounts")) {
+                        self.set_view(View::Accounts);
+                        ui.close();
+                    }
+                    if icons::menu_item(ui, p, icons::Icon::Settings, tr("Settings")) {
+                        self.set_view(View::Settings);
+                        ui.close();
+                    }
+                    if icons::menu_item(ui, p, icons::Icon::Keyboard, tr("Keyboard shortcuts")) {
+                        self.show_shortcuts = true;
+                        ui.close();
+                    }
+                });
+                ui.add_space(6.0);
+                ui.separator();
                 ui.add_space(4.0);
 
-                nav_item(
+                nav_item_with_icon(
                     ui,
                     p,
+                    icons::Icon::Dashboard,
                     "Dashboard",
                     self.view == View::Dashboard,
                     None,
                     || self.set_view(View::Dashboard),
                 );
-                nav_item(
+                nav_item_with_icon(
                     ui,
                     p,
+                    icons::Icon::Repository,
                     "Repositories",
                     matches!(self.view, View::Repositories | View::Repository),
                     None,
                     || self.set_view(View::Repositories),
                 );
-                nav_item(ui, p, "Issues", self.view == View::Issues, None, || {
-                    self.set_view(View::Issues);
-                });
-                nav_item(
+                nav_item_with_icon(
                     ui,
                     p,
+                    icons::Icon::Issues,
+                    "Issues",
+                    self.view == View::Issues,
+                    None,
+                    || self.set_view(View::Issues),
+                );
+                nav_item_with_icon(
+                    ui,
+                    p,
+                    icons::Icon::PullRequest,
                     "Pull requests",
                     self.view == View::PullRequests,
                     None,
                     || self.set_view(View::PullRequests),
                 );
-                nav_item(
+                nav_item_with_icon(
                     ui,
                     p,
+                    icons::Icon::Bell,
                     "Notifications",
                     self.view == View::Notifications,
                     (unread > 0).then(|| unread.to_string()),
                     || self.set_view(View::Notifications),
                 );
-                nav_item(
-                    ui,
-                    p,
-                    "Last updates",
-                    self.view == View::LastUpdates,
-                    None,
-                    || self.set_view(View::LastUpdates),
-                );
-                let active_downloads = self
-                    .downloads
-                    .iter()
-                    .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
-                    .count();
-                nav_item(
-                    ui,
-                    p,
-                    "Downloads",
-                    self.view == View::Downloads,
-                    (active_downloads > 0).then(|| active_downloads.to_string()),
-                    || self.set_view(View::Downloads),
-                );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(concat!("jigit ", env!("CARGO_PKG_VERSION")))
                             .small()
                             .color(p.sidebar_muted),
                     );
-                    nav_item(ui, p, "Settings", self.view == View::Settings, None, || {
-                        self.set_view(View::Settings)
-                    });
-                    nav_item(
+                    let active_downloads = self
+                        .downloads
+                        .iter()
+                        .filter(|entry| matches!(entry.status, DownloadStatus::Downloading { .. }))
+                        .count();
+                    nav_item_with_icon(
                         ui,
                         p,
-                        "Manage accounts",
-                        self.view == View::Accounts,
-                        None,
-                        || self.set_view(View::Accounts),
+                        icons::Icon::Download,
+                        "Downloads",
+                        self.view == View::Downloads,
+                        (active_downloads > 0).then(|| active_downloads.to_string()),
+                        || self.set_view(View::Downloads),
                     );
-                    ui.add_space(8.0);
-                    nav_item(
+                    nav_item_with_icon(
                         ui,
                         p,
-                        "All accounts",
-                        active_account.is_none(),
+                        icons::Icon::History,
+                        "Last updates",
+                        self.view == View::LastUpdates,
                         None,
-                        || {
-                            self.set_active_account(None);
-                        },
+                        || self.set_view(View::LastUpdates),
                     );
-                    for account in accounts.iter().rev() {
-                        let selected = active_account.as_deref() == Some(account.id.as_str());
-                        let dot = if self.account_errors.contains_key(&account.id) {
-                            p.danger
-                        } else if self.workspaces.contains_key(&account.id) {
-                            p.success
-                        } else if self.loading.contains(&account.id) {
-                            p.gold
-                        } else {
-                            p.danger
-                        };
-                        let texture = self.avatar_texture(account.avatar_url.as_deref());
-                        if account_row(ui, p, account, selected, dot, texture.as_ref()) {
-                            self.set_active_account(Some(account.id.clone()));
-                        }
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(tr("ACCOUNTS"))
-                            .small()
-                            .strong()
-                            .color(p.sidebar_muted),
-                    );
-                    ui.add_space(6.0);
                 });
             });
     }
@@ -2678,11 +2697,9 @@ impl JigitApp {
                 // Top bar.
                 egui::Frame::default()
                     .fill(p.panel)
-                    .inner_margin(egui::Margin::symmetric(24, 12))
+                    .inner_margin(egui::Margin::symmetric(20, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(tr("jigit")).small().color(p.muted));
-                            ui.label(RichText::new(tr("/")).small().color(p.border));
                             ui.label(
                                 RichText::new(self.view.label())
                                     .size(16.0)
@@ -2693,28 +2710,11 @@ impl JigitApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add(theme::primary_button(p, tr("New")))
-                                        .on_hover_text(tr("Create an issue or pull request"))
-                                        .clicked()
-                                    {
-                                        self.compose.mode = compose::ComposeMode::Issue;
-                                        self.set_view(View::Compose);
-                                    }
-                                    if ui
-                                        .add(theme::subtle_button(p, tr("Refresh")))
-                                        .on_hover_text(
-                                            "Refresh all connected accounts (Ctrl+R or F5)",
-                                        )
-                                        .clicked()
-                                    {
-                                        self.refresh_all();
-                                    }
                                     let search = ui
                                         .add(
                                             egui::TextEdit::singleline(&mut self.search)
                                                 .hint_text(tr("Search…"))
-                                                .desired_width(220.0),
+                                                .desired_width(240.0),
                                         )
                                         .accessible_name("Search repositories and notifications")
                                         .on_hover_text(
@@ -2754,6 +2754,55 @@ impl JigitApp {
                                     if search.lost_focus() {
                                         self.persist_ui_prefs();
                                     }
+                                    if icons::icon_button(
+                                        ui,
+                                        p,
+                                        icons::Icon::Search,
+                                        tr("Focus search (Ctrl+F)"),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.focus_search = true;
+                                    }
+                                    if icons::icon_button(
+                                        ui,
+                                        p,
+                                        icons::Icon::Refresh,
+                                        "Refresh all connected accounts (Ctrl+R or F5)",
+                                    )
+                                    .clicked()
+                                    {
+                                        self.refresh_all();
+                                    }
+                                    icons::menu_button(
+                                        ui,
+                                        p,
+                                        icons::Icon::Plus,
+                                        tr("Create"),
+                                        |ui| {
+                                            if icons::menu_item(
+                                                ui,
+                                                p,
+                                                icons::Icon::Issues,
+                                                tr("New issue"),
+                                            ) {
+                                                self.compose.mode = compose::ComposeMode::Issue;
+                                                self.set_view(View::Compose);
+                                                ui.close();
+                                            }
+                                            if icons::menu_item(
+                                                ui,
+                                                p,
+                                                icons::Icon::PullRequest,
+                                                tr("New pull request"),
+                                            ) {
+                                                self.compose.mode =
+                                                    compose::ComposeMode::PullRequest;
+                                                self.set_view(View::Compose);
+                                                ui.close();
+                                            }
+                                        },
+                                    );
                                     if !self.loading.is_empty() {
                                         ui.spinner();
                                     }
@@ -2837,107 +2886,136 @@ pub(crate) fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Co
     )
 }
 
-fn account_row(
+fn account_switcher(
     ui: &mut egui::Ui,
     p: &Palette,
-    account: &Account,
-    selected: bool,
-    status: egui::Color32,
+    label: &str,
+    account: Option<&Account>,
     texture: Option<&egui::TextureHandle>,
-) -> bool {
+    status: Option<egui::Color32>,
+) -> egui::Response {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
-    let hover_t = ui.ctx().animate_bool_with_time(
-        ui.make_persistent_id(("account_hover", &account.id)),
-        response.hovered() && !selected,
-        0.14,
-    );
-    let fill = if selected {
-        p.brand
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+    let fill = if response.hovered() {
+        p.sidebar_hover
     } else {
-        lerp_color(p.sidebar, p.sidebar_hover, hover_t)
+        p.sidebar
     };
     ui.painter().rect_filled(rect, 10.0, fill);
     let avatar_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 8.0, rect.center().y - 13.0),
-        egui::vec2(26.0, 26.0),
+        egui::pos2(rect.left() + 6.0, rect.center().y - 14.0),
+        egui::vec2(28.0, 28.0),
     );
-    avatars::paint_avatar(
-        ui,
-        avatar_rect,
-        p,
-        &account.initials(),
-        &account.forge,
-        texture,
-        7.0,
-        10.0,
-    );
-    let text_x = avatar_rect.right() + 8.0;
-    let name_color = if selected { p.on_brand } else { p.sidebar_text };
-    let sub_color = if selected {
-        p.on_brand
+    if let Some(account) = account {
+        avatars::paint_avatar(
+            ui,
+            avatar_rect,
+            p,
+            &account.initials(),
+            &account.forge,
+            texture,
+            8.0,
+            11.0,
+        );
     } else {
-        p.sidebar_muted
-    };
+        icons::paint(
+            ui.painter(),
+            avatar_rect.shrink(4.0),
+            icons::Icon::User,
+            p.sidebar_muted,
+        );
+    }
     let painter = ui.painter();
-    painter.text(
-        egui::pos2(text_x, rect.center().y - 8.0),
-        egui::Align2::LEFT_CENTER,
-        account.label(),
+    let text = fit_line(
+        painter,
+        label,
         egui::FontId::proportional(13.0),
-        name_color,
+        p.sidebar_text,
+        (rect.width() - 64.0).max(40.0),
     );
     painter.text(
-        egui::pos2(text_x, rect.center().y + 7.0),
+        egui::pos2(avatar_rect.right() + 8.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        tr_fmt!("@{} · {}", account.username, account.host),
-        egui::FontId::proportional(10.0),
-        sub_color,
+        text,
+        egui::FontId::proportional(13.0),
+        p.sidebar_text,
     );
-    let pulsing = status == p.gold;
-    let radius = if pulsing {
-        let time = ui.input(|input| input.time) as f32;
-        ui.ctx().request_repaint();
-        4.2 + 1.3 * ((time * 4.0).sin() * 0.5 + 0.5)
-    } else {
-        4.5
-    };
-    let painter = ui.painter();
-    painter.circle_filled(
-        egui::pos2(rect.right() - 14.0, rect.center().y),
-        radius,
-        status,
+    let chevron_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 15.0, rect.center().y),
+        egui::vec2(13.0, 13.0),
     );
+    icons::paint(
+        ui.painter(),
+        chevron_rect,
+        icons::Icon::ChevronDown,
+        p.sidebar_muted,
+    );
+    if let Some(color) = status {
+        ui.painter()
+            .circle_filled(egui::pos2(rect.right() - 30.0, rect.center().y), 4.0, color);
+    }
     let response = response
-        .on_hover_text(tr_fmt!(
-            "{} · @{} on {}",
-            account.label(),
-            account.username,
-            account.host
-        ))
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.clicked()
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tr("Switch account"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
 }
 
-fn nav_item(
+fn fit_line(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_width: f32,
+) -> String {
+    if painter
+        .layout_no_wrap(text.to_owned(), font.clone(), color)
+        .size()
+        .x
+        <= max_width
+    {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut low = 0usize;
+    let mut high = chars.len();
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        if painter
+            .layout_no_wrap(candidate, font.clone(), color)
+            .size()
+            .x
+            <= max_width
+        {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let mut result: String = chars[..low].iter().collect();
+    result.push('…');
+    result
+}
+
+fn nav_item_with_icon(
     ui: &mut egui::Ui,
     p: &Palette,
+    icon: icons::Icon,
     label: &str,
     selected: bool,
     badge: Option<String>,
     on_click: impl FnOnce(),
 ) {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-    let hover_t = ui.ctx().animate_bool_with_time(
-        ui.make_persistent_id(("nav_hover", label)),
-        response.hovered() && !selected,
-        0.14,
-    );
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let fill = if selected {
         p.brand_soft
+    } else if response.hovered() {
+        p.sidebar_hover
     } else {
-        lerp_color(p.sidebar, p.sidebar_hover, hover_t)
+        p.sidebar
     };
     let text_color = if selected {
         p.brand_strong
@@ -2951,31 +3029,46 @@ fn nav_item(
         "Pull requests" => "Ctrl+4",
         "Notifications" => "Ctrl+5",
         "Last updates" => "Ctrl+6",
+        "Downloads" => "Ctrl+7",
         _ => "",
     };
     {
         let painter = ui.painter();
-        painter.rect_filled(rect, 8.0, fill);
+        painter.rect_filled(rect, 7.0, fill);
         if selected {
             painter.rect_filled(
                 egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + 4.0, rect.center().y - 7.0),
+                    egui::pos2(rect.left() + 3.0, rect.center().y - 7.0),
                     egui::vec2(3.0, 14.0),
                 ),
                 2.0,
                 p.brand,
             );
         }
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 19.0, rect.center().y),
+            egui::vec2(15.0, 15.0),
+        );
+        icons::paint(
+            painter,
+            icon_rect,
+            icon,
+            if selected {
+                p.brand_strong
+            } else {
+                p.sidebar_muted
+            },
+        );
         let galley = painter.layout_no_wrap(
             tr(label).to_owned(),
-            egui::FontId::proportional(14.0),
+            egui::FontId::proportional(13.5),
             text_color,
         );
-        let text_pos = egui::pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0);
+        let text_pos = egui::pos2(rect.left() + 34.0, rect.center().y - galley.size().y / 2.0);
         painter.add(egui::Shape::galley(text_pos, galley, text_color));
         if let Some(badge_text) = &badge {
-            let pos = rect.right_center() + egui::vec2(-14.0, 0.0);
-            painter.circle_filled(pos, 9.0, p.gold);
+            let pos = rect.right_center() + egui::vec2(-13.0, 0.0);
+            painter.circle_filled(pos, 8.5, p.gold);
             painter.text(
                 pos,
                 egui::Align2::CENTER_CENTER,
@@ -2991,6 +3084,7 @@ fn nav_item(
         response.on_hover_text(tr_fmt!("{} ({})", label, hint))
     };
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.clicked() {
         on_click();
     }
