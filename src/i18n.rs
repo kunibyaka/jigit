@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not load checks: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить проверки: {}" $(, $args)*)
+        } else {
+            format!("Could not load checks: {}" $(, $args)*)
+        }
+    };
     ("{} tag(s)" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Тегов: {}" $(, $args)*)
@@ -2851,6 +2858,13 @@ fn russian(text: &str) -> Option<&'static str> {
         }
         "Download ZIP" => "Скачать ZIP",
         "Download TAR.GZ" => "Скачать TAR.GZ",
+        "All checks passed" => "Все проверки пройдены",
+        "Some checks failed" => "Некоторые проверки не пройдены",
+        "Checks are running" => "Проверки выполняются",
+        "No checks reported" => "Проверки не найдены",
+        "Click to view checks" => "Нажмите, чтобы посмотреть проверки",
+        "No checks reported for this commit." => "Для этого коммита проверок нет.",
+        "Could not load checks: {}" => "Не удалось загрузить проверки: {}",
         _ => return None,
     })
 }

@@ -1590,3 +1590,68 @@ async fn adapters_load_git_tags_even_without_releases() {
             .is_some_and(|url| url.ends_with("/acme/demo/src/tag/v1.0.0"))
     );
 }
+
+#[tokio::test]
+async fn adapters_load_per_commit_ci_checks() {
+    let base = serve(|request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        if target.starts_with("/api/v3/repos/acme/demo/commits/abc123/check-runs") {
+            json_response(
+                r#"{"check_runs":[{"name":"test","status":"completed","conclusion":"failure","output":{"title":"Tests failed"},"html_url":"https://github.com/acme/demo/runs/1"}]}"#,
+            )
+        } else if target.starts_with("/api/v3/repos/acme/demo/commits/abc123/status") {
+            json_response(
+                r#"{"statuses":[{"context":"deploy","state":"pending","description":"waiting","target_url":"https://example.test/deploy"}]}"#,
+            )
+        } else if target.starts_with(
+            "/api/v4/projects/group%2Fproject/repository/commits/abc123/statuses",
+        ) {
+            json_response(
+                r#"[{"name":"test","status":"failed","description":"job failed","target_url":"http://gitlab.test/job/1"},{"name":"lint","status":"success","target_url":null}]"#,
+            )
+        } else if target == "/api/v1/repos/acme/demo/commits/abc123/status" {
+            json_response(
+                r#"{"statuses":[{"context":"ci/build","status":"success","description":"built","target_url":"https://codeberg.org/actions/1"}]}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_checks = github
+        .commit_checks(&http, &gh_account, "test-token", "acme/demo", "abc123")
+        .await
+        .unwrap();
+    assert_eq!(gh_checks.len(), 2);
+    assert_eq!(gh_checks[0].name, "test");
+    assert_eq!(gh_checks[0].state, "failure");
+    assert_eq!(gh_checks[0].description, "Tests failed");
+    assert_eq!(gh_checks[1].name, "deploy");
+    assert_eq!(gh_checks[1].state, "pending");
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_checks = gitlab
+        .commit_checks(&http, &gl_account, "test-token", "group/project", "abc123")
+        .await
+        .unwrap();
+    assert_eq!(gl_checks.len(), 2);
+    assert_eq!(gl_checks[0].name, "test");
+    assert_eq!(gl_checks[0].state, "failure");
+    assert_eq!(gl_checks[1].state, "success");
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_checks = codeberg
+        .commit_checks(&http, &cb_account, "test-token", "acme/demo", "abc123")
+        .await
+        .unwrap();
+    assert_eq!(cb_checks.len(), 1);
+    assert_eq!(cb_checks[0].name, "ci/build");
+    assert_eq!(cb_checks[0].state, "success");
+}

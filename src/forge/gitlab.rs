@@ -2009,6 +2009,74 @@ impl ForgeAdapter for GitlabAdapter {
             .collect())
     }
 
+    async fn commit_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        sha: &str,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        let sha = sha.trim();
+        if sha.is_empty() {
+            return Ok(Vec::new());
+        }
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!(
+            "{base}/repository/commits/{}/statuses?per_page=20",
+            encode_component(sha)
+        );
+        let response =
+            match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+                Ok(response) => response,
+                Err(ForgeError::Api { status: 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .map(|item| {
+                let status = item
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                let state = match status {
+                    "success" => "success",
+                    "failed" | "failure" => "failure",
+                    "canceled" | "cancelled" => "cancelled",
+                    "skipped" | "manual" => "neutral",
+                    "pending"
+                    | "running"
+                    | "created"
+                    | "waiting_for_resource"
+                    | "preparing"
+                    | "scheduled" => "pending",
+                    _ => "neutral",
+                };
+                CheckStatus {
+                    name: item
+                        .get("name")
+                        .or_else(|| item.get("context"))
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("status")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: item
+                        .get("description")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| status.to_owned()),
+                    url: item
+                        .get("target_url")
+                        .or_else(|| item.get("web_url"))
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                }
+            })
+            .collect())
+    }
+
     async fn list_comments(
         &self,
         http: &Client,

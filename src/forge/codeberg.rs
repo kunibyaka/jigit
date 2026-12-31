@@ -2164,6 +2164,69 @@ impl ForgeAdapter for CodebergAdapter {
             .collect())
     }
 
+    async fn commit_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        sha: &str,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        let sha = sha.trim();
+        if sha.is_empty() {
+            return Ok(Vec::new());
+        }
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/commits/{sha}/status");
+        let response =
+            match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+                Ok(response) => response,
+                Err(ForgeError::Api { status: 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+        let raw: serde_json::Value = response.json().await.unwrap_or_default();
+        let items = raw
+            .get("statuses")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .map(|item| {
+                let state = match item
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                {
+                    "success" => "success",
+                    "failure" | "error" => "failure",
+                    "pending" | "running" => "pending",
+                    "cancelled" => "cancelled",
+                    "skipped" => "neutral",
+                    _ => "neutral",
+                };
+                CheckStatus {
+                    name: item
+                        .get("context")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("status")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: item
+                        .get("description")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    url: item
+                        .get("target_url")
+                        .and_then(|value| value.as_str())
+                        .filter(|url| !url.is_empty())
+                        .map(str::to_owned),
+                }
+            })
+            .collect())
+    }
+
     async fn list_notifications(
         &self,
         http: &Client,

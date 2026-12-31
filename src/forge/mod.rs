@@ -889,6 +889,18 @@ pub trait ForgeAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// CI checks / commit statuses attached to one commit SHA.
+    async fn commit_checks(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _sha: &str,
+    ) -> Result<Vec<CheckStatus>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// Activity timeline for an issue or pull request.
     async fn issue_timeline(
         &self,

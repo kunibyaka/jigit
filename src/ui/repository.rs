@@ -16,7 +16,7 @@ use crate::model::{
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
-use crate::worker::{Command, comments_key, repo_items_key};
+use crate::worker::{Command, comments_key, commit_checks_key, repo_items_key};
 use chrono::Utc;
 use egui::RichText;
 use std::collections::HashMap;
@@ -241,6 +241,9 @@ pub struct RepositoryState {
     pub commit_details: HashMap<String, CommitDetail>,
     pub commit_detail_loading: Vec<String>,
     pub commit_detail_errors: HashMap<String, String>,
+    pub commit_checks: HashMap<String, Vec<CheckStatus>>,
+    pub commit_checks_loading: Vec<String>,
+    pub commit_checks_errors: HashMap<String, String>,
     pub releases: HashMap<String, Vec<RepoRelease>>,
     pub release_loading: Vec<String>,
     pub release_errors: HashMap<String, String>,
@@ -431,6 +434,9 @@ impl RepositoryState {
         self.commit_details.clear();
         self.commit_detail_loading.clear();
         self.commit_detail_errors.clear();
+        self.commit_checks.clear();
+        self.commit_checks_loading.clear();
+        self.commit_checks_errors.clear();
         self.releases.clear();
         self.release_loading.clear();
         self.release_errors.clear();
@@ -563,6 +569,13 @@ impl RepositoryState {
             .retain(|entry| !entry.starts_with(&detail_prefix));
         self.commit_detail_errors
             .retain(|entry, _| !entry.starts_with(&detail_prefix));
+        let checks_prefix = tr_fmt!("{}::checks::", key);
+        self.commit_checks
+            .retain(|entry, _| !entry.starts_with(&checks_prefix));
+        self.commit_checks_loading
+            .retain(|entry| !entry.starts_with(&checks_prefix));
+        self.commit_checks_errors
+            .retain(|entry, _| !entry.starts_with(&checks_prefix));
         self.releases.remove(key);
         self.release_loading.retain(|entry| entry != key);
         self.release_errors.remove(key);
@@ -3275,6 +3288,72 @@ impl JigitApp {
             }
             Err(err) => {
                 self.repository_view.tag_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn ensure_commit_checks(&mut self, sha: &str) {
+        let sha = sha.trim();
+        if sha.is_empty() {
+            return;
+        }
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = commit_checks_key(&selection.account_id, &selection.full_name, sha);
+        if self.repository_view.commit_checks.contains_key(&key)
+            || self.repository_view.commit_checks_loading.contains(&key)
+            || self.repository_view.commit_checks_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let state = if sha.ends_with('0') {
+                "failure"
+            } else {
+                "success"
+            };
+            self.repository_view.commit_checks.insert(
+                key,
+                vec![CheckStatus {
+                    name: "CI".into(),
+                    state: state.into(),
+                    description: if state == "success" {
+                        "Demo workflow passed".into()
+                    } else {
+                        "Demo workflow failed".into()
+                    },
+                    url: None,
+                }],
+            );
+            return;
+        }
+        self.repository_view.commit_checks_loading.push(key);
+        self.worker.send(Command::LoadCommitChecks {
+            account,
+            repo: selection.full_name,
+            sha: sha.to_owned(),
+        });
+    }
+
+    pub fn apply_commit_checks(&mut self, key: String, result: Result<Vec<CheckStatus>, String>) {
+        self.repository_view
+            .commit_checks_loading
+            .retain(|entry| entry != &key);
+        match result {
+            Ok(checks) => {
+                self.repository_view.commit_checks_errors.remove(&key);
+                self.repository_view.commit_checks.insert(key, checks);
+            }
+            Err(err) => {
+                self.repository_view.commit_checks_errors.insert(key, err);
             }
         }
     }
@@ -6248,6 +6327,7 @@ fn file_history_card(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     commit.avatar_url.as_deref(),
                     22.0,
                 );
+                commit_checks_dot(app, ui, p, &commit.sha);
                 let short: String = commit.sha.chars().take(7).collect();
                 if clickable_name(ui, p, &short, true)
                     .on_hover_text(tr("Open commit details"))
@@ -6379,6 +6459,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     {
                         app.open_owner_profile(&account_id, &commit.author);
                     }
+                    commit_checks_dot(app, ui, p, &commit.sha);
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
                     let clicked = clickable_name_colored(ui, p, &commit.message, p.text, false)
@@ -6781,6 +6862,126 @@ fn repo_settings_form(
     } else if save {
         app.save_repo_settings(account_id, repo_name);
     }
+}
+
+fn combined_check_state(checks: &[CheckStatus]) -> &'static str {
+    if checks.is_empty() {
+        return "neutral";
+    }
+    if checks.iter().any(|check| check.state == "failure") {
+        return "failure";
+    }
+    if checks.iter().any(|check| check.state == "pending") {
+        return "pending";
+    }
+    if checks.iter().any(|check| check.state == "success") {
+        return "success";
+    }
+    "neutral"
+}
+
+fn check_state_colors(p: &Palette, state: &str) -> (egui::Color32, egui::Color32) {
+    match state {
+        "success" => (p.success_soft, p.success),
+        "failure" => (p.danger_soft, p.danger),
+        "pending" => (p.gold_soft, p.warning),
+        "cancelled" => (p.canvas, p.muted),
+        _ => (p.brand_soft, p.brand_strong),
+    }
+}
+
+fn commit_checks_dot(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, sha: &str) {
+    let Some(selection) = app.repository_view.selection.clone() else {
+        return;
+    };
+    let cache_key = commit_checks_key(&selection.account_id, &selection.full_name, sha);
+    app.ensure_commit_checks(sha);
+    let loading = app
+        .repository_view
+        .commit_checks_loading
+        .iter()
+        .any(|entry| entry == &cache_key);
+    let error = app
+        .repository_view
+        .commit_checks_errors
+        .get(&cache_key)
+        .cloned();
+    let checks = app.repository_view.commit_checks.get(&cache_key).cloned();
+    let state = if let Some(checks) = &checks {
+        combined_check_state(checks)
+    } else if loading {
+        "pending"
+    } else if error.is_some() {
+        "failure"
+    } else {
+        return;
+    };
+    let color = match state {
+        "success" => p.success,
+        "failure" => p.danger,
+        "pending" => p.warning,
+        _ => p.muted,
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+    let radius = if response.hovered() { 5.0 } else { 4.0 };
+    ui.painter().circle_filled(rect.center(), radius, color);
+    let summary = match state {
+        "success" => tr("All checks passed"),
+        "failure" => tr("Some checks failed"),
+        "pending" => tr("Checks are running"),
+        _ => tr("No checks reported"),
+    };
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{summary} · {}", tr("Click to view checks")));
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(240.0);
+        ui.label(RichText::new(tr("Checks")).strong().color(p.text));
+        if loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(tr("Loading checks..."))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+        }
+        if let Some(error) = &error {
+            status_line(ui, p, &tr_fmt!("Could not load checks: {}", error), true);
+            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                app.repository_view.commit_checks_errors.remove(&cache_key);
+                app.ensure_commit_checks(sha);
+            }
+        }
+        if let Some(checks) = &checks {
+            if checks.is_empty() {
+                ui.label(
+                    RichText::new(tr("No checks reported for this commit."))
+                        .small()
+                        .color(p.muted),
+                );
+            }
+            for check in checks {
+                let (bg, fg) = check_state_colors(p, &check.state);
+                ui.horizontal_wrapped(|ui| {
+                    badge(ui, p, &check.state, bg, fg);
+                    ui.label(RichText::new(&check.name).strong().color(p.text));
+                    if !check.description.is_empty() {
+                        ui.label(RichText::new(&check.description).small().color(p.muted));
+                    }
+                    if let Some(url) = &check.url
+                        && ui
+                            .add(subtle_button(p, tr("Details")))
+                            .on_hover_text(url)
+                            .clicked()
+                    {
+                        let _ = open::that(url);
+                    }
+                });
+            }
+        }
+    });
 }
 
 fn show_tag_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
@@ -7550,6 +7751,7 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                         ui.add_space(2.0);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
+                                commit_checks_dot(app, ui, p, &commit.sha);
                                 let short: String = commit.sha.chars().take(7).collect();
                                 badge(ui, p, &short, p.canvas, p.muted);
                                 if clickable_name_colored(ui, p, &commit.message, p.text, true)
@@ -7690,6 +7892,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .color(p.text),
         );
         badge(ui, p, &short, p.canvas, p.muted);
+        commit_checks_dot(app, ui, p, &sha);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(url) = &html_url {
                 link_button(ui, p, tr("Open on forge"), url);
@@ -12628,6 +12831,7 @@ fn pull_commits_section(
                 commit.avatar_url.as_deref(),
                 24.0,
             );
+            commit_checks_dot(app, ui, p, &commit.sha);
             let short: String = commit.sha.chars().take(7).collect();
             if clickable_name(ui, p, &short, true)
                 .on_hover_text(tr("Open commit details"))

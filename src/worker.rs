@@ -246,6 +246,11 @@ pub enum Command {
         account: Account,
         repo: String,
     },
+    LoadCommitChecks {
+        account: Account,
+        repo: String,
+        sha: String,
+    },
     DownloadReleaseAsset {
         id: u64,
         account: Account,
@@ -787,6 +792,10 @@ pub enum Event {
         key: String,
         result: Result<Vec<RepoTag>, String>,
     },
+    CommitChecksLoaded {
+        key: String,
+        result: Result<Vec<CheckStatus>, String>,
+    },
     ReleaseAssetProgress {
         id: u64,
         downloaded: u64,
@@ -1145,6 +1154,11 @@ pub fn repo_items_key(account_id: &str, repo: &str) -> String {
 /// Stable cache key for the comments of one issue or pull request.
 pub fn comments_key(account_id: &str, repo: &str, number: u64) -> String {
     format!("{account_id}:{repo}#{number}")
+}
+
+/// Stable cache key for the CI checks of one commit.
+pub fn commit_checks_key(account_id: &str, repo: &str, sha: &str) -> String {
+    format!("{}::checks::{}", repo_items_key(account_id, repo), sha)
 }
 
 /// Stable request key for a user profile lookup.
@@ -2336,6 +2350,21 @@ async fn handle_command(
             }
             .await;
             Event::TagsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCommitChecks { account, repo, sha } => {
+            let key = commit_checks_key(&account.id, &repo, &sha);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .commit_checks(http, &account, &token, &repo, &sha)
+                    .await
+            }
+            .await;
+            Event::CommitChecksLoaded {
                 key,
                 result: result.map_err(|e| e.to_string()),
             }

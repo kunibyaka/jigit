@@ -2125,6 +2125,9 @@ impl JigitApp {
                 Event::TagsLoaded { key, result } => {
                     self.apply_repo_tags(key, result);
                 }
+                Event::CommitChecksLoaded { key, result } => {
+                    self.apply_commit_checks(key, result);
+                }
                 Event::LatestCommitLoaded {
                     account_id,
                     repo,
