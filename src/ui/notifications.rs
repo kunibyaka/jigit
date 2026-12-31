@@ -1,6 +1,7 @@
 //! Unified notification inbox.
 
 use super::JigitApp;
+use super::icons;
 use super::repository::RepositoryTab;
 use super::widgets::{badge, card, forge_dot, subject_badge};
 use crate::i18n::tr;
@@ -341,115 +342,114 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .iter()
         .filter(|n| n.unread)
         .count();
+    let mut kinds: Vec<ForgeKind> = app.all_accounts().into_iter().map(|a| a.forge).collect();
+    kinds.sort_by_key(|k| k.to_string());
+    kinds.dedup();
+    let kind_labels: Vec<(ForgeKind, String)> = kinds
+        .into_iter()
+        .map(|kind| {
+            let label = match kind.as_str() {
+                ForgeKind::GITHUB => "GitHub".to_owned(),
+                ForgeKind::CODEBERG => "Codeberg".to_owned(),
+                other => other.to_owned(),
+            };
+            (kind, label)
+        })
+        .collect();
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr("Notifications")).heading().color(p.text));
         if unread > 0 {
             badge(ui, p, &unread.to_string(), p.gold_soft, p.warning);
         }
+        if app.notification_filter != NotificationFilter::All || app.notification_forge.is_some() {
+            let mut parts = Vec::new();
+            if app.notification_filter != NotificationFilter::All {
+                parts.push(app.notification_filter.label().to_owned());
+            }
+            if let Some(kind) = &app.notification_forge {
+                parts.push(
+                    kind_labels
+                        .iter()
+                        .find(|(candidate, _)| candidate == kind)
+                        .map(|(_, label)| label.clone())
+                        .unwrap_or_else(|| kind.to_string()),
+                );
+            }
+            ui.label(RichText::new(parts.join(" · ")).small().color(p.muted));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let grouped = app.notification_grouped;
-            let label = if grouped {
-                tr("Flat list")
-            } else {
-                tr("Group by repository")
-            };
-            if ui
-                .add(subtle_button(p, label))
-                .on_hover_text(tr("Group notifications under their repository"))
-                .clicked()
+            if icons::icon_toggle(
+                ui,
+                p,
+                icons::Icon::Repository,
+                grouped,
+                if grouped {
+                    tr("Group by repository")
+                } else {
+                    tr("Flat list")
+                },
+            )
+            .clicked()
             {
                 app.notification_grouped = !grouped;
                 app.persist_ui_prefs();
             }
+            icons::menu_button(ui, p, icons::Icon::Filter, tr("Filters"), |ui| {
+                icons::menu_heading(ui, p, tr("Status"));
+                for filter in [
+                    NotificationFilter::All,
+                    NotificationFilter::Unread,
+                    NotificationFilter::Mentions,
+                    NotificationFilter::Issues,
+                    NotificationFilter::Pulls,
+                ] {
+                    let selected = app.notification_filter == filter;
+                    let label = if selected {
+                        format!("{} (current)", filter.label())
+                    } else {
+                        filter.label().to_owned()
+                    };
+                    if icons::menu_item(ui, p, icons::Icon::Filter, &label) {
+                        app.notification_filter = filter;
+                        app.notification_ui.selected = 0;
+                        app.persist_ui_prefs();
+                        ui.close();
+                    }
+                }
+                if !kind_labels.is_empty() {
+                    ui.separator();
+                    icons::menu_heading(ui, p, tr("Forge"));
+                    let all = app.notification_forge.is_none();
+                    let label = if all {
+                        format!("{} (current)", tr("All forges"))
+                    } else {
+                        tr("All forges").to_owned()
+                    };
+                    if icons::menu_item(ui, p, icons::Icon::Repository, &label) {
+                        app.notification_forge = None;
+                        app.notification_ui.selected = 0;
+                        app.persist_ui_prefs();
+                        ui.close();
+                    }
+                    for (kind, name) in &kind_labels {
+                        let selected = app.notification_forge.as_ref() == Some(kind);
+                        let label = if selected {
+                            format!("{name} (current)")
+                        } else {
+                            name.clone()
+                        };
+                        if icons::menu_item(ui, p, icons::Icon::Repository, &label) {
+                            app.notification_forge = Some(kind.clone());
+                            app.notification_ui.selected = 0;
+                            app.persist_ui_prefs();
+                            ui.close();
+                        }
+                    }
+                }
+            });
         });
     });
-    ui.label(RichText::new(tr("One inbox for GitHub and Codeberg.")).color(p.muted));
-    ui.add_space(10.0);
-
-    ui.horizontal(|ui| {
-        for filter in [
-            NotificationFilter::All,
-            NotificationFilter::Unread,
-            NotificationFilter::Mentions,
-            NotificationFilter::Issues,
-            NotificationFilter::Pulls,
-        ] {
-            let selected = app.notification_filter == filter;
-            if ui
-                .add(
-                    subtle_button(
-                        p,
-                        RichText::new(filter.label()).color(if selected {
-                            p.on_brand
-                        } else {
-                            p.text
-                        }),
-                    )
-                    .fill(if selected { p.brand } else { p.panel }),
-                )
-                .clicked()
-                && !selected
-            {
-                app.notification_filter = filter;
-                app.notification_ui.selected = 0;
-                app.persist_ui_prefs();
-            }
-        }
-    });
-    ui.add_space(6.0);
-
-    ui.horizontal(|ui| {
-        let all = app.notification_forge.is_none();
-        if ui
-            .add(
-                subtle_button(
-                    p,
-                    RichText::new(tr("All forges")).color(if all { p.on_brand } else { p.text }),
-                )
-                .fill(if all { p.brand } else { p.panel }),
-            )
-            .clicked()
-            && !all
-        {
-            app.notification_forge = None;
-            app.notification_ui.selected = 0;
-            app.persist_ui_prefs();
-        }
-        let mut kinds: Vec<ForgeKind> = app.all_accounts().into_iter().map(|a| a.forge).collect();
-        kinds.sort_by_key(|k| k.to_string());
-        kinds.dedup();
-        for kind in kinds {
-            let label = match kind.as_str() {
-                ForgeKind::GITHUB => "GitHub",
-                ForgeKind::CODEBERG => "Codeberg",
-                other => other,
-            };
-            let selected = app.notification_forge.as_ref() == Some(&kind);
-            if ui
-                .add(
-                    subtle_button(
-                        p,
-                        RichText::new(label).color(if selected { p.on_brand } else { p.text }),
-                    )
-                    .fill(if selected { p.brand } else { p.panel }),
-                )
-                .clicked()
-                && !selected
-            {
-                app.notification_forge = Some(kind);
-                app.notification_ui.selected = 0;
-                app.persist_ui_prefs();
-            }
-        }
-    });
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new(tr(
-            "j/k select · Enter open · m read · u unread · s snooze · x mute repository",
-        ))
-        .small()
-        .color(p.muted),
-    );
     ui.add_space(8.0);
 
     let query = app.search.trim().to_ascii_lowercase();
@@ -575,10 +575,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 } else {
                     tr("Mark all read")
                 };
-                if ui
-                    .button(RichText::new(label).small().color(p.brand_strong))
-                    .clicked()
-                {
+                if icons::icon_button(ui, p, icons::Icon::Check, label).clicked() {
                     if has_custom_filter {
                         let ids: Vec<(std::sync::Arc<str>, String)> = notes
                             .iter()
@@ -635,8 +632,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if unread_in_group > 0
-                        && ui
-                            .add(subtle_button(p, tr("Mark group read")))
+                        && icons::icon_button(ui, p, icons::Icon::Check, tr("Mark group read"))
                             .on_hover_text(tr("Mark every notification in this repository as read"))
                             .clicked()
                     {
@@ -694,7 +690,7 @@ fn note_row(
     egui::Frame::default()
         .fill(if selected { p.brand_soft } else { p.panel })
         .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(6, 6))
+        .inner_margin(egui::Margin::symmetric(6, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if note.unread {
@@ -702,23 +698,24 @@ fn note_row(
                     ui.painter().rect_filled(
                         egui::Rect::from_min_size(
                             pos + egui::vec2(0.0, 2.0),
-                            egui::vec2(3.0, 32.0),
+                            egui::vec2(3.0, 30.0),
                         ),
                         1.0,
                         p.gold,
                     );
-                    ui.add_space(7.0);
+                    ui.add_space(6.0);
                 } else {
-                    ui.add_space(10.0);
+                    ui.add_space(9.0);
                 }
                 forge_dot(ui, p, &app.forge_for(&note.account_id));
                 ui.vertical(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(&note.subject_title)
-                                .strong()
-                                .color(if note.unread { p.text } else { p.muted }),
-                        );
+                        if super::widgets::clickable_name(ui, p, &note.subject_title, true)
+                            .on_hover_text(tr("Open"))
+                            .clicked()
+                        {
+                            open_notification(app, note);
+                        }
                         subject_badge(ui, p, note.subject_type);
                         if is_mention(note) {
                             badge(ui, p, tr("mention"), p.gold_soft, p.warning);
@@ -754,66 +751,75 @@ fn note_row(
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(RichText::new(tr("Open")).small().color(p.brand_strong))
-                        .on_hover_text(&note.html_url)
-                        .clicked()
-                    {
-                        open_notification_external(app, note);
-                    }
-                    if note.unread
-                        && ui
-                            .button(RichText::new(tr("Mark read")).small().color(p.brand_strong))
-                            .clicked()
-                    {
-                        app.mark_notification_read(&note.account_id, &note.id);
-                    }
-                    ui.menu_button(RichText::new(tr("More")).small().color(p.text), |ui| {
-                        if is_repo_muted {
-                            if ui.button(tr("Unmute repository")).clicked() {
-                                app.toggle_mute_notification_repo(&note.repo_full_name);
-                                ui.close();
-                            }
-                        } else if ui.button(tr("Mute repository")).clicked() {
-                            app.toggle_mute_notification_repo(&note.repo_full_name);
-                            ui.close();
-                        }
-                        if is_thread_muted {
-                            if ui.button(tr("Unmute this thread")).clicked() {
-                                app.toggle_mute_notification_thread(&note.account_id, &note.id);
-                                ui.close();
-                            }
-                        } else if ui.button(tr("Mute this thread")).clicked() {
-                            app.toggle_mute_notification_thread(&note.account_id, &note.id);
-                            ui.close();
-                        }
+                    icons::menu_button(ui, p, icons::Icon::More, tr("More"), |ui| {
                         if matches!(
                             note.subject_type,
                             SubjectType::Issue | SubjectType::PullRequest
                         ) && !note.repo_full_name.trim().is_empty()
-                            && ui.button(tr("Open in Jigit")).clicked()
+                            && icons::menu_item(ui, p, icons::Icon::External, tr("Open in Jigit"))
                         {
                             open_notification_in_app(app, note);
                             ui.close();
                         }
-                        if ui.button(tr("Mark unread")).clicked() {
+                        if icons::menu_item(ui, p, icons::Icon::External, tr("Open on forge")) {
+                            open_notification_external(app, note);
+                            ui.close();
+                        }
+                        if note.unread
+                            && icons::menu_item(ui, p, icons::Icon::Check, tr("Mark read"))
+                        {
+                            app.mark_notification_read(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                        if icons::menu_item(ui, p, icons::Icon::Comment, tr("Mark unread")) {
                             app.mark_notification_unread_local(&note.account_id, &note.id);
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button(tr("Snooze 1 hour")).clicked() {
+                        if is_repo_muted {
+                            if icons::menu_item(ui, p, icons::Icon::Eye, tr("Unmute repository")) {
+                                app.toggle_mute_notification_repo(&note.repo_full_name);
+                                ui.close();
+                            }
+                        } else if icons::menu_item(ui, p, icons::Icon::Eye, tr("Mute repository")) {
+                            app.toggle_mute_notification_repo(&note.repo_full_name);
+                            ui.close();
+                        }
+                        if is_thread_muted {
+                            if icons::menu_item(
+                                ui,
+                                p,
+                                icons::Icon::Comment,
+                                tr("Unmute this thread"),
+                            ) {
+                                app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                                ui.close();
+                            }
+                        } else if icons::menu_item(
+                            ui,
+                            p,
+                            icons::Icon::Comment,
+                            tr("Mute this thread"),
+                        ) {
+                            app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if icons::menu_item(ui, p, icons::Icon::History, tr("Snooze 1 hour")) {
                             app.snooze_notification(&note.account_id, &note.id, SNOOZE_HOUR);
                             ui.close();
                         }
-                        if ui.button(tr("Snooze 1 day")).clicked() {
+                        if icons::menu_item(ui, p, icons::Icon::History, tr("Snooze 1 day")) {
                             app.snooze_notification(&note.account_id, &note.id, SNOOZE_DAY);
                             ui.close();
                         }
-                        if ui.button(tr("Snooze 1 week")).clicked() {
+                        if icons::menu_item(ui, p, icons::Icon::History, tr("Snooze 1 week")) {
                             app.snooze_notification(&note.account_id, &note.id, SNOOZE_WEEK);
                             ui.close();
                         }
-                        if snooze_until.is_some() && ui.button(tr("Unsnooze")).clicked() {
+                        if snooze_until.is_some()
+                            && icons::menu_item(ui, p, icons::Icon::Close, tr("Unsnooze"))
+                        {
                             app.unsnooze_notification(&note.account_id, &note.id);
                             ui.close();
                         }

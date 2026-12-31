@@ -2451,6 +2451,10 @@ fn russian(text: &str) -> Option<&'static str> {
         "Close assignees" => "Закрыть исполнителей",
         "Close milestone" => "Закрыть веху",
         "Cancel edit" => "Отменить редактирование",
+        "Appearance" => "Внешний вид",
+        "Behaviour" => "Поведение",
+        "Shortcuts" => "Горячие клавиши",
+        "Filters" => "Фильтры",
         _ => return None,
     })
 }
