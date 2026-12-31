@@ -2255,8 +2255,23 @@ impl eframe::App for JigitApp {
                     notification_id,
                     url,
                 } => {
-                    self.mark_notification_read(&account_id, &notification_id);
-                    let _ = open::that(url);
+                    let note = self
+                        .workspaces
+                        .get(&account_id)
+                        .and_then(|workspace| {
+                            workspace
+                                .notifications
+                                .iter()
+                                .find(|note| note.id == notification_id)
+                        })
+                        .cloned();
+                    let handled = note
+                        .as_ref()
+                        .is_some_and(|note| notifications::open_notification_in_app(self, note));
+                    if !handled {
+                        self.mark_notification_read(&account_id, &notification_id);
+                        let _ = open::that(url);
+                    }
                 }
                 NotificationAction::MarkRead {
                     account_id,

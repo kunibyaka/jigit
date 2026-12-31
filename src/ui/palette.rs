@@ -6,6 +6,7 @@ use super::View;
 use crate::i18n::tr;
 use crate::theme::{Palette, ThemeMode};
 use crate::tr_fmt;
+use crate::worker::repo_items_key;
 use egui::RichText;
 
 #[derive(Default)]
@@ -29,6 +30,10 @@ enum PaletteAction {
     MarkAllRead,
     ShowShortcuts,
     ToggleSideBySide,
+    ToggleTrackCurrent,
+    ToggleStarCurrent,
+    ForkCurrent,
+    CopyCurrentLink,
     ToggleVim,
     Theme(ThemeMode),
 }
@@ -87,6 +92,42 @@ impl JigitApp {
             hint: "Ctrl+R".to_owned(),
             action: PaletteAction::RefreshAll,
         });
+        if let Some(selection) = self.repository_view.selection.clone() {
+            let tracked = self.is_tracked(&selection.account_id, &selection.full_name);
+            items.push(PaletteItem {
+                title: if tracked {
+                    tr("Stop tracking current repository").to_owned()
+                } else {
+                    tr("Track current repository").to_owned()
+                },
+                hint: selection.full_name.clone(),
+                action: PaletteAction::ToggleTrackCurrent,
+            });
+            let key = repo_items_key(&selection.account_id, &selection.full_name);
+            if let Some(flags) = self.repository_view.repo_flags.get(&key) {
+                items.push(PaletteItem {
+                    title: if flags.starred {
+                        tr("Unstar current repository").to_owned()
+                    } else {
+                        tr("Star current repository").to_owned()
+                    },
+                    hint: selection.full_name.clone(),
+                    action: PaletteAction::ToggleStarCurrent,
+                });
+            }
+            items.push(PaletteItem {
+                title: tr("Fork current repository").to_owned(),
+                hint: selection.full_name.clone(),
+                action: PaletteAction::ForkCurrent,
+            });
+            if self.current_repository_url().is_some() {
+                items.push(PaletteItem {
+                    title: tr("Copy current repository link").to_owned(),
+                    hint: selection.full_name,
+                    action: PaletteAction::CopyCurrentLink,
+                });
+            }
+        }
         items.push(PaletteItem {
             title: tr("Mark all notifications read").to_owned(),
             hint: tr("Notifications").to_owned(),
@@ -165,7 +206,7 @@ impl JigitApp {
         items
     }
 
-    fn execute_palette_action(&mut self, action: PaletteAction) {
+    fn execute_palette_action(&mut self, action: PaletteAction, ctx: &egui::Context) {
         self.close_palette();
         match action {
             PaletteAction::View(view) => self.set_view(view),
@@ -187,6 +228,28 @@ impl JigitApp {
                 self.open_repository(&account_id, &full_name);
             }
             PaletteAction::RefreshAll => self.refresh_all(),
+            PaletteAction::ToggleTrackCurrent => {
+                if let Some(selection) = self.repository_view.selection.clone() {
+                    self.toggle_tracked(&selection.account_id, &selection.full_name);
+                }
+            }
+            PaletteAction::ToggleStarCurrent => {
+                if let Some(selection) = self.repository_view.selection.clone() {
+                    let key = repo_items_key(&selection.account_id, &selection.full_name);
+                    if self.repository_view.repo_flags.contains_key(&key) {
+                        self.toggle_star(&key);
+                    } else {
+                        self.set_status(tr("Repository details are still loading."), true);
+                    }
+                }
+            }
+            PaletteAction::ForkCurrent => {
+                if let Some(selection) = self.repository_view.selection.clone() {
+                    let key = repo_items_key(&selection.account_id, &selection.full_name);
+                    self.fork_repository(&key);
+                }
+            }
+            PaletteAction::CopyCurrentLink => self.copy_repository_link(ctx),
             PaletteAction::MarkAllRead => self.mark_all_notifications_read(),
             PaletteAction::ShowShortcuts => self.show_shortcuts = true,
             PaletteAction::ToggleSideBySide => {
@@ -349,6 +412,6 @@ pub fn show(app: &mut JigitApp, ctx: &egui::Context) {
         .or_else(|| execute.then_some(selected))
         .and_then(|index| items.get(index))
     {
-        app.execute_palette_action(item.action.clone());
+        app.execute_palette_action(item.action.clone(), ctx);
     }
 }

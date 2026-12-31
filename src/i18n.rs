@@ -1600,6 +1600,7 @@ fn russian(text: &str) -> Option<&'static str> {
         }
         "Continue downloading from where it stopped" => "Продолжить загрузку с места остановки",
         "Copy" => "Копировать",
+        "Copy current repository link" => "Копировать ссылку на репозиторий",
         "Copy file contents" => "Скопировать содержимое файла",
         "Copy link" => "Копировать ссылку",
         "Could not load metadata" => "Не удалось загрузить метаданные",
@@ -2393,6 +2394,13 @@ fn russian(text: &str) -> Option<&'static str> {
         "Recent commits" => "Последние коммиты",
         "No commits in this repository yet." => "В этом репозитории пока нет коммитов.",
         "by {}" => "автор: {}",
+        "Open in Jigit" => "Открыть в Jigit",
+        "Stop tracking current repository" => "Перестать отслеживать текущий репозиторий",
+        "Track current repository" => "Отслеживать текущий репозиторий",
+        "Unstar current repository" => "Снять звезду с текущего репозитория",
+        "Star current repository" => "Поставить звезду текущему репозиторию",
+        "Fork current repository" => "Сделать форк текущего репозитория",
+        "Repository details are still loading." => "Детали репозитория ещё загружаются.",
         "Checks finished for #{}: {} passed, {} failed." => {
             "Проверки для #{} завершены: {} успешно, {} с ошибкой."
         }

@@ -1,6 +1,7 @@
 //! Unified notification inbox.
 
 use super::JigitApp;
+use super::repository::RepositoryTab;
 use super::widgets::{badge, card, forge_dot, subject_badge};
 use crate::i18n::tr;
 use crate::model::{ForgeKind, Notification, SubjectType};
@@ -152,12 +153,43 @@ fn compute_notes(app: &mut JigitApp) -> (Vec<Notification>, usize) {
     (notes, hidden)
 }
 
-fn open_notification(app: &mut JigitApp, note: &Notification) {
+/// Open an issue/pull request notification inside Jigit when possible.
+pub fn open_notification_in_app(app: &mut JigitApp, note: &Notification) -> bool {
+    let is_item = matches!(
+        note.subject_type,
+        SubjectType::Issue | SubjectType::PullRequest
+    );
+    if !is_item || note.repo_full_name.trim().is_empty() || note.html_url.is_empty() {
+        return false;
+    }
+    if note.unread {
+        app.mark_notification_read(&note.account_id, &note.id);
+    }
+    app.open_repository_at(
+        &note.account_id,
+        &note.repo_full_name,
+        if note.subject_type == SubjectType::PullRequest {
+            RepositoryTab::PullRequests
+        } else {
+            RepositoryTab::Issues
+        },
+        Some(note.html_url.clone()),
+    );
+    true
+}
+
+fn open_notification_external(app: &mut JigitApp, note: &Notification) {
     if note.unread {
         app.mark_notification_read(&note.account_id, &note.id);
     }
     if let Err(err) = open::that(&note.html_url) {
         app.set_status(tr_fmt!("Could not open link: {}", err), true);
+    }
+}
+
+fn open_notification(app: &mut JigitApp, note: &Notification) {
+    if !open_notification_in_app(app, note) {
+        open_notification_external(app, note);
     }
 }
 
@@ -727,7 +759,7 @@ fn note_row(
                         .on_hover_text(&note.html_url)
                         .clicked()
                     {
-                        open_notification(app, note);
+                        open_notification_external(app, note);
                     }
                     if note.unread
                         && ui
@@ -753,6 +785,15 @@ fn note_row(
                             }
                         } else if ui.button(tr("Mute this thread")).clicked() {
                             app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                        if matches!(
+                            note.subject_type,
+                            SubjectType::Issue | SubjectType::PullRequest
+                        ) && !note.repo_full_name.trim().is_empty()
+                            && ui.button(tr("Open in Jigit")).clicked()
+                        {
+                            open_notification_in_app(app, note);
                             ui.close();
                         }
                         if ui.button(tr("Mark unread")).clicked() {
