@@ -282,8 +282,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   service with the 64px mountain icon, unread tooltip/title, click-to-show and a
   menu (Show, unread status, Mark all read, Refresh all accounts, Downloads,
   Settings, Quit). Callbacks enqueue `TrayAction` values and call the egui wake
-  callback; `JigitApp::ui` drains them. `AppConfig.close_to_tray` (default true)
-  cancels window close and hides the window while the tray is active; quitting
+  callback; `JigitApp::ui` drains them. `AppConfig.close_to_tray` (default false; opt-in in Settings)
+  cancels window close and hides the window while the tray is active; an
+  explicit enabled value hides on every compositor close request (window button
+  or `Win+Q`); quitting
   from the tray sets `quitting_via_tray` so the close proceeds. `on_exit` shuts
   the tray service down. The tray is a no-op outside Linux and when
   `JIGIT_DISABLE_TRAY` is set.

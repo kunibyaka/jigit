@@ -158,7 +158,7 @@ fn default_parallel_downloads() -> usize {
 }
 
 fn default_close_to_tray() -> bool {
-    true
+    false
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.
