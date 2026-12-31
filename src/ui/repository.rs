@@ -1,6 +1,7 @@
 //! Repository detail: browse issues and pull requests with an inline preview.
 
 use super::JigitApp;
+use super::icons;
 use super::widgets::{
     badge, card, clickable_name, clickable_name_colored, clickable_name_sized, forge_dot,
     full_row_button, link_button, state_badge, status_line,
@@ -4722,25 +4723,18 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .copied();
 
     // Repository header.
+    app.ensure_repo_flags(&key);
     let repository_link = repo
         .as_ref()
         .map(|repo| repo.html_url.clone())
         .or_else(|| app.current_repository_url());
-    let copy_hint = tr_fmt!(
-        "Copy repository link ({})",
-        app.config
-            .keybindings
-            .binding(crate::shortcuts::ShortcutAction::CopyRepoLink)
-    );
+    let tracked = app.is_tracked(&selection.account_id, &selection.full_name);
+    let flags = app.repository_view.repo_flags.get(&key).copied();
+    let flags_busy = app.repository_view.repo_flags_busy;
     ui.horizontal(|ui| {
-        if ui
-            .add(subtle_button(p, tr("< Back")))
-            .on_hover_text(tr("Go back inside the repository or return to the repository list"))
-            .clicked()
-        {
+        if icons::icon_button(ui, p, icons::Icon::ArrowLeft, tr("Back")).clicked() {
             app.go_back();
         }
-        ui.add_space(4.0);
         let forge = app.forge_for(&selection.account_id);
         forge_dot(ui, p, &forge);
         let (owner, repo_name) = selection
@@ -4754,7 +4748,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.open_owner_profile(&selection.account_id, owner);
         }
         ui.label(
-            RichText::new(tr_fmt!("/{}", repo_name))
+            RichText::new(tr_fmt!("/{repo_name}"))
                 .heading()
                 .color(p.text),
         );
@@ -4766,107 +4760,125 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 badge(ui, p, tr("fork"), p.canvas, p.muted);
             }
         }
-        if let Some(upstream) = &upstream {
-            let target = upstream.full_name.clone();
-            if ui
-                .add(subtle_button(p, tr_fmt!("Upstream: {}", upstream.full_name)))
-                .on_hover_text(tr("Open the upstream repository inside Jigit"))
-                .clicked()
-            {
-                app.open_repository(&selection.account_id, &target);
-            }
-        }
-        let tracked = app.is_tracked(&selection.account_id, &selection.full_name);
-        let track_label = if tracked { "Tracked" } else { "Track" };
-        if ui
-            .add(subtle_button(p, track_label))
-            .on_hover_text(
-                "Track this repository to show its issues and pull requests in the Issues and Pull requests tabs",
-            )
-            .clicked()
-        {
-            app.toggle_tracked(&selection.account_id, &selection.full_name);
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(url) = &repository_link
-                && ui
-                    .add(subtle_button(p, tr("Copy link")))
-                    .on_hover_text(&copy_hint)
+            icons::menu_button(ui, p, icons::Icon::More, tr("More actions"), |ui| {
+                if repo.is_some() {
+                    if icons::menu_item(ui, p, icons::Icon::Fork, tr("Fork")) {
+                        app.fork_repository(&key);
+                        ui.close();
+                    }
+                    if let Some(url) = &repository_link
+                        && icons::menu_item(ui, p, icons::Icon::Link, tr("Copy link"))
+                    {
+                        ui.ctx().copy_text(url.clone());
+                        app.set_status(tr_fmt!("Repository link copied: {}", url), false);
+                        ui.close();
+                    }
+                }
+                if let Some(upstream) = &upstream
+                    && icons::menu_item(
+                        ui,
+                        p,
+                        icons::Icon::Repository,
+                        &tr_fmt!("Open upstream: {}", upstream.full_name),
+                    )
+                {
+                    app.open_repository(&selection.account_id, &upstream.full_name);
+                    ui.close();
+                }
+                if app.repository_view.repo_flags.contains_key(&key) {
+                    ui.separator();
+                    if icons::menu_item(ui, p, icons::Icon::Trash, tr("Delete repository")) {
+                        app.repository_view.delete_repo_confirm = true;
+                        app.set_status(
+                            "Click the red trash icon to confirm repository deletion.",
+                            true,
+                        );
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(url) = repo.as_ref().map(|repo| repo.html_url.as_str()) {
+                let url = url.to_owned();
+                if icons::icon_button(ui, p, icons::Icon::External, tr("Open on forge")).clicked() {
+                    let _ = open::that(&url);
+                }
+            }
+            if let Some(flags) = flags {
+                if icons::icon_toggle(
+                    ui,
+                    p,
+                    icons::Icon::Pin,
+                    tracked,
+                    if tracked {
+                        tr("Stop tracking repository")
+                    } else {
+                        tr("Track repository")
+                    },
+                )
+                .clicked()
+                {
+                    app.toggle_tracked(&selection.account_id, &selection.full_name);
+                }
+                if ui
+                    .add_enabled_ui(!flags_busy, |ui| {
+                        icons::icon_toggle(
+                            ui,
+                            p,
+                            icons::Icon::Eye,
+                            flags.watched,
+                            if flags.watched {
+                                tr("Stop watching repository")
+                            } else {
+                                tr("Watch repository")
+                            },
+                        )
+                    })
+                    .inner
                     .clicked()
-            {
-                ui.ctx().copy_text(url.clone());
-                app.set_status(tr_fmt!("Repository link copied: {}", url), false);
+                {
+                    app.toggle_watch(&key);
+                }
+                if ui
+                    .add_enabled_ui(!flags_busy, |ui| {
+                        icons::icon_toggle(
+                            ui,
+                            p,
+                            icons::Icon::Star,
+                            flags.starred,
+                            if flags.starred {
+                                tr("Unstar repository")
+                            } else {
+                                tr("Star repository")
+                            },
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
+                    app.toggle_star(&key);
+                }
             }
-            if let Some(repo) = &repo {
-                link_button(ui, p, tr("Open on forge"), &repo.html_url);
-            }
-            if let Some(upstream) = &upstream {
-                link_button(ui, p, tr("Open upstream"), &upstream.html_url);
+            if app.repository_view.delete_repo_confirm {
+                if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel")).clicked() {
+                    app.repository_view.delete_repo_confirm = false;
+                }
+                if icons::icon_button_colored(
+                    ui,
+                    p,
+                    icons::Icon::Trash,
+                    tr("Confirm delete repository"),
+                    p.danger,
+                )
+                .clicked()
+                {
+                    app.delete_repository(&key);
+                }
             }
         });
     });
     if let Some(description) = repo.as_ref().and_then(|r| r.description.as_deref()) {
         ui.label(RichText::new(description).color(p.muted));
-    }
-    app.ensure_repo_flags(&key);
-    if let Some(repo) = &repo
-        && let Some(flags) = app.repository_view.repo_flags.get(&key).copied()
-    {
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let busy = app.repository_view.repo_flags_busy;
-            let star_label = if flags.starred {
-                tr_fmt!("Starred · {}", repo.stars)
-            } else {
-                tr_fmt!("Star · {}", repo.stars)
-            };
-            if ui
-                .add_enabled(!busy, subtle_button(p, star_label))
-                .on_hover_text(tr("Star or unstar this repository"))
-                .clicked()
-            {
-                app.toggle_star(&key);
-            }
-            let watch_label = if flags.watched { "Watching" } else { "Watch" };
-            if ui
-                .add_enabled(!busy, subtle_button(p, watch_label))
-                .on_hover_text(tr("Watch or stop watching this repository"))
-                .clicked()
-            {
-                app.toggle_watch(&key);
-            }
-            if ui
-                .add_enabled(!busy, subtle_button(p, tr("Fork")))
-                .on_hover_text(tr("Fork this repository into your account"))
-                .clicked()
-            {
-                app.fork_repository(&key);
-            }
-            if app.repository_view.delete_repo_confirm {
-                if ui
-                    .add_enabled(!busy, subtle_button(p, tr("Confirm delete repository")))
-                    .on_hover_text(tr("Permanently delete this repository on the forge"))
-                    .clicked()
-                {
-                    app.delete_repository(&key);
-                }
-                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
-                    app.repository_view.delete_repo_confirm = false;
-                }
-            } else if ui
-                .add_enabled(!busy, subtle_button(p, tr("Delete repository")))
-                .on_hover_text(tr(
-                    "Delete this repository on the forge (asks for confirmation)",
-                ))
-                .clicked()
-            {
-                app.repository_view.delete_repo_confirm = true;
-                app.set_status(
-                    "Click 'Confirm delete repository' to permanently delete it on the forge.",
-                    true,
-                );
-            }
-        });
     }
     if let Some(repo) = &repo {
         ui.horizontal_wrapped(|ui| {

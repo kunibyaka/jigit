@@ -2,7 +2,8 @@
 //! checkout, commit and push via the git CLI.
 
 use super::JigitApp;
-use super::widgets::{card, section_title, status_line};
+use super::icons;
+use super::widgets::{card, status_line};
 use crate::git::{LocalBranch, LocalChangedFile, LocalCommit, LocalRepoInfo, PullMode};
 use crate::i18n::tr;
 use crate::storage::RepoLocalLink;
@@ -31,6 +32,7 @@ pub struct LocalGitState {
     pub commits: Vec<LocalCommit>,
     pub commits_loading: bool,
     pub confirm_delete_branch: Option<String>,
+    pub expanded: bool,
     pub diff: Option<(String, String)>,
     pub diff_loading: bool,
     pub confirm_discard: Option<String>,
@@ -293,15 +295,64 @@ impl JigitApp {
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     app.bind_local_git_context();
-    ui.add_space(12.0);
-    section_title(
-        ui,
-        p,
-        tr("Local working copy"),
-        Some(tr(
-            "inspect working tree, diff, branches, clone, fetch, pull, commit and push with git",
-        )),
-    );
+    ui.add_space(10.0);
+    let summary = match &app.local_git.info {
+        Some(info) if info.conflicts > 0 => tr_fmt!(
+            "{} · {} changed · {} conflict(s)",
+            info.branch,
+            info.changed_files,
+            info.conflicts
+        ),
+        Some(info) => tr_fmt!("{} · {} changed file(s)", info.branch, info.changed_files),
+        None if app.local_git.path.trim().is_empty() => tr("Not linked").to_owned(),
+        None => app.local_git.path.trim().to_owned(),
+    };
+    ui.horizontal(|ui| {
+        if icons::icon_button(ui, p, icons::Icon::Branch, tr("Local working copy"))
+            .on_hover_text(tr("Toggle local working copy panel"))
+            .clicked()
+        {
+            app.local_git.expanded = !app.local_git.expanded;
+        }
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(tr("Local working copy"))
+                        .strong()
+                        .color(p.text),
+                )
+                .frame(false),
+            )
+            .on_hover_text(tr("Toggle local working copy panel"))
+            .clicked()
+        {
+            app.local_git.expanded = !app.local_git.expanded;
+        }
+        ui.label(RichText::new(summary).small().color(p.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icons::icon_toggle(
+                ui,
+                p,
+                icons::Icon::ChevronDown,
+                app.local_git.expanded,
+                tr("Toggle local working copy panel"),
+            )
+            .clicked()
+            {
+                app.local_git.expanded = !app.local_git.expanded;
+            }
+            if let Some(result) = &app.local_git.result {
+                let (message, color) = match result {
+                    Ok(message) => (message.clone(), p.success),
+                    Err(error) => (error.clone(), p.danger),
+                };
+                ui.label(RichText::new(message).small().color(color));
+            }
+        });
+    });
+    if !app.local_git.expanded {
+        return;
+    }
     ui.add_space(6.0);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());

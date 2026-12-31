@@ -58,6 +58,27 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Open upstream: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Открыть upstream: {}" $(, $args)*)
+        } else {
+            format!("Open upstream: {}" $(, $args)*)
+        }
+    };
+    ("{} · {} changed · {} conflict(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · изменено файлов: {} · конфликтов: {}" $(, $args)*)
+        } else {
+            format!("{} · {} changed · {} conflict(s)" $(, $args)*)
+        }
+    };
+    ("{} · {} changed file(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} · изменено файлов: {}" $(, $args)*)
+        } else {
+            format!("{} · {} changed file(s)" $(, $args)*)
+        }
+    };
     ("Could not open folder: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось открыть папку: {}" $(, $args)*)
@@ -2407,6 +2428,21 @@ fn russian(text: &str) -> Option<&'static str> {
         "Checks passed for #{}: {} passed." => "Проверки для #{} пройдены: {} успешно.",
         "Focus search (Ctrl+F)" => "Фокус на поиск (Ctrl+F)",
         "Refresh all connected accounts (Ctrl+R or F5)" => "Обновить все аккаунты (Ctrl+R или F5)",
+        "More actions" => "Другие действия",
+        "Track repository" => "Отслеживать репозиторий",
+        "Stop tracking repository" => "Перестать отслеживать репозиторий",
+        "Watch repository" => "Следить за репозиторием",
+        "Stop watching repository" => "Перестать следить за репозиторием",
+        "Star repository" => "Поставить звезду",
+        "Unstar repository" => "Снять звезду",
+        "Open upstream: {}" => "Открыть upstream: {}",
+        "Click the red trash icon to confirm repository deletion." => {
+            "Нажмите красную иконку корзины, чтобы подтвердить удаление репозитория."
+        }
+        "Not linked" => "Не привязан",
+        "Toggle local working copy panel" => "Показать или скрыть панель локальной копии",
+        "{} · {} changed · {} conflict(s)" => "{} · изменено файлов: {} · конфликтов: {}",
+        "{} · {} changed file(s)" => "{} · изменено файлов: {}",
         _ => return None,
     })
 }
