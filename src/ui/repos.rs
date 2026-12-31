@@ -93,9 +93,31 @@ impl JigitApp {
     /// Open the Repositories page and reveal the new-repository form for a
     /// connected live account.
     pub fn apply_repo_owners(&mut self, account_id: String, result: Result<Vec<String>, String>) {
-        if self.new_repo.account_id == account_id {
-            self.new_repo.owners_loading = false;
-            self.new_repo.owners = result.unwrap_or_default();
+        let settings_pending = self.repository_view.settings_owners_loading
+            && self.repository_view.settings_owners_account == account_id;
+        match result {
+            Ok(owners) => {
+                if self.new_repo.account_id == account_id {
+                    self.new_repo.owners_loading = false;
+                    self.new_repo.owners = owners.clone();
+                }
+                if settings_pending {
+                    self.repository_view.settings_owners_loading = false;
+                    self.repository_view.settings_owners = owners;
+                    self.repository_view.settings_owners_error = None;
+                }
+            }
+            Err(error) => {
+                if self.new_repo.account_id == account_id {
+                    self.new_repo.owners_loading = false;
+                    self.new_repo.owners.clear();
+                }
+                if settings_pending {
+                    self.repository_view.settings_owners_loading = false;
+                    self.repository_view.settings_owners.clear();
+                    self.repository_view.settings_owners_error = Some(error);
+                }
+            }
         }
     }
 

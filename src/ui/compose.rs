@@ -237,7 +237,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 Vec::new()
             } else {
                 let repo = app.compose.repo.trim().to_owned();
-                app.mention_candidates(&account_id, &repo)
+                app.mention_candidates(&account_id, &repo, None)
             };
             let output = egui::TextEdit::multiline(&mut app.compose.body)
                 .desired_rows(5)

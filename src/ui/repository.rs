@@ -355,6 +355,10 @@ pub struct RepositoryState {
     pub settings_default_branch: String,
     pub settings_new_name: String,
     pub settings_new_owner: String,
+    pub settings_owners: Vec<String>,
+    pub settings_owners_loading: bool,
+    pub settings_owners_error: Option<String>,
+    pub settings_owners_account: String,
     pub settings_archived: bool,
     pub settings_busy: bool,
     pub release_form: Option<ReleaseForm>,
@@ -481,6 +485,10 @@ impl RepositoryState {
         self.settings_default_branch.clear();
         self.settings_new_name.clear();
         self.settings_new_owner.clear();
+        self.settings_owners.clear();
+        self.settings_owners_loading = false;
+        self.settings_owners_error = None;
+        self.settings_owners_account.clear();
         self.settings_archived = false;
         self.settings_busy = false;
         self.release_form = None;
@@ -2355,13 +2363,63 @@ impl JigitApp {
         }
     }
 
-    pub(super) fn mention_candidates(&mut self, account_id: &str, repo: &str) -> Vec<String> {
+    pub(super) fn mention_candidates(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: Option<u64>,
+    ) -> Vec<String> {
         self.ensure_assignees(account_id, repo);
-        self.repository_view
-            .assignees
-            .get(&repo_items_key(account_id, repo))
-            .cloned()
-            .unwrap_or_default()
+        let repo_key = repo_items_key(account_id, repo);
+        let mut names = Vec::new();
+        if let Some(assignees) = self.repository_view.assignees.get(&repo_key) {
+            for name in assignees {
+                add_mention(&mut names, name);
+            }
+        }
+        if let Some(number) = number {
+            let item_key = comments_key(account_id, repo, number);
+            if let Some(issue) = self
+                .repository_view
+                .issues
+                .get(&repo_key)
+                .and_then(|items| items.iter().find(|item| item.number == number))
+            {
+                add_mention(&mut names, &issue.author);
+                for name in &issue.assignees {
+                    add_mention(&mut names, name);
+                }
+            }
+            if let Some(pull) = self
+                .repository_view
+                .pulls
+                .get(&repo_key)
+                .and_then(|items| items.iter().find(|item| item.number == number))
+            {
+                add_mention(&mut names, &pull.author);
+                for name in &pull.assignees {
+                    add_mention(&mut names, name);
+                }
+            }
+            if let Some(comments) = self.repository_view.comments.get(&item_key) {
+                for comment in comments {
+                    add_mention(&mut names, &comment.author);
+                }
+            }
+            if let Some(events) = self.repository_view.timelines.get(&item_key) {
+                for event in events {
+                    add_mention(&mut names, &event.actor);
+                }
+            }
+            if let Some(reviewers) = self.repository_view.pull_reviewers.get(&item_key) {
+                for name in reviewers {
+                    add_mention(&mut names, name);
+                }
+            }
+        }
+        names.sort_by_key(|name| name.to_ascii_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names
     }
 
     pub fn open_repo_settings(&mut self) {
@@ -2384,6 +2442,37 @@ impl JigitApp {
         self.repository_view.settings_new_owner.clear();
         self.repository_view.settings_archived = repo.archived;
         self.repository_view.repo_settings_open = true;
+        self.repository_view.settings_owners.clear();
+        self.repository_view.settings_owners_error = None;
+        self.repository_view.settings_owners_account = selection.account_id.clone();
+        self.repository_view.settings_owners_loading = false;
+        if !self.is_demo(&selection.account_id)
+            && let Some(account) = self
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == selection.account_id)
+        {
+            self.repository_view.settings_owners_loading = true;
+            self.worker.send(Command::LoadRepoOwners { account });
+        }
+    }
+
+    fn retry_repo_settings_owners(&mut self, account_id: &str) {
+        self.repository_view.settings_owners_error = None;
+        if self.is_demo(account_id) {
+            self.repository_view.settings_owners_loading = false;
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        self.repository_view.settings_owners_account = account_id.to_owned();
+        self.repository_view.settings_owners_loading = true;
+        self.worker.send(Command::LoadRepoOwners { account });
     }
 
     pub fn save_repo_settings(&mut self, account_id: &str, repo_name: &str) {
@@ -6484,15 +6573,84 @@ fn repo_settings_form(
                 .rsplit_once('/')
                 .map(|(owner, _)| owner)
                 .unwrap_or_default();
-            ui.add(
-                egui::TextEdit::singleline(&mut app.repository_view.settings_new_owner)
-                    .hint_text(tr_fmt!("current: {}", current_owner))
-                    .desired_width(180.0),
-            )
-            .labelled_by(label.id)
-            .on_hover_text(tr(
-                "Leave blank to keep the current owner; enter an organization or group to transfer",
-            ));
+            let keep_label = tr_fmt!("Keep current (@{})", current_owner);
+            let selected_text = if app.repository_view.settings_new_owner.trim().is_empty() {
+                keep_label.clone()
+            } else {
+                app.repository_view.settings_new_owner.clone()
+            };
+            let account_username = app
+                .all_accounts()
+                .into_iter()
+                .find(|account| account.id == account_id)
+                .map(|account| account.username)
+                .unwrap_or_default();
+            let mut choices: Vec<String> = Vec::new();
+            if !account_username.is_empty() {
+                choices.push(account_username.clone());
+            }
+            for owner in &app.repository_view.settings_owners {
+                if !owner.is_empty()
+                    && !choices
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(owner))
+                {
+                    choices.push(owner.clone());
+                }
+            }
+            let selected_value = app.repository_view.settings_new_owner.trim().to_owned();
+            if !selected_value.is_empty()
+                && !choices
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&selected_value))
+            {
+                choices.push(selected_value);
+            }
+            egui::ComboBox::new("repo_settings_owner", "")
+                .selected_text(RichText::new(&selected_text).small().color(p.text))
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut app.repository_view.settings_new_owner,
+                        String::new(),
+                        &keep_label,
+                    );
+                    for owner in &choices {
+                        let label = if owner.eq_ignore_ascii_case(&account_username) {
+                            tr_fmt!("{} (personal)", owner)
+                        } else {
+                            owner.clone()
+                        };
+                        ui.selectable_value(
+                            &mut app.repository_view.settings_new_owner,
+                            owner.clone(),
+                            label,
+                        );
+                    }
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(tr(
+                    "Pick a personal account or organization/group to transfer the repository to",
+                ));
+            if app.repository_view.settings_owners_loading {
+                ui.spinner();
+            }
+            if let Some(error) = app.repository_view.settings_owners_error.clone() {
+                ui.label(
+                    RichText::new(tr_fmt!("Could not load owners: {}", error))
+                        .small()
+                        .color(p.danger),
+                );
+                if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                    app.retry_repo_settings_owners(account_id);
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.repository_view.settings_new_owner)
+                        .hint_text(tr_fmt!("current: {}", current_owner))
+                        .desired_width(140.0),
+                );
+            }
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -8218,6 +8376,20 @@ fn body_view(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, body: Option<&s
     }
 }
 
+fn add_mention(names: &mut Vec<String>, name: &str) {
+    let name = name.trim().trim_start_matches('@');
+    if !name.is_empty()
+        && (name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')))
+        && !names
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+    {
+        names.push(name.to_owned());
+    }
+}
+
 fn mention_token(text: &str, cursor_char: usize) -> Option<(usize, usize, String)> {
     let char_count = text.chars().count();
     let cursor_char = cursor_char.min(char_count);
@@ -8299,7 +8471,7 @@ fn comment_composer_card(
     repo: &str,
     number: u64,
 ) {
-    let mention_candidates = app.mention_candidates(account_id, repo);
+    let mention_candidates = app.mention_candidates(account_id, repo, Some(number));
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -8948,8 +9120,13 @@ pub fn handle_list_keys(app: &mut JigitApp, ctx: &egui::Context) {
         || app.palette.open
         || app.show_shortcuts
         || ctx.egui_wants_keyboard_input()
-        || app.repository_view.selected_item.is_some()
     {
+        return;
+    }
+    if app.repository_view.selected_item.is_some() {
+        if app.repository_view.page_tab == RepoPageTab::PullRequests {
+            handle_pull_detail_keys(app, ctx);
+        }
         return;
     }
     let Some(selection) = app.repository_view.selection.clone() else {
@@ -9022,6 +9199,23 @@ pub fn handle_list_keys(app: &mut JigitApp, ctx: &egui::Context) {
     if enter && let Some((id, _)) = items.get(next) {
         app.repository_view.selected_item = Some(id.clone());
         app.repository_view.reset_item_forms();
+    }
+}
+
+fn handle_pull_detail_keys(app: &mut JigitApp, ctx: &egui::Context) {
+    let (overview, files, commits) = ctx.input_mut(|input| {
+        (
+            input.consume_key(egui::Modifiers::ALT, egui::Key::Num1),
+            input.consume_key(egui::Modifiers::ALT, egui::Key::Num2),
+            input.consume_key(egui::Modifiers::ALT, egui::Key::Num3),
+        )
+    });
+    if overview {
+        app.repository_view.pull_detail_tab = PullDetailTab::Overview;
+    } else if files {
+        app.repository_view.pull_detail_tab = PullDetailTab::Files;
+    } else if commits {
+        app.repository_view.pull_detail_tab = PullDetailTab::Commits;
     }
 }
 
@@ -9761,7 +9955,7 @@ fn issue_comment_card(
                                 ui.set_min_width(ui.available_width());
                                 if editing_this {
                                     let mention_candidates =
-                                        app.mention_candidates(account_id, repo);
+                                        app.mention_candidates(account_id, repo, Some(number));
                                     let mut form = app
                                         .repository_view
                                         .comment_editing
@@ -10467,16 +10661,30 @@ fn pull_main_column(
 ) {
     let detail_tab = app.repository_view.pull_detail_tab;
     ui.horizontal_wrapped(|ui| {
-        for (tab, icon, label) in [
+        for (tab, icon, label, shortcut) in [
             (
                 PullDetailTab::Overview,
                 icons::Icon::Comment,
                 tr("Overview"),
+                "Alt+1",
             ),
-            (PullDetailTab::Files, icons::Icon::Edit, tr("Files changed")),
-            (PullDetailTab::Commits, icons::Icon::Commit, tr("Commits")),
+            (
+                PullDetailTab::Files,
+                icons::Icon::Edit,
+                tr("Files changed"),
+                "Alt+2",
+            ),
+            (
+                PullDetailTab::Commits,
+                icons::Icon::Commit,
+                tr("Commits"),
+                "Alt+3",
+            ),
         ] {
-            if icons::tab_button(ui, p, icon, label, detail_tab == tab).clicked() {
+            if icons::tab_button(ui, p, icon, label, detail_tab == tab)
+                .on_hover_text(tr_fmt!("{} ({})", label, shortcut))
+                .clicked()
+            {
                 app.repository_view.pull_detail_tab = tab;
             }
         }
