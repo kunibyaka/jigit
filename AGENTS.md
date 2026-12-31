@@ -104,9 +104,10 @@ cargo run --release
 
 ## UI map
 
-- `src/ui/mod.rs` — shell, icon-only sidebar by default (`UiPrefs.sidebar_expanded`
-  toggles labels via the bottom-most arrow button, account switcher popup,
-  settings gear at the bottom), icon top bar
+- `src/ui/mod.rs` — shell, icon-only sidebar by default (`UiPrefs.sidebar_width`,
+  arrow button toggles 64/212px, drag handle on the right edge resizes within
+  56–280px and shows labels at >=140px; account switcher popup, settings gear at
+  the bottom), icon top bar
   (`+` create menu, refresh, search), onboarding, view routing, account
   switching, global shortcuts, Vim mode, navigation history.
 - `src/ui/icons.rs` — internal line-icon set painted with egui primitives
@@ -157,7 +158,11 @@ cargo run --release
   Jigit. Markdown files opened in the file viewer render as rich text too.
 - `src/ui/users.rs` — dashboard profile slots and activity heatmap.
 - `src/ui/accounts.rs` — account management with real account avatars/textures
-  (fallback initials), PAT/OAuth forms.
+  (fallback initials), token recheck (`Command::RecheckAccount`) with scope
+  refresh, icon actions, collapsible Add account form (`AccountForm.add_open`),
+  PAT/OAuth forms. Removing an OAuth account best-effort calls
+  `ForgeAdapter::revoke_oauth_token` (GitLab `POST /oauth/revoke`, Forgejo
+  `POST /login/oauth/revoke`; GitHub cannot revoke without a client secret).
 - `src/ui/compose.rs` — create issue/PR, optional local git branch push.
 - `src/ui/notifications.rs` — unified notification inbox with compact header,
   filter/forge selection in a filter-icon popup, group toggle icon, and row
@@ -292,7 +297,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   picker, supports ff-only/merge/rebase pulls, and offers two-click discard for
   tracked and untracked files, branch deletion (`git branch -d` with a two-click
   confirmation), a recent-commits list (`git log` via `LocalGitLog`), and an
-  **Open folder** action. `UiPrefs.local_git_path` remains the last-used path. The file viewer has an inline editor that commits through
+  **Open folder** action, **Commit & push**, **Discard all** (two-click) and
+  clickable recent commits showing `git show` local diffs. `UiPrefs.local_git_path`
+  remains the last-used path. The file viewer has an inline editor that commits through
   `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents, GitLab PUT
   repository file) using `RepoFile.sha` when available.
 - **Global search, CI logs & jobs:** Enter in the top search box opens
@@ -326,6 +333,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   and inline resolvable threads remain forge-limited). Comments show a
   two-click delete for the signed-in author and lazily loaded reaction bars.
   PR cards list reviewers with add/remove controls and a draft toggle.
+- **Issue page layout:** `show_issue_detail` renders a Codeberg-inspired
+  two-column layout: large title, status + opened-by line, issue description as
+  a comment-style card with reactions, then a chronological feed merging
+  non-comment timeline events (icon + actor) with comment cards (avatar,
+  header strip with Author badge, markdown body, lazy comment reactions,
+  two-click delete), followed by a comment composer. The right sidebar card
+  contains Labels/Assignees/Milestone with edit toggles and inline editors,
+  Participants avatars, Notifications subscribe button, Reference copy/open and
+  Edit/Close-Reopen actions. Falls back to a stacked layout below ~720px.
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
