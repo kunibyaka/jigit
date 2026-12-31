@@ -492,11 +492,19 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   disabled with `UiPrefs.check_updates`. Settings → Behaviour → Updates shows
   the current version, result, release notes, install/restart actions.
   `scripts/package-appimage.sh` builds a single `Jigit-<version>-<arch>.AppImage`
-  plus `SHA256SUMS` using appimagetool (`--appimage-extract-and-run`, no FUSE);
-  `.github/workflows/release.yml` builds on `v*` tags (and workflow_dispatch
-  artifacts), verifies the tag matches `Cargo.toml`, and publishes the
-  AppImage/checksum to the GitHub Release. `.github/workflows/ci.yml` runs fmt,
-  clippy and tests on push/PR.
+  plus local `SHA256SUMS` using appimagetool (`--appimage-extract-and-run`, no
+  FUSE); `scripts/package-windows.ps1` builds a portable
+  `Jigit-<version>-x86_64-windows.zip`; `scripts/package-macos.sh` builds
+  ad-hoc-signed `Jigit.app` bundles (Info.plist, .icns generated with
+  `sips`/`iconutil`) and `Jigit-<version>-<arch>.dmg` for both
+  `aarch64-apple-darwin` and `x86_64-apple-darwin` (`hdiutil`).
+  `.github/workflows/release.yml` runs Linux AppImage, Windows zip and macOS
+  DMG matrix jobs on `v*` tags (and workflow_dispatch artifacts), verifies the
+  tag matches `Cargo.toml`, collects all files into one release job, generates a
+  combined `SHA256SUMS`, and publishes them to the GitHub Release.
+  `.github/workflows/ci.yml` runs fmt, clippy and tests on push/PR. Windows and
+  macOS currently lack the Linux tray integration and `notify-send` desktop
+  notifications (tray is a portable no-op outside Linux).
 - **Memory profiling:** launch the release binary with an isolated
   `JIGIT_CONFIG_DIR` containing `"demo_enabled": true` and read `VmRSS` from
   `/proc/<pid>/status`; run the `ui_smoke` test binary under a Python

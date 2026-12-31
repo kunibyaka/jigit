@@ -37,14 +37,21 @@ Set `JIGIT_CONFIG_DIR=/some/folder` to keep configuration and fallback tokens in
 
 ## Releases
 
-Pushing a version tag builds and publishes a single Linux AppImage on GitHub Actions:
+Pushing a version tag builds and publishes packages for all supported desktop platforms on GitHub Actions:
 
 ```bash
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The workflow builds `Jigit-<version>-x86_64.AppImage` and `SHA256SUMS`, attaches them to the GitHub Release, and the app can verify and install updates from inside **Settings → Behaviour → Updates** when running the AppImage. You can also build one locally with `./scripts/package-appimage.sh`.
+The release workflow produces:
+
+- Linux: `Jigit-<version>-x86_64.AppImage` (single-file AppImage; in-app verified self-update works when running the AppImage);
+- Windows: `Jigit-<version>-x86_64-windows.zip` (portable executable);
+- macOS: `Jigit-<version>-aarch64.dmg` and `Jigit-<version>-x86_64.dmg` (ad-hoc signed app bundles with drag-to-Applications layout);
+- a combined `SHA256SUMS` file for all assets.
+
+The workflow also verifies that the tag matches the version in `Cargo.toml`. You can build packages locally with `./scripts/package-appimage.sh` (Linux), `./scripts/package-macos.sh` (macOS), or `./scripts/package-windows.ps1` (Windows). In-app update checks compare against the latest GitHub Release and can verify and install the Linux AppImage from **Settings → Behaviour → Updates**.
 
 ```bash
 cargo fmt --check
