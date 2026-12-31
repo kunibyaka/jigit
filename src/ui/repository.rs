@@ -247,6 +247,7 @@ pub struct RepositoryState {
     pub tags: HashMap<String, Vec<RepoTag>>,
     pub tag_loading: Vec<String>,
     pub tag_errors: HashMap<String, String>,
+    pub selected_tag: Option<RepoTag>,
     pub return_view: Option<super::View>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
@@ -436,6 +437,7 @@ impl RepositoryState {
         self.tags.clear();
         self.tag_loading.clear();
         self.tag_errors.clear();
+        self.selected_tag = None;
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -641,6 +643,7 @@ impl JigitApp {
             self.repository_view.return_view = Some(self.view);
         }
         self.repository_view.selected_item = item_id;
+        self.repository_view.selected_tag = None;
         self.repository_view.reset_item_forms();
         self.repository_view.commit_detail = None;
         if !same_repo {
@@ -732,6 +735,10 @@ impl JigitApp {
     pub fn go_back_in_repository(&mut self) -> bool {
         if self.repository_view.commit_detail.is_some() {
             self.close_commit_detail();
+            return true;
+        }
+        if self.repository_view.selected_tag.is_some() {
+            self.repository_view.selected_tag = None;
             return true;
         }
         if self.repository_view.browser.file_path.is_some() {
@@ -3272,6 +3279,29 @@ impl JigitApp {
         }
     }
 
+    pub fn open_tag_page(&mut self, tag: RepoTag) {
+        self.repository_view.selected_tag = Some(tag);
+        self.repository_view.commit_detail = None;
+        self.repository_view.selected_item = None;
+        self.repository_view.reset_item_forms();
+    }
+
+    pub fn browse_tag_files(&mut self) {
+        let Some(tag) = self.repository_view.selected_tag.clone() else {
+            return;
+        };
+        self.repository_view.selected_tag = None;
+        self.repository_view.commit_detail = None;
+        self.repository_view.browser.branch = tag.name;
+        self.repository_view.browser.path.clear();
+        self.repository_view.browser.overview = None;
+        self.repository_view.browser.clear_entry_commits();
+        self.repository_view.browser.error = None;
+        self.repository_view.browser.loading = false;
+        self.clear_repo_file();
+        self.repository_view.page_tab = RepoPageTab::Code;
+    }
+
     pub fn open_commit_detail(&mut self, sha: String) {
         self.repository_view.commit_detail = Some(CommitDetailState {
             sha,
@@ -5522,6 +5552,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         show_commit_detail(app, ui, p);
         return;
     }
+    if app.repository_view.selected_tag.is_some() {
+        show_tag_detail(app, ui, p);
+        return;
+    }
 
     // Codeberg-style repository tabs.
     let issue_count = app.repository_view.issues.get(&key).map(Vec::len);
@@ -6749,6 +6783,126 @@ fn repo_settings_form(
     }
 }
 
+fn show_tag_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    let Some(tag) = app.repository_view.selected_tag.clone() else {
+        return;
+    };
+    let repo_name = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| selection.full_name.clone())
+        .unwrap_or_default();
+    let source_repo = repo_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&repo_name)
+        .to_owned();
+    let mut open_commit: Option<String> = None;
+    let mut browse_files = false;
+    let mut download_zip = false;
+    let mut download_tar = false;
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+        icons::paint(ui.painter(), rect, icons::Icon::Tag, p.brand_strong);
+        ui.label(RichText::new(tr("Tag")).size(18.0).strong().color(p.text));
+        badge(ui, p, &tag.name, p.brand_soft, p.brand_strong);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(url) = &tag.html_url {
+                link_button(ui, p, tr("Open on forge"), url);
+            }
+            if tag.tar_url.is_some() && ui.add(subtle_button(p, "TAR.GZ")).clicked() {
+                download_tar = true;
+            }
+            if tag.zip_url.is_some() && ui.add(subtle_button(p, "ZIP")).clicked() {
+                download_zip = true;
+            }
+        });
+    });
+    ui.add_space(10.0);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("Commit")).small().strong().color(p.muted));
+            if let Some(sha) = tag
+                .commit_sha
+                .as_deref()
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty())
+            {
+                let short: String = sha.chars().take(10).collect();
+                if clickable_name_colored(ui, p, &short, p.brand_strong, true)
+                    .on_hover_text(tr("View commit details"))
+                    .clicked()
+                {
+                    open_commit = Some(sha.to_owned());
+                }
+            } else {
+                ui.label(RichText::new(tr("Unknown commit")).small().color(p.muted));
+            }
+            if let Some(date) = tag.created_at {
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
+                ui.label(
+                    RichText::new(super::relative_time(date))
+                        .small()
+                        .color(p.muted),
+                )
+                .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+            }
+        });
+        if let Some(title) = tag
+            .commit_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            ui.add_space(4.0);
+            ui.label(RichText::new(title).color(p.text));
+        }
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(primary_button(p, tr("Browse files at tag")))
+                .on_hover_text(tr("Open the repository code browser at this tag"))
+                .clicked()
+            {
+                browse_files = true;
+            }
+            if let Some(url) = &tag.zip_url
+                && ui
+                    .add(subtle_button(p, tr("Download ZIP")))
+                    .on_hover_text(tr("Download tag source as ZIP"))
+                    .clicked()
+            {
+                let filename = tr_fmt!("{source_repo}-{}.zip", tag.name);
+                app.download_release_asset(url, &filename, &tag.name, None);
+            }
+            if let Some(url) = &tag.tar_url
+                && ui
+                    .add(subtle_button(p, tr("Download TAR.GZ")))
+                    .on_hover_text(tr("Download tag source as TAR.GZ"))
+                    .clicked()
+            {
+                let filename = tr_fmt!("{source_repo}-{}.tar.gz", tag.name);
+                app.download_release_asset(url, &filename, &tag.name, None);
+            }
+        });
+    });
+    if let Some(sha) = open_commit {
+        app.open_commit_detail(sha);
+    } else if browse_files {
+        app.browse_tag_files();
+    } else if download_zip {
+        if let Some(url) = tag.zip_url.as_deref() {
+            let filename = tr_fmt!("{source_repo}-{}.zip", tag.name);
+            app.download_release_asset(url, &filename, &tag.name, None);
+        }
+    } else if download_tar && let Some(url) = tag.tar_url.as_deref() {
+        let filename = tr_fmt!("{source_repo}-{}.tar.gz", tag.name);
+        app.download_release_asset(url, &filename, &tag.name, None);
+    }
+}
+
 fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let loading = app
         .repository_view
@@ -6819,7 +6973,12 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 icons::paint(ui.painter(), rect, icons::Icon::Tag, p.brand_strong);
-                ui.label(RichText::new(&tag.name).strong().color(p.text));
+                if clickable_name(ui, p, &tag.name, true)
+                    .on_hover_text(tr("Open tag page inside Jigit"))
+                    .clicked()
+                {
+                    app.open_tag_page(tag.clone());
+                }
                 if let Some(sha) = tag
                     .commit_sha
                     .as_deref()
@@ -6844,8 +7003,18 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
                     )
                     .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
                 }
-                if let Some(url) = &tag.html_url {
-                    link_button(ui, p, tr("Open tag"), url);
+                if ui
+                    .add(subtle_button(p, tr("Open tag")))
+                    .on_hover_text(tr("Open tag page inside Jigit"))
+                    .clicked()
+                {
+                    app.open_tag_page(tag.clone());
+                }
+                if let Some(url) = &tag.html_url
+                    && icons::icon_button(ui, p, icons::Icon::External, tr("Open tag on forge"))
+                        .clicked()
+                {
+                    let _ = open::that(url);
                 }
                 if let Some(url) = &tag.zip_url
                     && ui

@@ -2841,6 +2841,16 @@ fn russian(text: &str) -> Option<&'static str> {
         "Download tag source as TAR.GZ" => "Скачать исходник тега в TAR.GZ",
         "{} tag(s)" => "Тегов: {}",
         "Could not load tags: {}" => "Не удалось загрузить теги: {}",
+        "Open tag page inside Jigit" => "Открыть страницу тега в Jigit",
+        "Open tag on forge" => "Открыть тег на forge",
+        "Unknown commit" => "Неизвестный коммит",
+        "View commit details" => "Просмотреть детали коммита",
+        "Browse files at tag" => "Открыть файлы на этом теге",
+        "Open the repository code browser at this tag" => {
+            "Открыть браузер кода репозитория на этом теге"
+        }
+        "Download ZIP" => "Скачать ZIP",
+        "Download TAR.GZ" => "Скачать TAR.GZ",
         _ => return None,
     })
 }

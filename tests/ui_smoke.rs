@@ -448,6 +448,24 @@ fn all_views_render_with_demo_data() {
         maybe_save(&frame, name);
     }
 
+    // In-app tag detail page opened from the Releases tab tags list.
+    if let Some(tag) = h
+        .state()
+        .repository_view
+        .tags
+        .values()
+        .next()
+        .and_then(|tags| tags.first())
+        .cloned()
+    {
+        h.state_mut().open_tag_page(tag);
+        h.run();
+        let tag_img = h.render().expect("render tag detail page");
+        maybe_save(&tag_img, "repository-tag.png");
+    }
+    h.state_mut().open_repository(&account_id, "acme/relay");
+    h.run();
+
     // Command palette overlay.
     h.state_mut().view = View::Dashboard;
     h.state_mut().open_palette();
