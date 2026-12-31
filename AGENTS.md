@@ -361,6 +361,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   directly. Search result cards show the originating account's forge name and host
   (`forge_dot` + `GitHub · github.com` / `Codeberg · codeberg.org`, falling back
   to the URL host) so multi-forge/multi-instance results are distinguishable.
+  The Search view also renders multi-select instance filter chips grouped by
+  `forge|host` (`GlobalSearchState.selected_instances`, empty = all); selecting
+  chips filters hits locally and shows a no-results message when none match.
   `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
   qualifiers; a bare single-token `owner/repo` (without a dot in the repo
   segment) is treated as the `repo:` shorthand. Repo-scoped searches call
