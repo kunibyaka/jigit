@@ -238,10 +238,12 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   icons for two-click deletion. Own comments can be edited inline (GitHub
   PATCH issue comment, GitLab PUT note, Forgejo PATCH issue comment), the
   comment composer and issue/PR compose body offer Write/Preview Markdown
-  tabs, `@mention` typing shows candidate suggestions from repository assignees
-  (`mention_token`/`mention_suggestions` in `repository.rs`), and unfinished
-  comment/composer drafts persist in `UiPrefs.comment_drafts` /
-  `UiPrefs.compose_draft`. PR check actions (refresh, logs, rerun, cancel)
+  tabs, `@mention` typing shows candidate suggestions from repository
+  assignees, issue/PR authors, timeline actors, comment authors and reviewers
+  (`mention_candidates`, `mention_token`/`mention_suggestions` in
+  `repository.rs`), and unfinished comment/composer drafts persist in
+  `UiPrefs.comment_drafts` / `UiPrefs.compose_draft`. PR detail tabs support
+  `Alt+1`/`Alt+2`/`Alt+3` (Overview / Files changed / Commits). PR check actions (refresh, logs, rerun, cancel)
   are icon buttons; repository header actions are icon toggles (track, watch,
   star) plus an overflow menu (fork, copy link, upstream, delete) and a red
   confirmation trash icon. Local git starts collapsed as a one-line summary
@@ -312,8 +314,11 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   (unified diff hunks applied via `git apply --cached`) and paginated commit
   history (`LocalGitState.log_limit` default 20; **Load more commits** adds 20).
   `probe` resolves the branch being rebased from `.git/rebase-{merge,apply}/
-  head-name` while HEAD is detached. `UiPrefs.local_git_path` remains the
-  last-used path. The file viewer has an inline editor that commits through
+  head-name` while HEAD is detached and reports `LocalRepoInfo.operation`
+  (`merge`, `rebase`, `cherry-pick`, `revert`). The panel shows an in-progress
+  badge with operation-specific Continue/Abort actions, offers `merge_continue`,
+  and opens changed/conflict files in the default editor. `UiPrefs.local_git_path`
+  remains the last-used path. The file viewer has an inline editor that commits through
   `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents, GitLab PUT
   repository file) using `RepoFile.sha` when available.
 - **Global search, CI logs & jobs:** Enter in the top search box opens
@@ -383,7 +388,11 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   with graceful degradation, `update_comment` on all adapters, and
   `update_repo_settings` on all adapters (metadata, archive, default branch,
   rename via PATCH name/path, transfer via GitHub/Forgejo `/transfer` +
-  GitLab `namespace_id` lookup).
+  GitLab `namespace_id` lookup). GitLab project paths may contain nested
+  groups (`group/subgroup/project`): `validate_project_path` /
+  `split_project_path` encode the full path and split the namespace at the
+  final slash. The transfer owner picker reuses `LoadRepoOwners` and falls
+  back to an editable field when the owner list request fails.
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
@@ -403,9 +412,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   homepage, topics, archive, default branch, new name and new owner);
   `JigitApp::open_new_repository_form` exposes creation from the top `+` menu
   and command palette, and the repository overflow menu opens the inline
-  settings form with rename/transfer fields. Renaming updates selection,
-  tracked repo config/cache and local clone links. Demo mode mutates local
-  state instead of network. Successful workspaces are saved to
+  settings form with rename/transfer fields and an organization/group owner
+  picker. Renaming updates selection, tracked repo config/cache and local
+  clone links. Demo mode mutates local state instead of network. Successful workspaces are saved to
   `cache/<account>.json` and loaded on the next launch before the background
   refresh finishes.
 - **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64, range
@@ -473,6 +482,21 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
 - **Settings & notifications:** `AppConfig` stores language, refresh interval (min 30 s),
   response-cache entries/MiB (0 disables; applied at startup), optional proxy
   URL (applied at startup), and desktop notifications via `notify-send`.
+- **Updates & delivery:** `src/updater.rs` checks the GitHub Releases API
+  (`kunibyaka/jigit/releases/latest`, constant `DEFAULT_RELEASE_API`), selects
+  an `.AppImage` asset and `SHA256SUMS`, compares semver-ish tags, and can
+  download/verify/atomically replace the running AppImage (`APPIMAGE` env or
+  `.AppImage` executable name). Worker commands/events are `CheckForUpdates` /
+  `InstallUpdate` → `UpdateChecked` / `UpdateInstalled`; checks run on startup
+  at most every 6 hours unless `JIGIT_DISABLE_UPDATE_CHECK=1` and can be
+  disabled with `UiPrefs.check_updates`. Settings → Behaviour → Updates shows
+  the current version, result, release notes, install/restart actions.
+  `scripts/package-appimage.sh` builds a single `Jigit-<version>-<arch>.AppImage`
+  plus `SHA256SUMS` using appimagetool (`--appimage-extract-and-run`, no FUSE);
+  `.github/workflows/release.yml` builds on `v*` tags (and workflow_dispatch
+  artifacts), verifies the tag matches `Cargo.toml`, and publishes the
+  AppImage/checksum to the GitHub Release. `.github/workflows/ci.yml` runs fmt,
+  clippy and tests on push/PR.
 - **Memory profiling:** launch the release binary with an isolated
   `JIGIT_CONFIG_DIR` containing `"demo_enabled": true` and read `VmRSS` from
   `/proc/<pid>/status`; run the `ui_smoke` test binary under a Python
