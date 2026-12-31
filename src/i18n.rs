@@ -2886,8 +2886,11 @@ fn russian(text: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    static LANGUAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn translates_known_strings_and_falls_back_to_english() {
+        let _guard = LANGUAGE_LOCK.lock().unwrap();
         set_language(Language::English);
         assert_eq!(tr("Settings"), "Settings");
         assert_eq!(tr("Untranslated string"), "Untranslated string");
@@ -2902,6 +2905,7 @@ mod tests {
 
     #[test]
     fn translates_format_templates_with_arguments() {
+        let _guard = LANGUAGE_LOCK.lock().unwrap();
         set_language(Language::English);
         let error = "boom";
         assert_eq!(
