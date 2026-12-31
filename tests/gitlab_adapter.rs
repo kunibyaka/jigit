@@ -413,6 +413,16 @@ async fn gitlab_global_search_ci_jobs_logs_and_actions() {
         if method == "POST" && target.contains("/pipelines/88/cancel") {
             return json_response(r#"{"id":88,"status":"canceled"}"#);
         }
+        if target.starts_with("/api/v4/search?") && target.contains("scope=blobs") {
+            return json_response(
+                r#"[{"project_id":7,"path":"src/lib.rs","filename":"lib.rs","ref":"main"}]"#,
+            );
+        }
+        if target == "/api/v4/projects/7" {
+            return json_response(
+                r#"{"path_with_namespace":"group/project","web_url":"http://gitlab.test/group/project"}"#,
+            );
+        }
         if target.starts_with("/api/v4/search?") && target.contains("scope=issues") {
             return json_response(
                 r#"[{"id":1,"iid":4,"title":"Broken build","state":"opened","project_id":7,"web_url":"http://gitlab.test/group/project/-/issues/4"}]"#,
@@ -474,6 +484,15 @@ async fn gitlab_global_search_ci_jobs_logs_and_actions() {
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].title, "alice");
     assert_eq!(users[0].subtitle, "Alice");
+    let code = adapter
+        .search_code(&http, &account, "test-token", "broken", 10)
+        .await
+        .unwrap();
+    assert_eq!(code.len(), 1);
+    assert_eq!(code[0].kind, "code");
+    assert_eq!(code[0].title, "src/lib.rs");
+    assert_eq!(code[0].repo_full_name, "group/project");
+    assert!(code[0].html_url.ends_with("/-/blob/main/src/lib.rs"));
 
     let jobs = adapter
         .pull_request_jobs(&http, &account, "test-token", "group/project", 5)
@@ -527,6 +546,11 @@ async fn github_global_search_ci_jobs_logs_and_actions() {
         }
         if method == "POST" && target.contains("/actions/runs/501/cancel") {
             return json_response("{}");
+        }
+        if target.starts_with("/api/v3/search/code?") {
+            return json_response(
+                r#"{"items":[{"path":"src/lib.rs","html_url":"https://github.com/acme/demo/blob/main/src/lib.rs","repository":{"full_name":"acme/demo","owner":{"login":"alice"}}}]}"#,
+            );
         }
         if target.starts_with("/api/v3/search/issues?") {
             return json_response(
@@ -591,6 +615,14 @@ async fn github_global_search_ci_jobs_logs_and_actions() {
         .unwrap();
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].title, "alice");
+    let code = adapter
+        .search_code(&http, &account, "test-token", "bug", 10)
+        .await
+        .unwrap();
+    assert_eq!(code.len(), 1);
+    assert_eq!(code[0].kind, "code");
+    assert_eq!(code[0].repo_full_name, "acme/demo");
+    assert_eq!(code[0].author, "alice");
 
     let jobs = adapter
         .pull_request_jobs(&http, &account, "test-token", "acme/demo", 3)
