@@ -9939,7 +9939,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
             .map(|selection| app.forge_for(&selection.account_id))
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
         let selection_key = issue_list_selection_key(key);
-        let selected_pos = app.list_selection.get(&selection_key).copied().unwrap_or(0);
+        let selected_pos = app.list_selection.get(&selection_key).copied();
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             for (position, index) in filtered.iter().enumerate() {
@@ -9955,7 +9955,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
                 else {
                     continue;
                 };
-                let is_selected = position == selected_pos;
+                let is_selected = selected_pos == Some(position);
                 egui::Frame::default()
                     .fill(if is_selected { p.brand_soft } else { p.panel })
                     .corner_radius(6.0)
@@ -11032,7 +11032,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
             .map(|selection| app.forge_for(&selection.account_id))
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
         let selection_key = pull_list_selection_key(key);
-        let selected_pos = app.list_selection.get(&selection_key).copied().unwrap_or(0);
+        let selected_pos = app.list_selection.get(&selection_key).copied();
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             for (position, index) in filtered.iter().enumerate() {
@@ -11048,7 +11048,7 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
                 else {
                     continue;
                 };
-                let is_selected = position == selected_pos;
+                let is_selected = selected_pos == Some(position);
                 egui::Frame::default()
                     .fill(if is_selected { p.brand_soft } else { p.panel })
                     .corner_radius(6.0)

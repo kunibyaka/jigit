@@ -452,6 +452,7 @@ pub fn menu_button<R>(
     let response = icon_button(ui, p, icon, tooltip);
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(190.0);
+        ui.set_max_width(240.0);
         let _ = content(ui);
     });
     response
@@ -557,7 +558,7 @@ pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: b
 
 /// Menu row with an icon and label. Returns true when clicked.
 pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
-    let width = ui.available_width().max(170.0);
+    let width = ui.available_width().clamp(170.0, 220.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     if hovered {
@@ -591,7 +592,7 @@ pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
 
 /// Menu row with a custom right-side shortcut hint.
 pub fn menu_item_with_hint(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, hint: &str) -> bool {
-    let width = ui.available_width().max(170.0);
+    let width = ui.available_width().clamp(170.0, 240.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     if hovered {
