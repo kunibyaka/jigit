@@ -221,11 +221,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   in the background and append as they arrive; Commits fetch 50-item pages with **Load more commits** and load
   compact additions/deletions stats per commit. Releases are loaded lazily only
   when the Releases tab is opened.
-- **Top bar search:** normally collapsed to the magnifier toggle; clicking it
-  or pressing `Ctrl+F` expands the input (`search_open` + animated width via
+- **Top bar search:** the single unified search input, normally collapsed to
+  the magnifier toggle; clicking it, pressing `Ctrl+F` or `/` (when no text
+  field is focused) expands the input (`search_open` + animated width via
   `Context::animate_value_with_time`, 0.18 s) and requests focus. `Esc`
   collapses an empty search; an empty field also collapses on focus loss.
-  Non-empty searches stay visible.
+  Non-empty searches stay visible. The Search view has no second input — it
+  renders history/help/repositories buttons and results only; the
+  Repositories page has no in-page search input either (typing in the top bar
+  filters its list locally, Enter runs unified search with repository hits).
 - **Dashboard & themes:** five themes (`Fjord Light`, `Fjord Dark`, `Midnight`,
   `Nord`, `Orchid`) stored in config; dark theme default. Dashboard profile
   avatar is an edge-to-edge cover without outline; All accounts mode aggregates
@@ -306,7 +310,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
 - **Vim mode:** opt-in in Settings; only when no text field is focused.
   `j`/`k` scroll down/up (negative/positive egui `smooth_scroll_delta.y`),
   `h`/`l` left/right, `gg` top, `G` bottom, `Ctrl+D`/`Ctrl+U` half-page,
-  `Ctrl+F`/`Ctrl+B` page.
+  `Ctrl+B` page. `Ctrl+F` is reserved for the global Search shortcut (the Vim
+  handler no longer consumes it) and `/` also opens/focuses the top search
+  field, matching Vim's search key.
 - **Tracked repositories:** stored in `UiPrefs.tracked_repos`; they power
   Issues, Pull requests, Last updates and repo cache retention. Missing repo
   metadata is fetched via `/repos/{owner}/{repo}` and cached; latest commit is
@@ -349,7 +355,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   `View::Search` (`src/ui/search.rs`), calling `search_issues`, `search_users`
   and `search_code` (GitHub search API, GitLab `/search` with `scope=blobs` +
   `/users`, Forgejo user search; Forgejo has no global issue/code search).
-  `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
+  The Search view groups unified hits by kind: Repositories (from
+  `search_repositories`, mapped by `repo_search_hit` in `worker.rs`), Issues,
+  Pull requests, Code, and Users. `open_search_hit` opens repository hits
+  directly. `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
   qualifiers; a bare single-token `owner/repo` (without a dot in the repo
   segment) is treated as the `repo:` shorthand. Repo-scoped searches call
   `search_repo_items` instead of forge-wide code/user search (GitHub adds a
