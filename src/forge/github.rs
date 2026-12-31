@@ -1734,6 +1734,97 @@ impl ForgeAdapter for GithubAdapter {
         Ok(())
     }
 
+    async fn pull_request_check_logs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<String, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_url = format!("{repo_url}/pulls/{number}");
+        let pr_response =
+            send_with_retry(|| self.request(http, Method::GET, pr_url.clone(), token)).await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let head_ref = pr
+            .pointer("/head/ref")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if head_ref.is_empty() {
+            return Err(ForgeError::Unsupported(
+                "the pull request has no head branch".into(),
+            ));
+        }
+        let runs_url = format!("{repo_url}/commits/{head_ref}/check-runs?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let mut logs = String::new();
+        let mut any = false;
+        for run in raw
+            .get("check_runs")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let name = run
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("check");
+            let status = run
+                .get("status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let conclusion = run
+                .get("conclusion")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let output = run.get("output");
+            let title = output
+                .and_then(|output| output.get("title"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let summary = output
+                .and_then(|output| output.get("summary"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let text = output
+                .and_then(|output| output.get("text"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if title.is_empty() && summary.is_empty() && text.is_empty() && conclusion != "failure"
+            {
+                continue;
+            }
+            any = true;
+            logs.push_str(&format!("== {name} [{status} {conclusion}] ==\n"));
+            if !title.is_empty() {
+                logs.push_str(title);
+                logs.push('\n');
+            }
+            if !summary.is_empty() {
+                logs.push_str(summary);
+                logs.push('\n');
+            }
+            if !text.is_empty() {
+                logs.push_str(text);
+                logs.push('\n');
+            }
+            logs.push('\n');
+            if logs.len() > 20_000 {
+                logs.truncate(20_000);
+                logs.push_str("\n… logs truncated");
+                break;
+            }
+        }
+        if !any {
+            logs.push_str("No check output was provided by GitHub for this pull request.");
+        }
+        Ok(logs)
+    }
+
     async fn pull_request_checks(
         &self,
         http: &Client,

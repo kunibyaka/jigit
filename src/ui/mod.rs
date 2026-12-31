@@ -1821,6 +1821,9 @@ impl JigitApp {
                 } => {
                     self.apply_global_search(query, hits, errors);
                 }
+                Event::CheckLogsLoaded { key, result } => {
+                    self.apply_check_logs(key, result);
+                }
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         && matches!(

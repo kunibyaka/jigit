@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not load check logs: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить логи проверок: {}" $(, $args)*)
+        } else {
+            format!("Could not load check logs: {}" $(, $args)*)
+        }
+    };
     ("Searching as @{} on {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Поиск от @{} на {}" $(, $args)*)
@@ -2046,6 +2053,9 @@ fn russian(text: &str) -> Option<&'static str> {
         "Connect an account to search forge issues and users." => {
             "Подключите аккаунт, чтобы искать issues и пользователей на forge."
         }
+        "Show check logs" => "Показать логи проверок",
+        "Loading check logs..." => "Загрузка логов проверок...",
+        "Load output for the pull request checks" => "Загрузить вывод проверок pull request",
         _ => return None,
     })
 }

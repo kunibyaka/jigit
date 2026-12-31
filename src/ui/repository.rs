@@ -292,6 +292,9 @@ pub struct RepositoryState {
     pub pull_checks: HashMap<String, Vec<CheckStatus>>,
     pub pull_checks_loading: Vec<String>,
     pub pull_checks_errors: HashMap<String, String>,
+    pub check_logs: HashMap<String, String>,
+    pub check_logs_loading: Vec<String>,
+    pub check_logs_errors: HashMap<String, String>,
     pub review_threads: HashMap<String, Vec<ReviewThread>>,
     pub review_threads_loading: Vec<String>,
     pub review_threads_errors: HashMap<String, String>,
@@ -386,6 +389,9 @@ impl RepositoryState {
         self.pull_checks.clear();
         self.pull_checks_loading.clear();
         self.pull_checks_errors.clear();
+        self.check_logs.clear();
+        self.check_logs_loading.clear();
+        self.check_logs_errors.clear();
         self.review_threads.clear();
         self.review_threads_loading.clear();
         self.review_threads_errors.clear();
@@ -1611,6 +1617,49 @@ impl JigitApp {
                 self.set_status("Comment updated.", false);
             }
             Err(err) => self.set_status(format!("Could not edit comment: {err}"), true),
+        }
+    }
+
+    pub fn load_check_logs(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.check_logs_loading.contains(&key) {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.check_logs.insert(
+                key,
+                "== build ==\n[ok] all checks passed\n== lint ==\n[ok] clippy clean\n".into(),
+            );
+            return;
+        }
+        self.repository_view.check_logs_errors.remove(&key);
+        self.repository_view.check_logs_loading.push(key);
+        self.worker.send(Command::LoadCheckLogs {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn apply_check_logs(&mut self, key: String, result: Result<String, String>) {
+        self.repository_view
+            .check_logs_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(logs) => {
+                self.repository_view.check_logs_errors.remove(&key);
+                self.repository_view.check_logs.insert(key, logs);
+            }
+            Err(err) => {
+                self.repository_view.check_logs_errors.insert(key, err);
+            }
         }
     }
 
@@ -8131,6 +8180,53 @@ fn pull_checks_section(
                 let _ = open::that(url);
             }
         });
+    }
+    ui.add_space(6.0);
+    if app
+        .repository_view
+        .check_logs_loading
+        .iter()
+        .any(|id| id == &key)
+    {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(tr("Loading check logs..."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+    } else if let Some(logs) = app.repository_view.check_logs.get(&key).cloned() {
+        egui::Frame::default()
+            .fill(p.field_bg)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width());
+                egui::ScrollArea::both()
+                    .id_salt(("check_logs", key.as_str()))
+                    .max_height(240.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(logs).monospace().small().color(p.text))
+                                .selectable(true),
+                        );
+                    });
+            });
+    } else if let Some(error) = app.repository_view.check_logs_errors.get(&key).cloned() {
+        ui.label(
+            RichText::new(tr_fmt!("Could not load check logs: {}", error))
+                .small()
+                .color(p.muted),
+        );
+    } else if ui
+        .add(subtle_button(p, tr("Show check logs")))
+        .on_hover_text(tr("Load output for the pull request checks"))
+        .clicked()
+    {
+        app.load_check_logs(account_id, repo, number);
     }
 }
 

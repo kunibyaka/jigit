@@ -629,6 +629,20 @@ pub trait ForgeAdapter: Send + Sync {
         ))
     }
 
+    /// Human-readable logs / output for the checks of a pull request head.
+    async fn pull_request_check_logs(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<String, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "CI logs are not supported by this forge".into(),
+        ))
+    }
+
     /// Inline review comment threads for a pull request.
     async fn pull_request_review_threads(
         &self,

@@ -372,6 +372,11 @@ pub enum Command {
         accounts: Vec<Account>,
         query: String,
     },
+    LoadCheckLogs {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -649,6 +654,10 @@ pub enum Event {
         query: String,
         hits: Vec<GlobalSearchHit>,
         errors: Vec<String>,
+    },
+    CheckLogsLoaded {
+        key: String,
+        result: Result<String, String>,
     },
     RepoFileRawLoaded {
         key: String,
@@ -2511,6 +2520,25 @@ async fn handle_command(
             Event::SubscriptionUpdated {
                 key,
                 subscribed,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadCheckLogs {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_check_logs(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::CheckLogsLoaded {
+                key,
                 result: result.map_err(|e| e.to_string()),
             }
         }

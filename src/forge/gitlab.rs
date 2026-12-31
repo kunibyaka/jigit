@@ -1270,6 +1270,89 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(())
     }
 
+    async fn pull_request_check_logs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<String, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let mr_url = format!("{base}/merge_requests/{number}");
+        let mr_response =
+            send_with_retry(|| self.request(http, Method::GET, mr_url.clone(), token)).await?;
+        let mr: serde_json::Value = mr_response.json().await?;
+        let source_branch = mr
+            .get("source_branch")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if source_branch.is_empty() {
+            return Err(ForgeError::Unsupported(
+                "the merge request has no source branch".into(),
+            ));
+        }
+        let mut url = reqwest::Url::parse(&format!("{base}/pipelines"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid pipelines URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("ref", &source_branch)
+            .append_pair("per_page", "1");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let pipelines: Vec<serde_json::Value> = response.json().await?;
+        let Some(pipeline_id) = pipelines
+            .first()
+            .and_then(|pipeline| pipeline.get("id"))
+            .and_then(|value| value.as_u64())
+        else {
+            return Ok("No pipeline runs found for this merge request.".into());
+        };
+        let jobs_url = format!("{base}/pipelines/{pipeline_id}/jobs?per_page=100&scope[]=failed");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, jobs_url.clone(), token)).await?;
+        let jobs: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        if jobs.is_empty() {
+            return Ok(format!(
+                "Pipeline #{pipeline_id} has no failed jobs. Open the pipeline on GitLab for full job traces."
+            ));
+        }
+        let mut logs = String::new();
+        for job in jobs {
+            let Some(job_id) = job.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let job_name = job
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("job");
+            let trace_url = format!("{base}/jobs/{job_id}/trace");
+            let trace = async {
+                let response = send_with_retry(|| {
+                    with_auth(http.request(Method::GET, trace_url.clone()), token, self)
+                })
+                .await?;
+                Ok::<_, ForgeError>(response.text().await?)
+            }
+            .await;
+            logs.push_str(&format!("== {job_name} (#{job_id}) ==\n"));
+            match trace {
+                Ok(text) => {
+                    let tail_start = text.len().saturating_sub(8000);
+                    logs.push_str(&text[tail_start..]);
+                }
+                Err(err) => logs.push_str(&format!("Could not load trace: {err}\n")),
+            }
+            logs.push('\n');
+            if logs.len() > 20_000 {
+                logs.truncate(20_000);
+                logs.push_str("\n… logs truncated");
+                break;
+            }
+        }
+        Ok(logs)
+    }
+
     async fn pull_request_checks(
         &self,
         http: &Client,
