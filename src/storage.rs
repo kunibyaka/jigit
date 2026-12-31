@@ -183,6 +183,23 @@ pub struct SnoozedNotification {
     pub until: i64,
 }
 
+/// Unfinished issue/pull request composer form persisted between launches.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComposeDraft {
+    pub mode: String,
+    pub account_id: String,
+    pub repo: String,
+    pub title: String,
+    pub body: String,
+    pub head: String,
+    pub base: String,
+    pub draft: bool,
+    pub push_local: bool,
+    pub local_path: String,
+    pub remote: String,
+}
+
 /// Non-secret interface preferences persisted between launches.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UiPrefs {
@@ -233,6 +250,12 @@ pub struct UiPrefs {
     /// Width of the left sidebar in points; below ~140 it shows icons only.
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f32,
+    /// Persisted unfinished comment drafts keyed by item key.
+    #[serde(default)]
+    pub comment_drafts: HashMap<String, String>,
+    /// Persisted unfinished issue/pull request composer draft.
+    #[serde(default)]
+    pub compose_draft: Option<ComposeDraft>,
 }
 
 fn default_sidebar_width() -> f32 {
@@ -261,6 +284,8 @@ impl Default for UiPrefs {
             locally_unread_notifications: Vec::new(),
             side_by_side_diff: false,
             sidebar_width: default_sidebar_width(),
+            comment_drafts: HashMap::new(),
+            compose_draft: None,
         }
     }
 }

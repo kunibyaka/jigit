@@ -292,6 +292,23 @@ pub trait ForgeAdapter: Send + Sync {
         body: &str,
     ) -> Result<Comment, ForgeError>;
 
+    /// Edit a conversation comment authored by the current user.
+    #[allow(clippy::too_many_arguments)]
+    async fn update_comment(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _comment_id: &str,
+        _body: &str,
+    ) -> Result<Comment, ForgeError> {
+        Err(ForgeError::Unsupported(
+            "editing comments is not supported by this forge".into(),
+        ))
+    }
+
     /// Delete a conversation comment (used for the current user's own comments).
     async fn delete_comment(
         &self,

@@ -258,6 +258,10 @@ pub struct RepositoryState {
     pub comment_pending: bool,
     pub comment_delete_confirm: Option<String>,
     pub comment_delete_busy: bool,
+    pub comment_editing: Option<(String, String)>,
+    pub comment_edit_busy: bool,
+    pub comment_preview: bool,
+    pub comment_draft_key: String,
     pub comment_reactions: HashMap<String, Vec<Reaction>>,
     pub comment_reactions_loading: Vec<String>,
     pub comment_reactions_errors: HashMap<String, String>,
@@ -363,6 +367,10 @@ impl RepositoryState {
         self.comment_errors.clear();
         self.comment_delete_confirm = None;
         self.comment_delete_busy = false;
+        self.comment_editing = None;
+        self.comment_edit_busy = false;
+        self.comment_preview = false;
+        self.comment_draft_key.clear();
         self.comment_reactions.clear();
         self.comment_reactions_loading.clear();
         self.comment_reactions_errors.clear();
@@ -2329,6 +2337,15 @@ impl JigitApp {
         }
     }
 
+    pub(super) fn mention_candidates(&mut self, account_id: &str, repo: &str) -> Vec<String> {
+        self.ensure_assignees(account_id, repo);
+        self.repository_view
+            .assignees
+            .get(&repo_items_key(account_id, repo))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn fork_repository(&mut self, key: &str) {
         let Some(selection) = self.repository_view.selection.clone() else {
             return;
@@ -3322,6 +3339,31 @@ impl JigitApp {
 
     fn ensure_comments(&mut self, account_id: &str, repo: &str, number: u64) {
         let key = comments_key(account_id, repo, number);
+        if self.repository_view.comment_draft_key != key {
+            let old_key = std::mem::take(&mut self.repository_view.comment_draft_key);
+            if !old_key.is_empty() {
+                if self.repository_view.comment_draft.trim().is_empty() {
+                    self.config.ui.comment_drafts.remove(&old_key);
+                } else {
+                    self.config
+                        .ui
+                        .comment_drafts
+                        .insert(old_key, self.repository_view.comment_draft.clone());
+                }
+            }
+            self.repository_view.comment_draft = self
+                .config
+                .ui
+                .comment_drafts
+                .get(&key)
+                .cloned()
+                .unwrap_or_default();
+            self.repository_view.comment_preview = false;
+            self.repository_view.comment_editing = None;
+            self.repository_view.comment_edit_busy = false;
+            self.repository_view.comment_draft_key = key.clone();
+            self.save_config();
+        }
         let Some(account) = self.all_accounts().into_iter().find(|a| a.id == account_id) else {
             return;
         };
@@ -4322,13 +4364,74 @@ impl JigitApp {
             Ok(comment) => {
                 self.repository_view
                     .comments
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default()
                     .push(comment);
                 self.repository_view.comment_draft.clear();
+                self.repository_view.comment_preview = false;
+                if self.repository_view.comment_draft_key == key {
+                    self.config.ui.comment_drafts.remove(&key);
+                    self.save_config();
+                }
                 self.set_status(tr("Comment posted."), false);
             }
             Err(err) => self.set_status(tr_fmt!("Failed to post comment: {}", err), true),
+        }
+    }
+
+    pub fn submit_comment_edit(&mut self, account_id: &str, repo: &str, number: u64) {
+        let Some((comment_id, body)) = self.repository_view.comment_editing.clone() else {
+            return;
+        };
+        let body = body.trim().to_owned();
+        if body.is_empty() {
+            self.set_status(tr("Comment text cannot be empty."), true);
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(comments) = self.repository_view.comments.get_mut(&key)
+                && let Some(comment) = comments.iter_mut().find(|comment| comment.id == comment_id)
+            {
+                comment.body = body;
+            }
+            self.repository_view.comment_editing = None;
+            self.set_status(tr("Demo: comment updated locally."), false);
+            return;
+        }
+        self.repository_view.comment_edit_busy = true;
+        self.worker.send(Command::EditComment {
+            account,
+            repo: repo.to_owned(),
+            number,
+            comment_id,
+            body,
+        });
+        self.set_status(tr("Updating comment..."), false);
+    }
+
+    pub fn apply_comment_updated(&mut self, key: String, result: Result<Comment, String>) {
+        self.repository_view.comment_edit_busy = false;
+        match result {
+            Ok(comment) => {
+                if let Some(comments) = self.repository_view.comments.get_mut(&key)
+                    && let Some(slot) = comments
+                        .iter_mut()
+                        .find(|existing| existing.id == comment.id)
+                {
+                    *slot = comment;
+                }
+                self.repository_view.comment_editing = None;
+                self.set_status(tr("Comment updated."), false);
+            }
+            Err(err) => self.set_status(tr_fmt!("Failed to update comment: {}", err), true),
         }
     }
 
@@ -7758,6 +7861,179 @@ fn body_view(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, body: Option<&s
     }
 }
 
+fn mention_token(text: &str, cursor_char: usize) -> Option<(usize, usize, String)> {
+    let char_count = text.chars().count();
+    let cursor_char = cursor_char.min(char_count);
+    let byte_cursor = text
+        .char_indices()
+        .nth(cursor_char)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len());
+    let before = &text[..byte_cursor];
+    let at = before.rfind('@')?;
+    if before[..at].chars().next_back().is_some_and(|ch| {
+        !ch.is_whitespace() && !matches!(ch, '(' | '[' | '{' | '"' | '\'' | ',' | ';' | ':')
+    }) {
+        return None;
+    }
+    let allowed = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.');
+    let prefix = &before[at + 1..];
+    if !prefix.chars().all(allowed) {
+        return None;
+    }
+    let mut end = byte_cursor;
+    for (offset, ch) in text[byte_cursor..].char_indices() {
+        if allowed(ch) {
+            end = byte_cursor + offset + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((at, end, prefix.to_ascii_lowercase()))
+}
+
+pub(super) fn mention_suggestions(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    text: &mut String,
+    cursor: Option<usize>,
+    candidates: &[String],
+) -> bool {
+    let Some(cursor) = cursor else {
+        return false;
+    };
+    let Some((start, end, prefix)) = mention_token(text, cursor) else {
+        return false;
+    };
+    let mut matches: Vec<&String> = candidates
+        .iter()
+        .filter(|name| !name.is_empty() && name.to_ascii_lowercase().starts_with(&prefix))
+        .collect();
+    matches.sort_by_key(|name| name.to_ascii_lowercase());
+    matches.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    matches.truncate(6);
+    if matches.is_empty() {
+        return false;
+    }
+    let mut chosen: Option<String> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr("@mention")).small().color(p.muted));
+        for name in matches {
+            if ui
+                .add(subtle_button(p, RichText::new(format!("@{name}")).small()))
+                .clicked()
+            {
+                chosen = Some(name.clone());
+            }
+        }
+    });
+    if let Some(name) = chosen {
+        text.replace_range(start..end, &format!("@{name} "));
+        return true;
+    }
+    false
+}
+
+fn comment_composer_card(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let mention_candidates = app.mention_candidates(account_id, repo);
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Add a comment"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::tab_button(
+                    ui,
+                    p,
+                    icons::Icon::Eye,
+                    tr("Preview"),
+                    app.repository_view.comment_preview,
+                )
+                .clicked()
+                {
+                    app.repository_view.comment_preview = true;
+                }
+                if icons::tab_button(
+                    ui,
+                    p,
+                    icons::Icon::Edit,
+                    tr("Write"),
+                    !app.repository_view.comment_preview,
+                )
+                .clicked()
+                {
+                    app.repository_view.comment_preview = false;
+                }
+            });
+        });
+        if app.repository_view.comment_preview {
+            egui::Frame::default()
+                .fill(p.field_bg)
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if app.repository_view.comment_draft.trim().is_empty() {
+                        ui.label(
+                            RichText::new(tr("Nothing to preview yet."))
+                                .small()
+                                .color(p.muted),
+                        );
+                    } else {
+                        let draft = app.repository_view.comment_draft.clone();
+                        super::markdown::render_markdown(app, ui, p, &draft);
+                    }
+                });
+        } else {
+            let output = egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
+                .desired_rows(3)
+                .hint_text(tr("Write a comment..."))
+                .show(ui);
+            let cursor = output
+                .response
+                .has_focus()
+                .then(|| {
+                    output
+                        .cursor_range
+                        .map(|range| usize::from(range.primary.index))
+                })
+                .flatten();
+            mention_suggestions(
+                ui,
+                p,
+                &mut app.repository_view.comment_draft,
+                cursor,
+                &mention_candidates,
+            );
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let can_send = !app.repository_view.comment_draft.trim().is_empty()
+                && !app.repository_view.comment_pending;
+            if ui
+                .add_enabled(can_send, primary_button(p, tr("Comment")))
+                .clicked()
+            {
+                app.submit_comment(account_id, repo, number);
+            }
+            if app.repository_view.comment_pending {
+                ui.spinner();
+            }
+        });
+    });
+}
+
 fn comment_reactions_section(
     app: &mut JigitApp,
     ui: &mut egui::Ui,
@@ -8604,6 +8880,7 @@ struct CommentHeaderAction {
     ask_delete: bool,
     confirm_delete: bool,
     cancel_delete: bool,
+    edit_requested: bool,
 }
 
 fn issue_comment_header<R>(
@@ -8916,35 +9193,14 @@ fn issue_main_column(
         }
     }
     ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        let draft_label = ui.label(
-            RichText::new(tr("Add a comment"))
-                .small()
-                .strong()
-                .color(p.muted),
-        );
-        ui.add(
-            egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
-                .desired_rows(3)
-                .hint_text(tr("Write a comment...")),
-        )
-        .labelled_by(draft_label.id);
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let can_send = !app.repository_view.comment_draft.trim().is_empty()
-                && !app.repository_view.comment_pending;
-            if ui
-                .add_enabled(can_send, primary_button(p, tr("Comment")))
-                .clicked()
-            {
-                app.submit_comment(&issue.account_id, &issue.repo_full_name, issue.number);
-            }
-            if app.repository_view.comment_pending {
-                ui.spinner();
-            }
-        });
-    });
+    comment_composer_card(
+        app,
+        ui,
+        p,
+        &issue.account_id,
+        &issue.repo_full_name,
+        issue.number,
+    );
 }
 
 fn timeline_event_icon(kind: &str) -> icons::Icon {
@@ -9031,6 +9287,11 @@ fn issue_comment_card(
         own_username.is_some_and(|username| username.eq_ignore_ascii_case(&comment.author));
     let confirming =
         app.repository_view.comment_delete_confirm.as_deref() == Some(comment.id.as_str());
+    let editing_this = app
+        .repository_view
+        .comment_editing
+        .as_ref()
+        .is_some_and(|(id, _)| id == &comment.id);
     ui.horizontal_top(|ui| {
         commit_avatar(
             app,
@@ -9063,6 +9324,22 @@ fn issue_comment_card(
                             comment.author.eq_ignore_ascii_case(issue_author),
                             |ui| {
                                 let mut action = CommentHeaderAction::default();
+                                if can_delete
+                                    && !editing_this
+                                    && ui
+                                        .add_enabled_ui(!delete_busy, |ui| {
+                                            icons::icon_button(
+                                                ui,
+                                                p,
+                                                icons::Icon::Edit,
+                                                tr("Edit comment"),
+                                            )
+                                        })
+                                        .inner
+                                        .clicked()
+                                {
+                                    action.edit_requested = true;
+                                }
                                 if can_delete && confirming {
                                     if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel"))
                                         .clicked()
@@ -9115,22 +9392,84 @@ fn issue_comment_card(
                         if action.confirm_delete {
                             app.delete_comment(account_id, repo, number, &comment.id);
                         }
+                        if action.edit_requested {
+                            app.repository_view.comment_editing =
+                                Some((comment.id.clone(), comment.body.clone()));
+                            app.repository_view.comment_delete_confirm = None;
+                        }
                         ui.separator();
                         egui::Frame::default()
                             .inner_margin(egui::Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                super::markdown::render_markdown(app, ui, p, &comment.body);
-                                if supports_reactions {
-                                    comment_reactions_section(
-                                        app,
+                                if editing_this {
+                                    let mention_candidates =
+                                        app.mention_candidates(account_id, repo);
+                                    let mut form = app
+                                        .repository_view
+                                        .comment_editing
+                                        .clone()
+                                        .unwrap_or_default();
+                                    let output = egui::TextEdit::multiline(&mut form.1)
+                                        .desired_rows(3)
+                                        .hint_text(tr("Write a comment..."))
+                                        .show(ui);
+                                    let cursor = output
+                                        .response
+                                        .has_focus()
+                                        .then(|| {
+                                            output
+                                                .cursor_range
+                                                .map(|range| usize::from(range.primary.index))
+                                        })
+                                        .flatten();
+                                    mention_suggestions(
                                         ui,
                                         p,
-                                        account_id,
-                                        repo,
-                                        number,
-                                        &comment.id,
+                                        &mut form.1,
+                                        cursor,
+                                        &mention_candidates,
                                     );
+                                    ui.add_space(4.0);
+                                    let mut save = false;
+                                    let mut cancel = false;
+                                    ui.horizontal(|ui| {
+                                        let can_save = !app.repository_view.comment_edit_busy
+                                            && !form.1.trim().is_empty();
+                                        if ui
+                                            .add_enabled(can_save, primary_button(p, tr("Save")))
+                                            .clicked()
+                                        {
+                                            save = true;
+                                        }
+                                        if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                                            cancel = true;
+                                        }
+                                        if app.repository_view.comment_edit_busy {
+                                            ui.spinner();
+                                        }
+                                    });
+                                    if cancel {
+                                        app.repository_view.comment_editing = None;
+                                    } else if save {
+                                        app.repository_view.comment_editing = Some(form);
+                                        app.submit_comment_edit(account_id, repo, number);
+                                    } else {
+                                        app.repository_view.comment_editing = Some(form);
+                                    }
+                                } else {
+                                    super::markdown::render_markdown(app, ui, p, &comment.body);
+                                    if supports_reactions {
+                                        comment_reactions_section(
+                                            app,
+                                            ui,
+                                            p,
+                                            account_id,
+                                            repo,
+                                            number,
+                                            &comment.id,
+                                        );
+                                    }
                                 }
                             });
                     });
@@ -9968,35 +10307,14 @@ fn pull_main_column(
                 }
             }
             ui.add_space(8.0);
-            card(ui, p, |ui| {
-                ui.set_min_width(ui.available_width());
-                let draft_label = ui.label(
-                    RichText::new(tr("Add a comment"))
-                        .small()
-                        .strong()
-                        .color(p.muted),
-                );
-                ui.add(
-                    egui::TextEdit::multiline(&mut app.repository_view.comment_draft)
-                        .desired_rows(3)
-                        .hint_text(tr("Write a comment...")),
-                )
-                .labelled_by(draft_label.id);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let can_send = !app.repository_view.comment_draft.trim().is_empty()
-                        && !app.repository_view.comment_pending;
-                    if ui
-                        .add_enabled(can_send, primary_button(p, tr("Comment")))
-                        .clicked()
-                    {
-                        app.submit_comment(&pull.account_id, &pull.repo_full_name, pull.number);
-                    }
-                    if app.repository_view.comment_pending {
-                        ui.spinner();
-                    }
-                });
-            });
+            comment_composer_card(
+                app,
+                ui,
+                p,
+                &pull.account_id,
+                &pull.repo_full_name,
+                pull.number,
+            );
             app.ensure_timeline(&pull.account_id, &pull.repo_full_name, pull.number);
             review_section(
                 app,
@@ -11403,5 +11721,22 @@ fn pull_commits_section(
                 ui.label(RichText::new(&commit.author).small().color(p.muted));
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mention_token;
+
+    #[test]
+    fn mention_token_finds_partial_username_at_cursor() {
+        assert_eq!(mention_token("Hello @ali", 10), Some((6, 10, "ali".into())));
+        assert_eq!(
+            mention_token("Hello @ali, how are you", 10),
+            Some((6, 10, "ali".into()))
+        );
+        assert_eq!(mention_token("mail me at a@b.com", 18), None);
+        assert_eq!(mention_token("(@bo", 4), Some((1, 4, "bo".into())));
+        assert_eq!(mention_token("no mentions", 11), None);
     }
 }

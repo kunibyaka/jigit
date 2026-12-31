@@ -27,7 +27,7 @@ use crate::forge::ForgeRegistry;
 use crate::i18n::tr;
 use crate::model::{Account, ForgeCapabilities, ForgeKind, Notification, Repo, Workspace};
 use crate::shortcuts::{self, ShortcutAction};
-use crate::storage::{AppConfig, TrackedRepo};
+use crate::storage::{AppConfig, ComposeDraft, TrackedRepo};
 use crate::theme::{self, Palette, ThemeMode};
 use crate::tr_fmt;
 use crate::worker::{Command, Event, Worker};
@@ -388,6 +388,23 @@ impl JigitApp {
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
+        if let Some(draft) = app.config.ui.compose_draft.clone() {
+            app.compose.mode = if draft.mode == "pull" {
+                compose::ComposeMode::PullRequest
+            } else {
+                compose::ComposeMode::Issue
+            };
+            app.compose.account_id = draft.account_id;
+            app.compose.repo = draft.repo;
+            app.compose.title = draft.title;
+            app.compose.body = draft.body;
+            app.compose.head = draft.head;
+            app.compose.base = draft.base;
+            app.compose.draft = draft.draft;
+            app.compose.push_local = draft.push_local;
+            app.compose.local_path = draft.local_path;
+            app.compose.remote = draft.remote;
+        }
         // A repository URL left in the shared search box from an earlier
         // session would silently filter notifications and lists to nothing.
         if repos::parse_repo_url(&app.search).is_some() {
@@ -862,6 +879,42 @@ impl JigitApp {
             self.notification_forge.as_ref().map(ForgeKind::to_string);
         self.config.ui.search = self.search.clone();
         self.config.ui.local_git_path = self.local_git.path.clone();
+        let draft_key = self.repository_view.comment_draft_key.clone();
+        if !draft_key.is_empty() {
+            if self.repository_view.comment_draft.trim().is_empty() {
+                self.config.ui.comment_drafts.remove(&draft_key);
+            } else {
+                self.config
+                    .ui
+                    .comment_drafts
+                    .insert(draft_key, self.repository_view.comment_draft.clone());
+            }
+        }
+        let compose = &self.compose;
+        if !compose.title.trim().is_empty()
+            || !compose.body.trim().is_empty()
+            || !compose.head.trim().is_empty()
+            || !compose.base.trim().is_empty()
+        {
+            self.config.ui.compose_draft = Some(ComposeDraft {
+                mode: match compose.mode {
+                    compose::ComposeMode::Issue => "issue".into(),
+                    compose::ComposeMode::PullRequest => "pull".into(),
+                },
+                account_id: compose.account_id.clone(),
+                repo: compose.repo.clone(),
+                title: compose.title.clone(),
+                body: compose.body.clone(),
+                head: compose.head.clone(),
+                base: compose.base.clone(),
+                draft: compose.draft,
+                push_local: compose.push_local,
+                local_path: compose.local_path.clone(),
+                remote: compose.remote.clone(),
+            });
+        } else {
+            self.config.ui.compose_draft = None;
+        }
         self.save_config();
     }
 
@@ -1838,6 +1891,9 @@ impl JigitApp {
                 } => {
                     self.apply_comment_deleted(key, comment_id, result);
                 }
+                Event::CommentUpdated { key, result } => {
+                    self.apply_comment_updated(key, result);
+                }
                 Event::CommentReactionsLoaded {
                     key,
                     comment_id,
@@ -1938,6 +1994,9 @@ impl JigitApp {
                             .push(compose::CreatedItem::Issue(issue.clone()));
                         self.compose.title.clear();
                         self.compose.body.clear();
+                        self.compose.preview = false;
+                        self.config.ui.compose_draft = None;
+                        self.save_config();
                         self.set_status(tr_fmt!("Issue #{} created.", issue.number), false);
                     }
                     Err(err) => self.set_status(tr_fmt!("Failed to create issue: {}", err), true),
@@ -1948,6 +2007,9 @@ impl JigitApp {
                             .push(compose::CreatedItem::PullRequest(pr.clone()));
                         self.compose.title.clear();
                         self.compose.body.clear();
+                        self.compose.preview = false;
+                        self.config.ui.compose_draft = None;
+                        self.save_config();
                         self.set_status(tr_fmt!("Pull request #{} created.", pr.number), false);
                     }
                     Err(err) => self.set_status(tr_fmt!("Failed to create PR: {}", err), true),

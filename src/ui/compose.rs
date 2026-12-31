@@ -42,6 +42,7 @@ pub struct ComposeForm {
     pub remote: String,
     pub probing_local: bool,
     pub local_probe: Option<Result<LocalRepoInfo, String>>,
+    pub preview: bool,
 }
 
 impl Default for ComposeForm {
@@ -60,6 +61,7 @@ impl Default for ComposeForm {
             remote: "origin".to_owned(),
             probing_local: false,
             local_probe: None,
+            preview: false,
         }
     }
 }
@@ -192,18 +194,72 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .labelled_by(title_label.id);
 
         ui.add_space(8.0);
-        let desc_label = ui.label(
-            RichText::new(tr("Description"))
-                .small()
-                .strong()
-                .color(p.muted),
-        );
-        ui.add(
-            egui::TextEdit::multiline(&mut app.compose.body)
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Description"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::tab_button(ui, p, icons::Icon::Eye, tr("Preview"), app.compose.preview)
+                    .clicked()
+                {
+                    app.compose.preview = true;
+                }
+                if icons::tab_button(ui, p, icons::Icon::Edit, tr("Write"), !app.compose.preview)
+                    .clicked()
+                {
+                    app.compose.preview = false;
+                }
+            });
+        });
+        if app.compose.preview {
+            egui::Frame::default()
+                .fill(p.field_bg)
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    if app.compose.body.trim().is_empty() {
+                        ui.label(
+                            RichText::new(tr("Nothing to preview yet."))
+                                .small()
+                                .color(p.muted),
+                        );
+                    } else {
+                        let body = app.compose.body.clone();
+                        super::markdown::render_markdown(app, ui, p, &body);
+                    }
+                });
+        } else {
+            let mention_candidates = if app.compose.repo.trim().is_empty() {
+                Vec::new()
+            } else {
+                let repo = app.compose.repo.trim().to_owned();
+                app.mention_candidates(&account_id, &repo)
+            };
+            let output = egui::TextEdit::multiline(&mut app.compose.body)
                 .desired_rows(5)
-                .hint_text(tr("Markdown is supported by both forges")),
-        )
-        .labelled_by(desc_label.id);
+                .hint_text(tr("Markdown is supported by both forges"))
+                .show(ui);
+            let cursor = output
+                .response
+                .has_focus()
+                .then(|| {
+                    output
+                        .cursor_range
+                        .map(|range| usize::from(range.primary.index))
+                })
+                .flatten();
+            super::repository::mention_suggestions(
+                ui,
+                p,
+                &mut app.compose.body,
+                cursor,
+                &mention_candidates,
+            );
+        }
 
         if app.compose.mode == ComposeMode::PullRequest {
             ui.add_space(8.0);
@@ -474,6 +530,9 @@ impl JigitApp {
             self.set_status(note, false);
             self.compose.title.clear();
             self.compose.body.clear();
+            self.compose.preview = false;
+            self.config.ui.compose_draft = None;
+            self.save_config();
             return;
         }
 

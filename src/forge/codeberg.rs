@@ -2246,6 +2246,31 @@ impl ForgeAdapter for CodebergAdapter {
         true
     }
 
+    async fn update_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<Comment, ForgeError> {
+        let url = format!(
+            "{}/issues/comments/{comment_id}",
+            self.owned_repo_url(account, repo_full_name)?
+        );
+        let payload = json!({ "body": body });
+        let response = send_mutation_with_retry(|| {
+            self.request(http, Method::PATCH, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        let raw: CbComment = response.json().await?;
+        self.cache.clear();
+        Ok(merge_comment(raw))
+    }
+
     async fn delete_comment(
         &self,
         http: &Client,

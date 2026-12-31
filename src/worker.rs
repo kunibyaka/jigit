@@ -86,6 +86,13 @@ pub enum Command {
         number: u64,
         comment_id: String,
     },
+    EditComment {
+        account: Account,
+        repo: String,
+        number: u64,
+        comment_id: String,
+        body: String,
+    },
     LoadCommentReactions {
         account: Account,
         repo: String,
@@ -608,6 +615,10 @@ pub enum Event {
         key: String,
         comment_id: String,
         result: Result<(), String>,
+    },
+    CommentUpdated {
+        key: String,
+        result: Result<Comment, String>,
     },
     CommentReactionsLoaded {
         key: String,
@@ -1480,6 +1491,27 @@ async fn handle_command(
             Event::CommentDeleted {
                 key,
                 comment_id,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::EditComment {
+            account,
+            repo,
+            number,
+            comment_id,
+            body,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .update_comment(http, &account, &token, &repo, number, &comment_id, &body)
+                    .await
+            }
+            .await;
+            Event::CommentUpdated {
+                key,
                 result: result.map_err(|e| e.to_string()),
             }
         }

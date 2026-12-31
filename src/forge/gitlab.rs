@@ -1993,6 +1993,45 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(merge_note(note))
     }
 
+    async fn update_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<Comment, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let prefer_mr = self.is_mr(account, repo_full_name, number);
+        let (first, second) = if prefer_mr {
+            ("merge_requests", "issues")
+        } else {
+            ("issues", "merge_requests")
+        };
+        let put = |kind: &'static str| {
+            let url = format!("{base}/{kind}/{number}/notes/{comment_id}");
+            let payload = json!({ "body": body });
+            async move {
+                let response = send_mutation_with_retry(|| {
+                    self.request(http, Method::PUT, url.clone(), token)
+                        .json(&payload)
+                })
+                .await?;
+                let note: GlNote = response.json().await?;
+                Ok::<_, ForgeError>(note)
+            }
+        };
+        let note = match put(first).await {
+            Ok(note) => note,
+            Err(ForgeError::Api { status: 404, .. }) => put(second).await?,
+            Err(err) => return Err(err),
+        };
+        self.cache.clear();
+        Ok(merge_note(note))
+    }
+
     async fn delete_comment(
         &self,
         http: &Client,
