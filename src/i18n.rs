@@ -58,6 +58,34 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Searching as @{} on {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Поиск от @{} на {}" $(, $args)*)
+        } else {
+            format!("Searching as @{} on {}" $(, $args)*)
+        }
+    };
+    ("Found {} matches for \"{}\"." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Найдено {} совпадений по запросу \"{}\"." $(, $args)*)
+        } else {
+            format!("Found {} matches for \"{}\"." $(, $args)*)
+        }
+    };
+    ("Editing {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Редактирование {}" $(, $args)*)
+        } else {
+            format!("Editing {}" $(, $args)*)
+        }
+    };
+    ("Committed change to {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Изменение {} закоммичено" $(, $args)*)
+        } else {
+            format!("Committed change to {}" $(, $args)*)
+        }
+    };
     ("On branch {} · {} changed file(s) · remotes: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Ветка {} · изменённых файлов: {} · remotes: {}" $(, $args)*)
@@ -1985,6 +2013,38 @@ fn russian(text: &str) -> Option<&'static str> {
         "git pull --ff-only" => "git pull --ff-only",
         "On branch {} · {} changed file(s) · remotes: {}" => {
             "Ветка {} · изменённых файлов: {} · remotes: {}"
+        }
+        "Editing {}" => "Редактирование {}",
+        "Commit change" => "Закоммитить изменение",
+        "Committing change..." => "Коммит изменения...",
+        "Enter a commit message first." => "Сначала введите сообщение коммита.",
+        "Edit this file and commit the change" => "Редактировать файл и закоммитить изменение",
+        "Global search" => "Глобальный поиск",
+        "Search issues, pull requests and users across every connected forge." => {
+            "Поиск issues, pull requests и пользователей по всем подключённым forge."
+        }
+        "Search issues, pull requests and users..." => {
+            "Поиск issues, pull requests и пользователей..."
+        }
+        "Searching..." => "Поиск...",
+        "Open repositories search" => "Поиск по репозиториям",
+        "Search repositories on connected forges instead" => {
+            "Искать репозитории на подключённых forge"
+        }
+        "Type a query and press Enter to search all connected accounts." => {
+            "Введите запрос и нажмите Enter, чтобы искать по всем подключённым аккаунтам."
+        }
+        "No issues, pull requests or users matched." => {
+            "Ничего не найдено среди issues, pull requests и пользователей."
+        }
+        "Users" => "Пользователи",
+        "Other" => "Другое",
+        "user" => "пользователь",
+        "other" => "другое",
+        "Found {} matches for \"{}\"." => "Найдено {} совпадений по запросу \"{}\".",
+        "Searching {} across connected forges..." => "Поиск {} по подключённым forge...",
+        "Connect an account to search forge issues and users." => {
+            "Подключите аккаунт, чтобы искать issues и пользователей на forge."
         }
         _ => return None,
     })

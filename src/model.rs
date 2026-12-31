@@ -239,6 +239,18 @@ pub struct ReviewThreadComment {
     pub created_at: Option<DateTime<Utc>>,
 }
 
+/// One hit from forge-wide search (issue, pull request, user or repository).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GlobalSearchHit {
+    pub account_id: String,
+    /// Normalized kind: `issue`, `pull`, `user`, `repo`.
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    pub html_url: String,
+}
+
 /// Aggregated reaction on an issue or pull request.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reaction {
@@ -468,6 +480,9 @@ pub struct RepoFile {
     /// redraws can clone the file record without copying large file contents.
     pub content: Option<std::sync::Arc<str>>,
     pub html_url: Option<String>,
+    /// Blob identifier used by GitHub/Forgejo when updating file contents.
+    #[serde(default)]
+    pub sha: Option<String>,
 }
 
 /// One changed file inside a commit diff.

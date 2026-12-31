@@ -12,12 +12,14 @@ use crate::forge::{
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
     Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
-    Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
-    Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
+    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
+    Milestone, Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit,
+    RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
+    ReviewCommentInput, ReviewEvent, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::stream::{self, StreamExt};
 use reqwest::{Client, Method, header};
@@ -663,7 +665,67 @@ impl ForgeAdapter for CodebergAdapter {
             size: raw.size,
             content,
             html_url: raw.html_url,
+            sha: raw.sha,
         })
+    }
+
+    async fn update_repo_file(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+        content: &str,
+        message: &str,
+        sha: Option<&str>,
+    ) -> Result<(), ForgeError> {
+        let path = path.trim_matches('/');
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/contents"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid contents URL: {err}")))?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| ForgeError::Unsupported("invalid contents URL".into()))?;
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                segments.push(segment);
+            }
+        }
+        let file_url = url.to_string();
+        let current_sha = match sha.filter(|value| !value.is_empty()) {
+            Some(value) => value.to_owned(),
+            None => {
+                let mut get_url = reqwest::Url::parse(&file_url)
+                    .map_err(|err| ForgeError::Unsupported(format!("invalid file URL: {err}")))?;
+                if !branch.trim().is_empty() {
+                    get_url.query_pairs_mut().append_pair("ref", branch.trim());
+                }
+                let response =
+                    send_with_retry(|| self.request(http, Method::GET, get_url.to_string(), token))
+                        .await?;
+                let raw: CbContentEntry = response.json().await?;
+                raw.sha.ok_or_else(|| {
+                    ForgeError::Unsupported("the forge did not return a file sha".into())
+                })?
+            }
+        };
+        let mut payload = serde_json::Map::new();
+        payload.insert("content".into(), json!(STANDARD.encode(content.as_bytes())));
+        payload.insert("message".into(), json!(message));
+        payload.insert("sha".into(), json!(current_sha));
+        if !branch.trim().is_empty() {
+            payload.insert("branch".into(), json!(branch.trim()));
+        }
+        let payload = serde_json::Value::Object(payload);
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, file_url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
     }
 
     async fn repo_commit(
@@ -839,6 +901,58 @@ impl ForgeAdapter for CodebergAdapter {
             .collect();
         languages.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         Ok(languages)
+    }
+
+    async fn search_users(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let mut url =
+            reqwest::Url::parse(&format!("{}/users/search", self.api_base(&account.host)))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid users URL: {err}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("q", query.trim());
+            pairs.append_pair("limit", &limit.clamp(1, 50).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        let items = raw
+            .get("data")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                let login = item
+                    .get("login")
+                    .or_else(|| item.get("username"))
+                    .and_then(|value| value.as_str())?
+                    .to_owned();
+                Some(GlobalSearchHit {
+                    account_id: account.id.clone(),
+                    kind: "user".into(),
+                    title: login.clone(),
+                    subtitle: item
+                        .get("full_name")
+                        .and_then(|value| value.as_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("Forgejo user")
+                        .to_owned(),
+                    html_url: item
+                        .get("html_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("{}/{login}", account.web_base())),
+                })
+            })
+            .collect())
     }
 
     async fn repo_file_raw(
@@ -2474,6 +2588,8 @@ struct CbBranchInfo {
 
 #[derive(Debug, Deserialize)]
 struct CbContentEntry {
+    #[serde(default)]
+    sha: Option<String>,
     name: String,
     path: String,
     #[serde(rename = "type", default)]

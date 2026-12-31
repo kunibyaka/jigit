@@ -11,9 +11,9 @@ pub mod gitlab;
 
 use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind,
-    Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
-    Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo, RepoCommit, RepoFile,
-    RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
+    Milestone, Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo, RepoCommit,
+    RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
     TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
@@ -160,6 +160,25 @@ pub trait ForgeAdapter: Send + Sync {
         branch: &str,
         path: &str,
     ) -> Result<RepoFile, ForgeError>;
+
+    /// Commit updated text contents for a repository file.
+    #[allow(clippy::too_many_arguments)]
+    async fn update_repo_file(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _branch: &str,
+        _path: &str,
+        _content: &str,
+        _message: &str,
+        _sha: Option<&str>,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "editing files is not supported by this forge".into(),
+        ))
+    }
 
     /// Load a commit with its changed files and unified diffs.
     async fn repo_commit(
@@ -430,6 +449,30 @@ pub trait ForgeAdapter: Send + Sync {
         account: &Account,
         token: &str,
     ) -> Result<(), ForgeError>;
+
+    /// Forge-wide issue / pull request search.
+    async fn search_issues(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Forge-wide user search.
+    async fn search_users(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        Ok(Vec::new())
+    }
 
     /// Raw bytes of a repository file, used for image previews.
     async fn repo_file_raw(

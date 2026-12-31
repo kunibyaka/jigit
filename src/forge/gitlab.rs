@@ -11,11 +11,12 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string};
 use crate::model::{
-    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
-    ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
-    OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
+    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
+    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
+    Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
+    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
+    ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
+    UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -615,7 +616,92 @@ impl ForgeAdapter for GitlabAdapter {
             size: raw.size,
             content,
             html_url: Some(format!("{}/-/blob/{branch}/{path}", repo.html_url)),
+            sha: None,
         })
+    }
+
+    async fn search_issues(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let mut hits = Vec::new();
+        for (scope, kind) in [("issues", "issue"), ("merge_requests", "pull")] {
+            let mut url = reqwest::Url::parse(&format!("{}/search", self.api_base(&account.host)))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid search URL: {err}")))?;
+            {
+                let mut pairs = url.query_pairs_mut();
+                pairs.append_pair("scope", scope);
+                pairs.append_pair("search", query.trim());
+                pairs.append_pair("per_page", &limit.clamp(1, 50).to_string());
+            }
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+            let items: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+            for item in items {
+                let Some(html_url) = item.get("web_url").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let iid = item
+                    .get("iid")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let state = item
+                    .get("state")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let project = item
+                    .get("project_id")
+                    .and_then(|value| value.as_u64())
+                    .map(|id| format!("project {id}"))
+                    .unwrap_or_default();
+                hits.push(GlobalSearchHit {
+                    account_id: account.id.clone(),
+                    kind: kind.into(),
+                    title: item
+                        .get("title")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    subtitle: format!("#{iid} · {project} · {state}"),
+                    html_url: html_url.to_owned(),
+                });
+            }
+        }
+        Ok(hits)
+    }
+
+    async fn search_users(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<GlobalSearchHit>, ForgeError> {
+        let mut url = reqwest::Url::parse(&format!("{}/users", self.api_base(&account.host)))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid users URL: {err}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("search", query.trim());
+            pairs.append_pair("per_page", &limit.clamp(1, 50).to_string());
+        }
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let items: Vec<GlUser> = response.json().await.unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .map(|user| GlobalSearchHit {
+                account_id: account.id.clone(),
+                kind: "user".into(),
+                title: user.username,
+                subtitle: user.name.unwrap_or_else(|| "GitLab user".into()),
+                html_url: user.web_url.unwrap_or_default(),
+            })
+            .collect())
     }
 
     async fn repo_file_raw(
@@ -674,6 +760,37 @@ impl ForgeAdapter for GitlabAdapter {
             send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
         let raw: Vec<GlCommit> = response.json().await?;
         Ok(raw.into_iter().map(merge_commit).collect())
+    }
+
+    async fn update_repo_file(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        path: &str,
+        content: &str,
+        message: &str,
+        _sha: Option<&str>,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!(
+            "{base}/repository/files/{}",
+            encode_component(path.trim_matches('/'))
+        );
+        let payload = json!({
+            "branch": branch.trim(),
+            "content": content,
+            "commit_message": message,
+        });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
     }
 
     async fn repo_commit(

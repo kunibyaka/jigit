@@ -867,6 +867,7 @@ pub fn repo_file(account: &Account, repo_full_name: &str, branch: &str, path: &s
             "{}/{repo_full_name}/src/branch/{branch}/{path}",
             account.web_base()
         )),
+        sha: Some("demo-sha".into()),
     }
 }
 

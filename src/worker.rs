@@ -9,10 +9,10 @@ use crate::forge::{
 };
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage,
-    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Reaction,
-    Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
-    ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
+    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, GlobalSearchHit, Issue,
+    ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest,
+    Reaction, Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review,
+    ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -359,6 +359,19 @@ pub enum Command {
         path: String,
         remote: String,
     },
+    UpdateRepoFile {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+        content: String,
+        message: String,
+        sha: Option<String>,
+    },
+    GlobalSearch {
+        accounts: Vec<Account>,
+        query: String,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -626,6 +639,16 @@ pub enum Event {
     LocalGitDone {
         result: Result<String, String>,
         info: Option<crate::git::LocalRepoInfo>,
+    },
+    RepoFileUpdated {
+        key: String,
+        path: String,
+        result: Result<(), String>,
+    },
+    GlobalSearchLoaded {
+        query: String,
+        hits: Vec<GlobalSearchHit>,
+        errors: Vec<String>,
     },
     RepoFileRawLoaded {
         key: String,
@@ -2230,6 +2253,77 @@ async fn handle_command(
             Event::LocalGitDone {
                 result: result.map_err(|err| err.to_string()),
                 info,
+            }
+        }
+        Command::UpdateRepoFile {
+            account,
+            repo,
+            branch,
+            path,
+            content,
+            message,
+            sha,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .update_repo_file(
+                        http,
+                        &account,
+                        &token,
+                        &repo,
+                        &branch,
+                        &path,
+                        &content,
+                        &message,
+                        sha.as_deref(),
+                    )
+                    .await
+            }
+            .await;
+            Event::RepoFileUpdated {
+                key,
+                path,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::GlobalSearch { accounts, query } => {
+            let mut hits = Vec::new();
+            let mut errors = Vec::new();
+            for account in accounts {
+                let token = match token_for(tokens, &account.id).await {
+                    Ok(token) => token,
+                    Err(err) => {
+                        errors.push(format!("{}: {err}", account.label()));
+                        continue;
+                    }
+                };
+                let adapter = match registry.adapter_for(&account.forge) {
+                    Ok(adapter) => adapter,
+                    Err(err) => {
+                        errors.push(format!("{}: {err}", account.label()));
+                        continue;
+                    }
+                };
+                let (issues, users) = tokio::join!(
+                    adapter.search_issues(http, &account, &token, &query, 20),
+                    adapter.search_users(http, &account, &token, &query, 10),
+                );
+                match issues {
+                    Ok(mut found) => hits.append(&mut found),
+                    Err(err) => errors.push(format!("{}: {err}", account.label())),
+                }
+                match users {
+                    Ok(mut found) => hits.append(&mut found),
+                    Err(err) => errors.push(format!("{}: {err}", account.label())),
+                }
+            }
+            Event::GlobalSearchLoaded {
+                query,
+                hits,
+                errors,
             }
         }
         Command::LoadPullChecks {

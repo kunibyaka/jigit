@@ -14,6 +14,7 @@ pub mod owner;
 pub mod palette;
 pub mod repos;
 pub mod repository;
+pub mod search;
 pub mod settings;
 pub mod updates;
 pub mod users;
@@ -74,6 +75,7 @@ pub enum View {
     Accounts,
     Settings,
     Owner,
+    Search,
 }
 
 impl View {
@@ -91,6 +93,7 @@ impl View {
             Self::Accounts => tr("Accounts"),
             Self::Settings => tr("Settings"),
             Self::Owner => tr("Profile"),
+            Self::Search => tr("Search"),
         }
     }
 
@@ -107,6 +110,7 @@ impl View {
             Self::Accounts => "accounts",
             Self::Settings => "settings",
             Self::Owner => "owner",
+            Self::Search => "search",
         }
     }
 
@@ -122,6 +126,7 @@ impl View {
             "accounts" => Self::Accounts,
             "settings" => Self::Settings,
             "owner" => Self::Owner,
+            "search" => Self::Search,
             _ => Self::Dashboard,
         }
     }
@@ -200,6 +205,7 @@ pub struct JigitApp {
     pub palette: palette::PaletteState,
     pub item_selection: std::collections::HashSet<String>,
     pub local_git: local_git::LocalGitState,
+    pub global_search: search::GlobalSearchState,
     last_window_title: String,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
@@ -292,6 +298,7 @@ impl JigitApp {
             palette: palette::PaletteState::default(),
             item_selection: std::collections::HashSet::new(),
             local_git: local_git::LocalGitState::new(config_local_git_path),
+            global_search: search::GlobalSearchState::default(),
             last_window_title: String::new(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
@@ -1804,6 +1811,16 @@ impl JigitApp {
                 Event::LocalGitDone { result, info } => {
                     self.apply_local_git_done(result, info);
                 }
+                Event::RepoFileUpdated { key, path, result } => {
+                    self.apply_repo_file_updated(key, path, result);
+                }
+                Event::GlobalSearchLoaded {
+                    query,
+                    hits,
+                    errors,
+                } => {
+                    self.apply_global_search(query, hits, errors);
+                }
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         && matches!(
@@ -2457,7 +2474,17 @@ impl JigitApp {
                                         }
                                     }
                                     if submitted && self.repo_search.loading.is_empty() {
-                                        self.start_repo_search();
+                                        if self.search.trim().is_empty() {
+                                        } else if crate::ui::repos::parse_repo_url(
+                                            self.search.trim(),
+                                        )
+                                        .is_some()
+                                        {
+                                            self.start_repo_search();
+                                        } else {
+                                            self.start_global_search();
+                                            self.set_view(View::Search);
+                                        }
                                     }
                                     if search.lost_focus() {
                                         self.persist_ui_prefs();
@@ -2526,6 +2553,7 @@ impl JigitApp {
                                     View::Accounts => accounts::show(self, ui, p),
                                     View::Settings => settings::show(self, ui, p),
                                     View::Owner => owner::show(self, ui, p),
+                                    View::Search => search::show(self, ui, p),
                                 }
                             });
                     });

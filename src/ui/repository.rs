@@ -140,6 +140,13 @@ pub enum PullDetailTab {
 }
 
 #[derive(Clone, Default)]
+pub struct FileEditForm {
+    pub content: String,
+    pub message: String,
+    pub saving: bool,
+}
+
+#[derive(Clone, Default)]
 pub struct InlineReviewForm {
     pub path: String,
     pub line: String,
@@ -300,6 +307,7 @@ pub struct RepositoryState {
     pub subscription: HashMap<String, Option<bool>>,
     pub subscription_loading: Vec<String>,
     pub inline_review_form: Option<InlineReviewForm>,
+    pub file_edit: Option<FileEditForm>,
     pub repo_flags: HashMap<String, RepoFlags>,
     pub repo_flags_loading: Vec<String>,
     pub repo_flags_busy: bool,
@@ -401,6 +409,7 @@ impl RepositoryState {
         self.release_asset_target = None;
         self.release_asset_path.clear();
         self.release_busy = false;
+        self.file_edit = None;
         self.delete_repo_confirm = false;
     }
 
@@ -662,6 +671,7 @@ impl JigitApp {
         browser.file_history_error = None;
         browser.show_file_history = false;
         self.repository_view.file_image = None;
+        self.repository_view.file_edit = None;
     }
 
     pub fn close_repo_file(&mut self) {
@@ -687,6 +697,7 @@ impl JigitApp {
         browser.file_history_error = None;
         browser.show_file_history = false;
         self.repository_view.file_image = None;
+        self.repository_view.file_edit = None;
     }
 
     /// Open a link from rendered Markdown that points at a file or directory in
@@ -741,6 +752,7 @@ impl JigitApp {
         browser.file_history_error = None;
         browser.show_file_history = false;
         self.repository_view.file_image = None;
+        self.repository_view.file_edit = None;
     }
 
     fn markdown_link_context(&self, base_dir: &str) -> Option<super::markdown::RepoLinkContext> {
@@ -837,6 +849,102 @@ impl JigitApp {
                 browser.file_error = Some(err);
             }
         }
+    }
+
+    pub fn apply_repo_file_updated(
+        &mut self,
+        key: String,
+        path: String,
+        result: Result<(), String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        match result {
+            Ok(()) => {
+                {
+                    let browser = &mut self.repository_view.browser;
+                    if browser.file_path.as_deref() == Some(path.as_str()) {
+                        browser.file = None;
+                        browser.file_loading = false;
+                        browser.file_error = None;
+                        browser.file_raw_loading = false;
+                        browser.file_raw_error = None;
+                        browser.file_history = None;
+                        browser.file_history_loading = false;
+                        browser.file_history_error = None;
+                    }
+                    browser.overview = None;
+                    browser.loading = false;
+                }
+                self.repository_view.file_edit = None;
+                self.repository_view.commit_list = None;
+                self.repository_view.commit_details.clear();
+                self.repository_view.commit_detail_loading.clear();
+                self.repository_view.commit_detail_errors.clear();
+                self.set_status(format!("Committed change to {path}."), false);
+            }
+            Err(err) => {
+                if let Some(form) = self.repository_view.file_edit.as_mut() {
+                    form.saving = false;
+                }
+                self.set_status(format!("Could not save file: {err}"), true);
+            }
+        }
+    }
+
+    pub fn save_repo_file_edit(&mut self) {
+        let Some(mut form) = self.repository_view.file_edit.clone() else {
+            return;
+        };
+        if form.message.trim().is_empty() {
+            self.set_status(tr("Enter a commit message first."), true);
+            return;
+        }
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(file_path) = self.repository_view.browser.file_path.clone() else {
+            return;
+        };
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(file) = self.repository_view.browser.file.as_mut() {
+                file.content = Some(form.content.clone().into());
+                file.size = Some(form.content.len() as u64);
+            }
+            self.repository_view.file_edit = None;
+            self.set_status("Demo: file updated locally.", false);
+            return;
+        }
+        let branch = self.repository_view.browser.branch.clone();
+        let sha = self
+            .repository_view
+            .browser
+            .file
+            .as_ref()
+            .and_then(|file| file.sha.clone());
+        form.saving = true;
+        self.repository_view.file_edit = Some(form.clone());
+        self.worker.send(Command::UpdateRepoFile {
+            account,
+            repo: selection.full_name,
+            branch,
+            path: file_path,
+            content: form.content,
+            message: form.message.trim().to_owned(),
+            sha,
+        });
+        self.set_status(tr("Committing change..."), false);
     }
 
     fn ensure_repo_file_image(&mut self) {
@@ -2214,6 +2322,7 @@ impl JigitApp {
             self.repository_view.browser.file_history_error = None;
             self.repository_view.browser.show_file_history = false;
             self.repository_view.file_image = None;
+            self.repository_view.file_edit = None;
             self.repository_view.browser.repo_key = Some(repo_key.clone());
         }
         let browser = &self.repository_view.browser;
@@ -4480,6 +4589,19 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
             ui.ctx().copy_text(content.to_string());
             app.set_status(tr("File contents copied."), false);
         }
+        if file.content.is_some()
+            && app.repository_view.file_edit.is_none()
+            && ui
+                .add(subtle_button(p, tr("Edit")))
+                .on_hover_text(tr("Edit this file and commit the change"))
+                .clicked()
+        {
+            app.repository_view.file_edit = Some(FileEditForm {
+                content: file.content.as_deref().unwrap_or_default().to_owned(),
+                message: String::new(),
+                saving: false,
+            });
+        }
         let history_label = if app.repository_view.browser.show_file_history {
             "Hide history"
         } else {
@@ -4501,6 +4623,76 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
     if app.repository_view.browser.show_file_history {
         file_history_card(app, ui, p);
         ui.add_space(8.0);
+    }
+
+    if let Some(mut form) = app.repository_view.file_edit.clone() {
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(tr_fmt!("Editing {}", file.path))
+                    .strong()
+                    .color(p.text),
+            );
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("repo_file_editor")
+                .max_height(520.0)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut form.content)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(22),
+                    );
+                });
+            ui.add_space(6.0);
+            let label = ui.label(
+                RichText::new(tr("Commit message"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut form.message)
+                    .hint_text(tr("Describe your change..."))
+                    .desired_width(380.0),
+            )
+            .labelled_by(label.id);
+            ui.add_space(4.0);
+            let mut save = false;
+            let mut cancel = false;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!form.saving, primary_button(p, tr("Commit change")))
+                    .clicked()
+                {
+                    save = true;
+                }
+                if ui
+                    .add_enabled(!form.saving, subtle_button(p, tr("Cancel")))
+                    .clicked()
+                {
+                    cancel = true;
+                }
+                if form.saving {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(tr("Committing change..."))
+                            .small()
+                            .color(p.muted),
+                    );
+                }
+            });
+            if cancel {
+                app.repository_view.file_edit = None;
+            } else if save {
+                app.repository_view.file_edit = Some(form);
+                app.save_repo_file_edit();
+            } else {
+                app.repository_view.file_edit = Some(form);
+            }
+        });
+        return;
     }
 
     if is_image {
