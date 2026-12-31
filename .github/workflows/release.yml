@@ -11,9 +11,17 @@ permissions:
 
 jobs:
   linux-appimage:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install system dependencies
         run: |
@@ -40,19 +48,19 @@ jobs:
       - name: Package AppImage
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-          ./scripts/package-appimage.sh "$VERSION"
+          ./scripts/package-appimage.sh "$VERSION" "${{ matrix.arch }}"
 
       - name: Upload Linux AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: linux-appimage
-          path: dist/*.AppImage
+          name: linux-appimage-${{ matrix.arch }}
+          path: dist/*-${{ matrix.arch }}.AppImage
           if-no-files-found: error
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -79,24 +87,26 @@ jobs:
           ./scripts/package-windows.ps1 -Version $version
 
       - name: Upload Windows zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-zip
           path: dist/*-windows.zip
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
             arch: aarch64
-          - target: x86_64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
             arch: x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -121,7 +131,7 @@ jobs:
           ./scripts/package-macos.sh "$VERSION" "${{ matrix.target }}" "${{ matrix.arch }}"
 
       - name: Upload macOS DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-dmg-${{ matrix.arch }}
           path: dist/*-${{ matrix.arch }}.dmg
@@ -131,7 +141,7 @@ jobs:
     needs: [linux-appimage, windows, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -145,7 +155,7 @@ jobs:
           ls -lh
 
       - name: Upload release bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-bundle
           path: release-assets/*
@@ -153,7 +163,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release-assets/*
           generate_release_notes: true
