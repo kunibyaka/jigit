@@ -4,7 +4,7 @@ use super::JigitApp;
 use super::View;
 use super::icons;
 use super::repository::RepositoryTab;
-use super::widgets::{badge, card, clickable_name, link_button, status_line};
+use super::widgets::{badge, card, clickable_name, forge_dot, link_button, status_line};
 use crate::i18n::tr;
 use crate::model::GlobalSearchHit;
 use crate::theme::Palette;
@@ -143,6 +143,16 @@ fn repo_full_name_from_hit(url: &str) -> Option<String> {
         Some(trimmed.to_owned())
     } else {
         None
+    }
+}
+
+fn forge_display_name(forge: &crate::model::ForgeKind) -> &str {
+    match forge.as_str() {
+        "github" => "GitHub",
+        "codeberg" => "Codeberg",
+        "gitlab" => "GitLab",
+        "gitea" => "Gitea",
+        other => other,
     }
 }
 
@@ -303,6 +313,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 .cmp(&b.title.to_ascii_lowercase())
         })
     });
+    let accounts = app.all_accounts();
     let mut last_kind = String::new();
     for hit in &hits {
         if hit.kind != last_kind {
@@ -333,6 +344,28 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     _ => tr("other"),
                 };
                 badge(ui, p, kind, p.canvas, p.muted);
+                if let Some(account) = accounts.iter().find(|account| account.id == hit.account_id)
+                {
+                    forge_dot(ui, p, &account.forge);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {}",
+                            forge_display_name(&account.forge),
+                            account.host
+                        ))
+                        .small()
+                        .color(p.muted),
+                    )
+                    .on_hover_text(format!(
+                        "@{} · {}",
+                        account.username,
+                        account.label()
+                    ));
+                } else if let Ok(url) = reqwest::Url::parse(&hit.html_url)
+                    && let Some(host) = url.host_str()
+                {
+                    ui.label(RichText::new(host).small().color(p.muted));
+                }
                 if clickable_name(ui, p, &hit.title, true)
                     .on_hover_text(tr("Open"))
                     .clicked()
