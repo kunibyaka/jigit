@@ -112,9 +112,8 @@ pub fn show_pull_requests(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     show_items(app, ui, p, true);
 }
 
-fn tracked_header(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, title: &str, blurb: &str) {
+fn tracked_header(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, _title: &str, blurb: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).heading().color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add(primary_button(p, tr("Track repositories")))

@@ -105,7 +105,6 @@ impl JigitApp {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new(tr("Settings")).heading().color(p.text));
     ui.label(
         RichText::new(tr("Appearance and interface preferences for this device.")).color(p.muted),
     );
@@ -257,62 +256,39 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
 
         ui.add_space(18.0);
-        section_title(
-            ui,
-            p,
-            "Current palette",
-            Some(&tr_fmt!(
-                "{} · saved automatically",
-                app.config.theme.label()
-            )),
-        );
+        section_title(ui, p, tr("Language"), Some("interface language"));
         ui.add_space(8.0);
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
-            let mut preview = Palette::for_mode(app.config.theme);
-            preview.apply_accent(app.config.theme, app.config.accent);
-            if let Some(rgb) = app.config.ui.sidebar_color {
-                preview.apply_sidebar_rgb(rgb);
-            }
             ui.horizontal(|ui| {
-                theme_swatch(ui, &preview, 76.0, 52.0);
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(app.config.theme.label())
-                            .size(16.0)
-                            .strong()
-                            .color(p.text),
-                    );
-                    ui.label(
-                        RichText::new(app.config.theme.description())
-                            .small()
-                            .color(p.muted),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        badge(ui, p, tr("open"), p.success_soft, p.success);
-                        badge(ui, p, tr("merged"), p.brand_soft, p.brand_strong);
-                        badge(ui, p, tr("closed"), p.danger_soft, p.danger);
-                        badge(ui, p, tr("warning"), p.gold_soft, p.warning);
-                    });
-                });
-            });
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.label(
-            RichText::new(
-                "Clickable repository, issue and file names highlight with an accent pill and underline on hover.",
-            )
-            .small()
-            .color(p.muted),
-        );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let _ = ui.add(primary_button(p, tr("Primary action")));
-                let _ = ui.add(subtle_button(p, tr("Secondary")));
-                ui.label(RichText::new(tr("Muted hint text")).small().color(p.muted));
+                ui.label(RichText::new(tr("Interface language")).color(p.text));
+                for language in Language::ALL {
+                    let selected = app.config.language == language;
+                    if ui
+                        .add(
+                            subtle_button(
+                                p,
+                                RichText::new(language.label()).color(if selected {
+                                    p.on_brand
+                                } else {
+                                    p.text
+                                }),
+                            )
+                            .fill(if selected {
+                                p.brand
+                            } else {
+                                p.panel
+                            }),
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        app.config.language = language;
+                        i18n::set_language(language);
+                        app.highlight_cache.clear();
+                        app.save_config();
+                    }
+                }
             });
         });
         ui.add_space(18.0);
@@ -508,306 +484,243 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 );
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("HTTP cache pages")).color(p.text));
-                let mut entries = app.config.cache_max_entries;
-                if ui
-                    .add(egui::DragValue::new(&mut entries).range(0..=4096))
-                    .on_hover_text(tr("Maximum cached API responses; 0 disables the cache"))
-                    .changed()
-                {
-                    app.config.cache_max_entries = entries.min(4096);
-                    changed = true;
-                    limits_changed = true;
-                }
-                ui.label(RichText::new(tr("·")).small().color(p.muted));
-                ui.label(RichText::new(tr("Cache size (MiB)")).color(p.text));
-                let mut megabytes = app.config.cache_max_mb;
-                if ui
-                    .add(egui::DragValue::new(&mut megabytes).range(0..=128))
-                    .on_hover_text(tr("Maximum memory used by cached API response bodies"))
-                    .changed()
-                {
-                    app.config.cache_max_mb = megabytes.min(128);
-                    changed = true;
-                    limits_changed = true;
-                }
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Image cache entries")).color(p.text));
-                let mut image_entries = app.config.image_cache_entries;
-                if ui
-                    .add(egui::DragValue::new(&mut image_entries).range(8..=256))
-                    .on_hover_text(tr(
-                        "Decoded avatar and Markdown image textures kept in memory",
-                    ))
-                    .changed()
-                {
-                    app.config.image_cache_entries = image_entries.clamp(8, 256);
-                    changed = true;
-                    limits_changed = true;
-                }
-                ui.label(RichText::new(tr("·")).small().color(p.muted));
-                ui.label(RichText::new(tr("Image cache size (MiB)")).color(p.text));
-                let mut image_mb = app.config.image_cache_mb;
-                if ui
-                    .add(egui::DragValue::new(&mut image_mb).range(1..=64))
-                    .on_hover_text(tr("Maximum texture memory for cached images"))
-                    .changed()
-                {
-                    app.config.image_cache_mb = image_mb.clamp(1, 64);
-                    changed = true;
-                    limits_changed = true;
-                }
-                ui.label(
-                    RichText::new(tr("visible images are never evicted mid-frame"))
-                        .small()
-                        .color(p.muted),
-                );
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let label = ui.label(RichText::new(tr("Proxy URL")).color(p.text));
-                let mut proxy = app.config.proxy.clone();
-                if ui
-                .add(
-                    egui::TextEdit::singleline(&mut proxy)
-                        .hint_text(tr("http://127.0.0.1:7890"))
-                        .desired_width(300.0),
-                )
-                .labelled_by(label.id)
-                .on_hover_text(
-                    "Optional HTTP(S) proxy applied to all forge requests; applies after restart",
-                )
-                .changed()
-            {
-                app.config.proxy = proxy.trim().to_owned();
-                changed = true;
-            }
-                ui.label(
-                    RichText::new(tr("applies after restart"))
-                        .small()
-                        .color(p.muted),
-                );
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Interface scale")).color(p.text));
-            let mut zoom = app.config.ui_zoom;
-            if ui
-                .add(
-                    egui::Slider::new(&mut zoom, 0.8..=1.4)
-                        .step_by(0.05)
-                        .custom_formatter(|value, _| tr_fmt!("{:.0}%", value * 100.0)),
-                )
-                .on_hover_text(tr(
-                    "Zoom the whole interface; native pixel density is preserved",
-                ))
-                .changed()
-            {
-                app.config.ui_zoom = zoom.clamp(0.8, 1.4);
-                changed = true;
-            }
-            ui.label(RichText::new(tr("Wheel scroll speed")).color(p.text));
-            let mut speed = app.config.scroll_speed;
-            if ui
-                .add(egui::Slider::new(&mut speed, 30.0..=200.0).step_by(2.0))
-                .on_hover_text(tr(
-                    "Points scrolled per mouse wheel notch; touchpad scrolling scales proportionally",
-                ))
-                .changed()
-            {
-                app.config.scroll_speed = speed.clamp(30.0, 200.0);
-                changed = true;
-            }
-        });
-            ui.add_space(4.0);
-            let mut scroll_acceleration = app.config.scroll_acceleration;
-            if ui
-            .checkbox(
-                &mut scroll_acceleration,
-                RichText::new(tr("Accelerated scrolling")).color(p.text),
-            )
-            .on_hover_text(tr(
-                "Speed up during fast repeated wheel notches and touchpad flicks, like macOS/Firefox",
-            ))
-            .changed()
-        {
-            app.config.scroll_acceleration = scroll_acceleration;
-            changed = true;
-        }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Parallel downloads")).color(p.text));
-                let mut parallel = app.config.max_parallel_downloads;
-                if ui
-                    .add(egui::DragValue::new(&mut parallel).range(1..=8))
-                    .on_hover_text(tr("How many release assets download at the same time"))
-                    .changed()
-                {
-                    app.config.max_parallel_downloads = parallel.clamp(1, 8);
-                    changed = true;
-                    app.pump_download_queue();
-                }
-                ui.label(RichText::new(tr("·")).small().color(p.muted));
-                ui.label(
-                    RichText::new(tr("Download speed limit (KiB/s, 0 = unlimited)")).color(p.text),
-                );
-                let mut speed_limit = app.config.download_speed_limit_kb;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Interface scale")).color(p.text));
+                let mut zoom = app.config.ui_zoom;
                 if ui
                     .add(
-                        egui::DragValue::new(&mut speed_limit)
-                            .range(0..=102400)
-                            .suffix(" KiB/s"),
-                    )
-                    .on_hover_text(tr("Per-download speed cap; 0 means unlimited"))
-                    .changed()
-                {
-                    app.config.download_speed_limit_kb = speed_limit.min(102400);
-                    changed = true;
-                }
-            });
-            if app.tray.is_active() {
-                let mut close_to_tray = app.config.close_to_tray;
-                if ui
-                    .checkbox(
-                        &mut close_to_tray,
-                        RichText::new(tr("Close window to tray")).color(p.text),
+                        egui::Slider::new(&mut zoom, 0.8..=1.4)
+                            .step_by(0.05)
+                            .custom_formatter(|value, _| tr_fmt!("{:.0}%", value * 100.0)),
                     )
                     .on_hover_text(tr(
-                        "Keep Jigit running in the system tray when the window is closed",
+                        "Zoom the whole interface; native pixel density is preserved",
                     ))
                     .changed()
                 {
-                    app.config.close_to_tray = close_to_tray;
+                    app.config.ui_zoom = zoom.clamp(0.8, 1.4);
                     changed = true;
                 }
-                ui.add_space(4.0);
-            }
-            let mut side_by_side = app.config.ui.side_by_side_diff;
-            if ui
-                .checkbox(
-                    &mut side_by_side,
-                    RichText::new(tr("Side-by-side diffs")).color(p.text),
-                )
-                .on_hover_text(tr("Show commit and pull request diffs in two columns"))
-                .changed()
-            {
-                app.config.ui.side_by_side_diff = side_by_side;
-                changed = true;
-            }
+                ui.label(RichText::new(tr("Wheel scroll speed")).color(p.text));
+                let mut speed = app.config.scroll_speed;
+                if ui
+                    .add(egui::Slider::new(&mut speed, 30.0..=200.0).step_by(2.0))
+                    .on_hover_text(tr(
+                        "Points scrolled per mouse wheel notch; touchpad scrolling scales proportionally",
+                    ))
+                    .changed()
+                {
+                    app.config.scroll_speed = speed.clamp(30.0, 200.0);
+                    changed = true;
+                }
+            });
             ui.add_space(4.0);
-            let mut follow_system = app.config.follow_system_theme;
-            if ui
-                .checkbox(
-                    &mut follow_system,
-                    RichText::new(tr("Follow system light/dark theme")).color(p.text),
-                )
-                .on_hover_text(tr(
-                    "Use the operating system appearance instead of the selected theme",
-                ))
-                .changed()
-            {
-                app.config.follow_system_theme = follow_system;
-                changed = true;
-            }
-            ui.add_space(4.0);
-            let mut desktop = app.config.desktop_notifications;
-            if ui
-                .checkbox(
-                    &mut desktop,
-                    RichText::new(tr("Desktop notifications for new unread items")).color(p.text),
-                )
-                .on_hover_text(tr(
-                    "Uses notify-send when a background refresh finds new notifications",
-                ))
-                .changed()
-            {
-                app.config.desktop_notifications = desktop;
-                changed = true;
-            }
+            ui.horizontal_wrapped(|ui| {
+                let mut scroll_acceleration = app.config.scroll_acceleration;
+                if ui
+                    .checkbox(
+                        &mut scroll_acceleration,
+                        RichText::new(tr("Accelerated scrolling")).color(p.text),
+                    )
+                    .on_hover_text(tr(
+                        "Speed up during fast repeated wheel notches and touchpad flicks, like macOS/Firefox",
+                    ))
+                    .changed()
+                {
+                    app.config.scroll_acceleration = scroll_acceleration;
+                    changed = true;
+                }
+                let mut side_by_side = app.config.ui.side_by_side_diff;
+                if ui
+                    .checkbox(
+                        &mut side_by_side,
+                        RichText::new(tr("Side-by-side diffs")).color(p.text),
+                    )
+                    .on_hover_text(tr("Show commit and pull request diffs in two columns"))
+                    .changed()
+                {
+                    app.config.ui.side_by_side_diff = side_by_side;
+                    changed = true;
+                }
+                let mut follow_system = app.config.follow_system_theme;
+                if ui
+                    .checkbox(
+                        &mut follow_system,
+                        RichText::new(tr("Follow system light/dark theme")).color(p.text),
+                    )
+                    .on_hover_text(tr(
+                        "Use the operating system appearance instead of the selected theme",
+                    ))
+                    .changed()
+                {
+                    app.config.follow_system_theme = follow_system;
+                    changed = true;
+                }
+                let mut desktop = app.config.desktop_notifications;
+                if ui
+                    .checkbox(
+                        &mut desktop,
+                        RichText::new(tr("Desktop notifications for new unread items")).color(p.text),
+                    )
+                    .on_hover_text(tr(
+                        "Uses notify-send when a background refresh finds new notifications",
+                    ))
+                    .changed()
+                {
+                    app.config.desktop_notifications = desktop;
+                    changed = true;
+                }
+            });
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(tr("Advanced"))
+                .id_salt("settings_advanced")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("HTTP cache pages")).color(p.text));
+                        let mut entries = app.config.cache_max_entries;
+                        if ui
+                            .add(egui::DragValue::new(&mut entries).range(0..=4096))
+                            .on_hover_text(tr("Maximum cached API responses; 0 disables the cache"))
+                            .changed()
+                        {
+                            app.config.cache_max_entries = entries.min(4096);
+                            changed = true;
+                            limits_changed = true;
+                        }
+                        ui.label(RichText::new(tr("·")).small().color(p.muted));
+                        ui.label(RichText::new(tr("Cache size (MiB)")).color(p.text));
+                        let mut megabytes = app.config.cache_max_mb;
+                        if ui
+                            .add(egui::DragValue::new(&mut megabytes).range(0..=128))
+                            .on_hover_text(tr("Maximum memory used by cached API response bodies"))
+                            .changed()
+                        {
+                            app.config.cache_max_mb = megabytes.min(128);
+                            changed = true;
+                            limits_changed = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("Image cache entries")).color(p.text));
+                        let mut image_entries = app.config.image_cache_entries;
+                        if ui
+                            .add(egui::DragValue::new(&mut image_entries).range(8..=256))
+                            .on_hover_text(tr(
+                                "Decoded avatar and Markdown image textures kept in memory",
+                            ))
+                            .changed()
+                        {
+                            app.config.image_cache_entries = image_entries.clamp(8, 256);
+                            changed = true;
+                            limits_changed = true;
+                        }
+                        ui.label(RichText::new(tr("·")).small().color(p.muted));
+                        ui.label(RichText::new(tr("Image cache size (MiB)")).color(p.text));
+                        let mut image_mb = app.config.image_cache_mb;
+                        if ui
+                            .add(egui::DragValue::new(&mut image_mb).range(1..=64))
+                            .on_hover_text(tr("Maximum texture memory for cached images"))
+                            .changed()
+                        {
+                            app.config.image_cache_mb = image_mb.clamp(1, 64);
+                            changed = true;
+                            limits_changed = true;
+                        }
+                    });
+                    ui.label(
+                        RichText::new(tr("visible images are never evicted mid-frame"))
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let label = ui.label(RichText::new(tr("Proxy URL")).color(p.text));
+                        let mut proxy = app.config.proxy.clone();
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut proxy)
+                                    .hint_text(tr("http://127.0.0.1:7890"))
+                                    .desired_width(300.0),
+                            )
+                            .labelled_by(label.id)
+                            .on_hover_text(
+                                "Optional HTTP(S) proxy applied to all forge requests; applies after restart",
+                            )
+                            .changed()
+                        {
+                            app.config.proxy = proxy.trim().to_owned();
+                            changed = true;
+                        }
+                        ui.label(
+                            RichText::new(tr("applies after restart"))
+                                .small()
+                                .color(p.muted),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("Parallel downloads")).color(p.text));
+                        let mut parallel = app.config.max_parallel_downloads;
+                        if ui
+                            .add(egui::DragValue::new(&mut parallel).range(1..=8))
+                            .on_hover_text(tr("How many release assets download at the same time"))
+                            .changed()
+                        {
+                            app.config.max_parallel_downloads = parallel.clamp(1, 8);
+                            changed = true;
+                            app.pump_download_queue();
+                        }
+                        ui.label(RichText::new(tr("·")).small().color(p.muted));
+                        ui.label(
+                            RichText::new(tr("Download speed limit (KiB/s, 0 = unlimited)"))
+                                .color(p.text),
+                        );
+                        let mut speed_limit = app.config.download_speed_limit_kb;
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut speed_limit)
+                                    .range(0..=102400)
+                                    .suffix(" KiB/s"),
+                            )
+                            .on_hover_text(tr("Per-download speed cap; 0 means unlimited"))
+                            .changed()
+                        {
+                            app.config.download_speed_limit_kb = speed_limit.min(102400);
+                            changed = true;
+                        }
+                    });
+                    if app.tray.is_active() {
+                        let mut close_to_tray = app.config.close_to_tray;
+                        if ui
+                            .checkbox(
+                                &mut close_to_tray,
+                                RichText::new(tr("Close window to tray")).color(p.text),
+                            )
+                            .on_hover_text(tr(
+                                "Keep Jigit running in the system tray when the window is closed",
+                            ))
+                            .changed()
+                        {
+                            app.config.close_to_tray = close_to_tray;
+                            changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new(
+                            "Workspace snapshots are cached on disk so repositories and notifications appear instantly on the next launch, then refresh in the background.",
+                        )
+                        .small()
+                        .color(p.muted),
+                    );
+                });
             if limits_changed {
                 app.apply_cache_limits();
             }
             if changed {
                 app.save_config();
             }
-            ui.label(
-            RichText::new(
-                "Workspace snapshots are cached on disk so repositories and notifications appear instantly on the next launch, then refresh in the background.",
-            )
-            .small()
-            .color(p.muted),
-        );
-        });
-        ui.add_space(18.0);
-
-        section_title(ui, p, tr("Language"), Some("interface language"));
-        ui.add_space(8.0);
-        card(ui, p, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Interface language")).color(p.text));
-                for language in Language::ALL {
-                    let selected = app.config.language == language;
-                    if ui
-                        .add(
-                            subtle_button(
-                                p,
-                                RichText::new(language.label()).color(if selected {
-                                    p.on_brand
-                                } else {
-                                    p.text
-                                }),
-                            )
-                            .fill(if selected {
-                                p.brand
-                            } else {
-                                p.panel
-                            }),
-                        )
-                        .clicked()
-                        && !selected
-                    {
-                        app.config.language = language;
-                        i18n::set_language(language);
-                        app.highlight_cache.clear();
-                        app.save_config();
-                    }
-                }
-            });
-        });
-        ui.add_space(18.0);
-
-        section_title(
-            ui,
-            p,
-            "Navigation",
-            Some("optional keyboard-driven scrolling"),
-        );
-        ui.add_space(8.0);
-        card(ui, p, |ui| {
-            ui.set_min_width(ui.available_width());
-            let mut vim_mode = app.config.vim_mode;
-            if ui
-                .checkbox(
-                    &mut vim_mode,
-                    RichText::new(tr("Enable Vim mode")).color(p.text),
-                )
-                .on_hover_text(tr("Vim-style scrolling keys when no text field is focused"))
-                .changed()
-            {
-                app.config.vim_mode = vim_mode;
-                app.save_config();
-            }
-            ui.label(
-            RichText::new(
-                "j / k — scroll down / up, h / l — scroll left / right, gg — top, G — bottom, Ctrl+D / Ctrl+U — half page, Ctrl+B — page, / or Ctrl+F — search.",
-            )
-            .small()
-            .color(p.muted),
-        );
         });
         ui.add_space(18.0);
     }

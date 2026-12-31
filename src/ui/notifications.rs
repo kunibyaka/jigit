@@ -357,7 +357,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         })
         .collect();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Notifications")).heading().color(p.text));
         if unread > 0 {
             badge(ui, p, &unread.to_string(), p.gold_soft, p.warning);
         }

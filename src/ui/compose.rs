@@ -18,15 +18,6 @@ pub enum ComposeMode {
     PullRequest,
 }
 
-impl ComposeMode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Issue => tr("New issue"),
-            Self::PullRequest => tr("New pull request"),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct ComposeForm {
     pub mode: ComposeMode,
@@ -515,116 +506,125 @@ fn compose_sidebar(
             .labelled_by(base_label.id);
             ui.add_space(6.0);
             ui.checkbox(&mut app.compose.draft, tr("Create as draft"));
-            ui.checkbox(
-                &mut app.compose.push_local,
-                tr("Push the checked-out local branch before creating"),
-            );
-            if app.compose.push_local {
-                ui.add_space(6.0);
-                let path_label = ui.label(
-                    RichText::new(tr("Local repository path"))
-                        .small()
-                        .strong()
-                        .color(p.muted),
-                );
-                let path_response = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut app.compose.local_path)
-                            .hint_text(tr("/path/to/repository"))
-                            .desired_width(ui.available_width()),
-                    )
-                    .labelled_by(path_label.id);
-                if path_response.changed() {
-                    app.compose.local_probe = None;
-                }
-                ui.add_space(4.0);
-                let remote_label =
-                    ui.label(RichText::new(tr("Remote")).small().strong().color(p.muted));
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.compose.remote)
-                        .hint_text(tr("origin"))
-                        .desired_width(ui.available_width()),
-                )
-                .labelled_by(remote_label.id);
-                let can_inspect =
-                    !app.compose.local_path.trim().is_empty() && !app.compose.probing_local;
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let inspect_label = if app.compose.probing_local {
-                        "Inspecting..."
-                    } else {
-                        "Inspect"
-                    };
-                    if ui
-                        .add_enabled(can_inspect, subtle_button(p, inspect_label))
-                        .clicked()
-                    {
-                        app.probe_local_repo();
-                    }
-                });
-                ui.label(
-                    RichText::new(tr("Leave Head blank for the checked-out branch."))
-                        .small()
-                        .color(p.muted),
-                );
-                if let Some(result) = &app.compose.local_probe {
-                    match result {
-                        Ok(info) => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(tr_fmt!("On branch {}", info.branch))
-                                        .small()
-                                        .color(p.text),
-                                );
-                                if info.dirty {
-                                    badge(
-                                        ui,
-                                        p,
-                                        &tr_fmt!("{} uncommitted", info.changed_files),
-                                        p.gold_soft,
-                                        p.warning,
-                                    );
-                                } else {
-                                    badge(ui, p, tr("clean"), p.success_soft, p.success);
-                                }
-                            });
-                            if info.remotes.is_empty() {
-                                ui.label(
-                                    RichText::new(tr(
-                                        "No remotes are configured in this repository.",
-                                    ))
-                                    .small()
-                                    .color(p.danger),
-                                );
-                            } else if !app.compose.remote.trim().is_empty()
-                                && !info
-                                    .remotes
-                                    .iter()
-                                    .any(|remote| remote == app.compose.remote.trim())
-                            {
-                                ui.label(
-                                    RichText::new(tr_fmt!(
-                                        "Remote '{}' is not configured (available: {}).",
-                                        app.compose.remote.trim(),
-                                        info.remotes.join(", ")
-                                    ))
-                                    .small()
-                                    .color(p.danger),
-                                );
+            ui.add_space(4.0);
+            egui::CollapsingHeader::new(tr("Local git"))
+                .id_salt("compose_local_git")
+                .default_open(app.compose.push_local)
+                .show(ui, |ui| {
+                    ui.checkbox(
+                        &mut app.compose.push_local,
+                        tr("Push the checked-out local branch before creating"),
+                    );
+                    if app.compose.push_local {
+                        ui.add_space(6.0);
+                        let path_label = ui.label(
+                            RichText::new(tr("Local repository path"))
+                                .small()
+                                .strong()
+                                .color(p.muted),
+                        );
+                        let path_response = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut app.compose.local_path)
+                                    .hint_text(tr("/path/to/repository"))
+                                    .desired_width(ui.available_width()),
+                            )
+                            .labelled_by(path_label.id);
+                        if path_response.changed() {
+                            app.compose.local_probe = None;
+                        }
+                        ui.add_space(4.0);
+                        let remote_label =
+                            ui.label(RichText::new(tr("Remote")).small().strong().color(p.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.compose.remote)
+                                .hint_text(tr("origin"))
+                                .desired_width(ui.available_width()),
+                        )
+                        .labelled_by(remote_label.id);
+                        let can_inspect =
+                            !app.compose.local_path.trim().is_empty() && !app.compose.probing_local;
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let inspect_label = if app.compose.probing_local {
+                                "Inspecting..."
                             } else {
-                                ui.label(
-                                    RichText::new(tr_fmt!("Remotes: {}", info.remotes.join(", ")))
-                                        .small()
-                                        .color(p.muted),
-                                );
+                                "Inspect"
+                            };
+                            if ui
+                                .add_enabled(can_inspect, subtle_button(p, inspect_label))
+                                .clicked()
+                            {
+                                app.probe_local_repo();
+                            }
+                        });
+                        ui.label(
+                            RichText::new(tr("Leave Head blank for the checked-out branch."))
+                                .small()
+                                .color(p.muted),
+                        );
+                        if let Some(result) = &app.compose.local_probe {
+                            match result {
+                                Ok(info) => {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(tr_fmt!("On branch {}", info.branch))
+                                                .small()
+                                                .color(p.text),
+                                        );
+                                        if info.dirty {
+                                            badge(
+                                                ui,
+                                                p,
+                                                &tr_fmt!("{} uncommitted", info.changed_files),
+                                                p.gold_soft,
+                                                p.warning,
+                                            );
+                                        } else {
+                                            badge(ui, p, tr("clean"), p.success_soft, p.success);
+                                        }
+                                    });
+                                    if info.remotes.is_empty() {
+                                        ui.label(
+                                            RichText::new(tr(
+                                                "No remotes are configured in this repository.",
+                                            ))
+                                            .small()
+                                            .color(p.danger),
+                                        );
+                                    } else if !app.compose.remote.trim().is_empty()
+                                        && !info
+                                            .remotes
+                                            .iter()
+                                            .any(|remote| remote == app.compose.remote.trim())
+                                    {
+                                        ui.label(
+                                            RichText::new(tr_fmt!(
+                                                "Remote '{}' is not configured (available: {}).",
+                                                app.compose.remote.trim(),
+                                                info.remotes.join(", ")
+                                            ))
+                                            .small()
+                                            .color(p.danger),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new(tr_fmt!(
+                                                "Remotes: {}",
+                                                info.remotes.join(", ")
+                                            ))
+                                            .small()
+                                            .color(p.muted),
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    status_line(ui, p, &tr_fmt!("Local git: {}", err), true);
+                                }
                             }
                         }
-                        Err(err) => {
-                            status_line(ui, p, &tr_fmt!("Local git: {}", err), true);
-                        }
                     }
-                }
-            }
+                });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
@@ -639,11 +639,6 @@ fn compose_sidebar(
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let accounts = app.all_accounts();
-    ui.label(
-        RichText::new(app.compose.mode.label())
-            .heading()
-            .color(p.text),
-    );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         for (mode, icon, label) in [

@@ -2938,6 +2938,8 @@ impl JigitApp {
                         expanded,
                         || self.set_view(View::LastUpdates),
                     );
+                    ui.add_space(4.0);
+                    ui.separator();
                 });
             });
         let rect = panel.response.rect;

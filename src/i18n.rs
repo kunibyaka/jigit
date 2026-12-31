@@ -2930,6 +2930,9 @@ fn russian(text: &str) -> Option<&'static str> {
         "Push the checked-out local branch before creating" => {
             "Отправить текущую локальную ветку перед созданием"
         }
+        "· None" => "· Нет",
+        "Local git" => "Локальный git",
+        "Advanced" => "Дополнительно",
         _ => return None,
     })
 }

@@ -407,7 +407,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         .filter(|account| !app.is_demo(&account.id) && app.loading.contains(&account.id))
         .map(|account| account.label())
         .collect();
-    ui.label(RichText::new(tr("Repositories")).heading().color(p.text));
     ui.label(
         RichText::new(
             "Filter your loaded repositories, or search public repositories on connected forges.",

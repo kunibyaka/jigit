@@ -23,7 +23,6 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new(tr("Downloads")).heading().color(p.text));
     ui.label(
         RichText::new(tr(
             "Release assets and source archives downloaded by Jigit.",

@@ -182,7 +182,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         {
             app.go_back();
         }
-        ui.label(RichText::new(tr("Profile")).heading().color(p.text));
     });
     ui.add_space(8.0);
 

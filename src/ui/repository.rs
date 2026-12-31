@@ -7177,16 +7177,9 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
         .next()
         .unwrap_or(&repo_name)
         .to_owned();
-    section_title(
-        ui,
-        p,
-        tr("Tags"),
-        tags.as_ref()
-            .map(|tags| tr_fmt!("{} tag(s)", tags.len()))
-            .as_deref(),
-    );
-    ui.add_space(4.0);
     if let Some(error) = error {
+        section_title(ui, p, tr("Tags"), None);
+        ui.add_space(4.0);
         card(ui, p, |ui| {
             status_line(ui, p, &tr_fmt!("Could not load tags: {}", error), true);
             ui.add_space(6.0);
@@ -7197,6 +7190,8 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
         return;
     }
     if loading && tags.is_none() {
+        section_title(ui, p, tr("Tags"), None);
+        ui.add_space(4.0);
         card(ui, p, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -7209,15 +7204,10 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
         return;
     };
     if tags.is_empty() {
-        card(ui, p, |ui| {
-            ui.label(
-                RichText::new(tr("No tags in this repository."))
-                    .small()
-                    .color(p.muted),
-            );
-        });
         return;
     }
+    section_title(ui, p, tr("Tags"), Some(&tr_fmt!("{} tag(s)", tags.len())));
+    ui.add_space(4.0);
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         for (index, tag) in tags.iter().enumerate() {
@@ -7257,13 +7247,6 @@ fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, k
                             .color(p.muted),
                     )
                     .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
-                }
-                if ui
-                    .add(subtle_button(p, tr("Open tag")))
-                    .on_hover_text(tr("Open tag page inside Jigit"))
-                    .clicked()
-                {
-                    app.open_tag_page(tag.clone());
                 }
                 if let Some(url) = &tag.html_url
                     && icons::icon_button(ui, p, icons::Icon::External, tr("Open tag on forge"))
@@ -7854,15 +7837,6 @@ fn activity_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                     ui.spinner();
                                 }
                             });
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(subtle_button(p, tr("Full diff")))
-                                .on_hover_text(tr("Open the full commit diff page"))
-                                .clicked()
-                            {
-                                app.open_commit_detail(commit.sha.clone());
-                            }
                         });
                     });
                 }
@@ -10672,6 +10646,9 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
         // Labels
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Labels")).small().strong().color(p.muted));
+            if issue.labels.is_empty() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -10687,9 +10664,7 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             });
         });
-        if issue.labels.is_empty() {
-            ui.label(RichText::new(tr("None")).small().color(p.muted));
-        } else {
+        if !issue.labels.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for label in &issue.labels {
                     badge(ui, p, label, p.brand_soft, p.brand_strong);
@@ -10711,6 +10686,9 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                     .strong()
                     .color(p.muted),
             );
+            if issue.assignees.is_empty() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -10726,9 +10704,7 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             });
         });
-        if issue.assignees.is_empty() {
-            ui.label(RichText::new(tr("None")).small().color(p.muted));
-        } else {
+        if !issue.assignees.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for login in &issue.assignees {
                     user_label(ui, p, login);
@@ -10750,6 +10726,9 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                     .strong()
                     .color(p.muted),
             );
+            if issue.milestone.is_none() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -10767,23 +10746,10 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
         });
         if let Some(milestone) = &issue.milestone {
             badge(ui, p, &milestone.title, p.brand_soft, p.brand_strong);
-        } else {
-            ui.label(RichText::new(tr("No milestone")).small().color(p.muted));
         }
         if permissions.triage && app.repository_view.editing_milestone {
             milestone_editor(app, ui, p, account_id, repo, issue.number, false);
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(8.0);
-
-        // Participants
-        ui.label(
-            RichText::new(tr("Participants"))
-                .small()
-                .strong()
-                .color(p.muted),
-        );
         let mut participants: Vec<(String, Option<String>)> = vec![(
             issue.author.clone(),
             issue.avatar_url.as_ref().map(|value| value.to_string()),
@@ -10801,12 +10767,23 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             }
         }
-        let forge = app.forge_for(account_id);
-        ui.horizontal_wrapped(|ui| {
-            for (name, avatar) in &participants {
-                commit_avatar(app, ui, p, &forge, name, avatar.as_deref(), 22.0);
-            }
-        });
+        if participants.len() > 1 {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(tr("Participants"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            let forge = app.forge_for(account_id);
+            ui.horizontal_wrapped(|ui| {
+                for (name, avatar) in &participants {
+                    commit_avatar(app, ui, p, &forge, name, avatar.as_deref(), 22.0);
+                }
+            });
+        }
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);
@@ -11594,12 +11571,17 @@ fn pull_sidebar(
                 .unwrap_or_default();
             let reviewers_busy = app.repository_view.pull_reviewers_busy;
             let can_assign = permissions.triage || permissions.push;
-            ui.label(
-                RichText::new(tr("Reviewers"))
-                    .small()
-                    .strong()
-                    .color(p.muted),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tr("Reviewers"))
+                        .small()
+                        .strong()
+                        .color(p.muted),
+                );
+                if !reviewers_loading && reviewers_error.is_none() && reviewers.is_empty() {
+                    ui.label(RichText::new(tr("· None")).small().color(p.muted));
+                }
+            });
             if reviewers_loading {
                 ui.spinner();
             } else if let Some(error) = &reviewers_error {
@@ -11609,9 +11591,6 @@ fn pull_sidebar(
                         .color(p.danger),
                 );
             } else {
-                if reviewers.is_empty() {
-                    ui.label(RichText::new(tr("None")).small().color(p.muted));
-                }
                 for reviewer in &reviewers {
                     ui.horizontal(|ui| {
                         user_label(ui, p, reviewer);
@@ -11685,6 +11664,9 @@ fn pull_sidebar(
         // Labels
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Labels")).small().strong().color(p.muted));
+            if pull.labels.is_empty() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -11700,9 +11682,7 @@ fn pull_sidebar(
                 }
             });
         });
-        if pull.labels.is_empty() {
-            ui.label(RichText::new(tr("None")).small().color(p.muted));
-        } else {
+        if !pull.labels.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for label in &pull.labels {
                     badge(ui, p, label, p.brand_soft, p.brand_strong);
@@ -11724,6 +11704,9 @@ fn pull_sidebar(
                     .strong()
                     .color(p.muted),
             );
+            if pull.assignees.is_empty() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -11739,9 +11722,7 @@ fn pull_sidebar(
                 }
             });
         });
-        if pull.assignees.is_empty() {
-            ui.label(RichText::new(tr("None")).small().color(p.muted));
-        } else {
+        if !pull.assignees.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for login in &pull.assignees {
                     user_label(ui, p, login);
@@ -11763,6 +11744,9 @@ fn pull_sidebar(
                     .strong()
                     .color(p.muted),
             );
+            if pull.milestone.is_none() {
+                ui.label(RichText::new(tr("· None")).small().color(p.muted));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if permissions.triage
                     && icons::icon_toggle(
@@ -11780,8 +11764,6 @@ fn pull_sidebar(
         });
         if let Some(milestone) = &pull.milestone {
             badge(ui, p, &milestone.title, p.brand_soft, p.brand_strong);
-        } else {
-            ui.label(RichText::new(tr("No milestone")).small().color(p.muted));
         }
         if permissions.triage && app.repository_view.editing_milestone {
             milestone_editor(app, ui, p, account_id, repo, pull.number, true);

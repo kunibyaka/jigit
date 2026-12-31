@@ -52,7 +52,6 @@ struct UpdateRow {
 }
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new(tr("Last updates")).heading().color(p.text));
     ui.label(
         RichText::new(
             "Repositories you track with Track, sorted by their latest update on the forge.",

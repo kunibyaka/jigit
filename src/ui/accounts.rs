@@ -48,7 +48,6 @@ impl Default for AccountForm {
 
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let kinds = app.registry.kinds();
-    ui.label(RichText::new(tr("Accounts")).heading().color(p.text));
     ui.label(
         RichText::new(tr(
             "Tokens are stored in your OS keyring, never in accounts.json.",

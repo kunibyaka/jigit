@@ -194,7 +194,6 @@ fn kind_rank(kind: &str) -> u8 {
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     let history = app.config.ui.search_history.clone();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Global search")).heading().color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !history.is_empty() {
                 icons::menu_button(ui, p, icons::Icon::History, tr("Recent searches"), |ui| {
@@ -227,13 +226,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
     });
-    if !app.global_search.query.is_empty() {
-        ui.label(
-            RichText::new(tr_fmt!("Results for \"{}\"", app.global_search.query))
-                .small()
-                .color(p.muted),
-        );
-    }
     let parsed = crate::search_query::parse(app.search.trim());
     let mut active_filters: Vec<String> = Vec::new();
     if parsed.is_pull {
