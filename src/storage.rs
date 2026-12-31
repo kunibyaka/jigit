@@ -230,6 +230,9 @@ pub struct UiPrefs {
     /// Render commit/PR diffs in two columns instead of unified format.
     #[serde(default)]
     pub side_by_side_diff: bool,
+    /// Whether the left sidebar shows labels instead of icon-only mode.
+    #[serde(default)]
+    pub sidebar_expanded: bool,
 }
 
 impl Default for UiPrefs {
@@ -253,6 +256,7 @@ impl Default for UiPrefs {
             local_repo_links: Vec::new(),
             locally_unread_notifications: Vec::new(),
             side_by_side_diff: false,
+            sidebar_expanded: false,
         }
     }
 }

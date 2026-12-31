@@ -2550,14 +2550,17 @@ impl JigitApp {
         let active = accounts
             .iter()
             .find(|account| Some(account.id.as_str()) == active_account.as_deref());
+        let expanded = self.config.ui.sidebar_expanded;
+        let width = if expanded { 208.0 } else { 58.0 };
+        let margin = if expanded { 10 } else { 6 };
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
-            .exact_size(208.0)
+            .exact_size(width)
             .frame(
                 egui::Frame::default()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(10, 12)),
+                    .inner_margin(egui::Margin::symmetric(margin, 12)),
             )
             .show(ui, |ui| {
                 let switcher_text = active
@@ -2574,10 +2577,17 @@ impl JigitApp {
                             .filter(|account| self.account_errors.contains_key(&account.id))
                             .map(|_| p.danger)
                     });
-                let switcher =
-                    account_switcher(ui, p, &switcher_text, active, texture.as_ref(), role_status);
+                let switcher = account_switcher(
+                    ui,
+                    p,
+                    &switcher_text,
+                    active,
+                    texture.as_ref(),
+                    role_status,
+                    expanded,
+                );
                 egui::Popup::menu(&switcher).show(|ui| {
-                    ui.set_min_width(230.0);
+                    ui.set_width(200.0);
                     icons::menu_heading(ui, p, tr("Accounts"));
                     if icons::menu_item(ui, p, icons::Icon::User, tr("All accounts")) {
                         self.set_active_account(None);
@@ -2585,10 +2595,11 @@ impl JigitApp {
                     }
                     for account in accounts.iter().rev() {
                         let selected = active_account.as_deref() == Some(account.id.as_str());
-                        let mut label = account.label().to_owned();
-                        if selected {
-                            label.push_str(" ✓");
-                        }
+                        let label = if selected {
+                            tr_fmt!("{} (current)", account.label())
+                        } else {
+                            account.label().to_owned()
+                        };
                         if icons::menu_item_with_hint(
                             ui,
                             p,
@@ -2605,18 +2616,18 @@ impl JigitApp {
                         self.set_view(View::Accounts);
                         ui.close();
                     }
-                    if icons::menu_item(ui, p, icons::Icon::Settings, tr("Settings")) {
-                        self.set_view(View::Settings);
-                        ui.close();
-                    }
                     if icons::menu_item(ui, p, icons::Icon::Keyboard, tr("Keyboard shortcuts")) {
                         self.show_shortcuts = true;
                         ui.close();
                     }
                 });
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
+                if expanded {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                } else {
+                    ui.add_space(4.0);
+                }
 
                 nav_item_with_icon(
                     ui,
@@ -2625,6 +2636,7 @@ impl JigitApp {
                     "Dashboard",
                     self.view == View::Dashboard,
                     None,
+                    expanded,
                     || self.set_view(View::Dashboard),
                 );
                 nav_item_with_icon(
@@ -2634,6 +2646,7 @@ impl JigitApp {
                     "Repositories",
                     matches!(self.view, View::Repositories | View::Repository),
                     None,
+                    expanded,
                     || self.set_view(View::Repositories),
                 );
                 nav_item_with_icon(
@@ -2643,6 +2656,7 @@ impl JigitApp {
                     "Issues",
                     self.view == View::Issues,
                     None,
+                    expanded,
                     || self.set_view(View::Issues),
                 );
                 nav_item_with_icon(
@@ -2652,6 +2666,7 @@ impl JigitApp {
                     "Pull requests",
                     self.view == View::PullRequests,
                     None,
+                    expanded,
                     || self.set_view(View::PullRequests),
                 );
                 nav_item_with_icon(
@@ -2661,15 +2676,38 @@ impl JigitApp {
                     "Notifications",
                     self.view == View::Notifications,
                     (unread > 0).then(|| unread.to_string()),
+                    expanded,
                     || self.set_view(View::Notifications),
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(concat!("jigit ", env!("CARGO_PKG_VERSION")))
-                            .small()
-                            .color(p.sidebar_muted),
+                    nav_item_with_icon(
+                        ui,
+                        p,
+                        icons::Icon::Settings,
+                        "Settings",
+                        self.view == View::Settings,
+                        None,
+                        expanded,
+                        || self.set_view(View::Settings),
+                    );
+                    let expanded_now = self.config.ui.sidebar_expanded;
+                    nav_item_with_icon(
+                        ui,
+                        p,
+                        icons::Icon::Menu,
+                        if expanded_now {
+                            "Collapse sidebar"
+                        } else {
+                            "Expand sidebar"
+                        },
+                        false,
+                        None,
+                        expanded_now,
+                        || {
+                            self.config.ui.sidebar_expanded = !self.config.ui.sidebar_expanded;
+                            self.persist_ui_prefs();
+                        },
                     );
                     let active_downloads = self
                         .downloads
@@ -2683,6 +2721,7 @@ impl JigitApp {
                         "Downloads",
                         self.view == View::Downloads,
                         (active_downloads > 0).then(|| active_downloads.to_string()),
+                        expanded,
                         || self.set_view(View::Downloads),
                     );
                     nav_item_with_icon(
@@ -2692,6 +2731,7 @@ impl JigitApp {
                         "Last updates",
                         self.view == View::LastUpdates,
                         None,
+                        expanded,
                         || self.set_view(View::LastUpdates),
                     );
                 });
@@ -2901,19 +2941,25 @@ fn account_switcher(
     account: Option<&Account>,
     texture: Option<&egui::TextureHandle>,
     status: Option<egui::Color32>,
+    expanded: bool,
 ) -> egui::Response {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
     let fill = if response.hovered() {
         p.sidebar_hover
     } else {
         p.sidebar
     };
     ui.painter().rect_filled(rect, 10.0, fill);
-    let avatar_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 6.0, rect.center().y - 14.0),
-        egui::vec2(28.0, 28.0),
-    );
+    let avatar_size = 28.0;
+    let avatar_rect = if expanded {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 6.0, rect.center().y - avatar_size / 2.0),
+            egui::vec2(avatar_size, avatar_size),
+        )
+    } else {
+        egui::Rect::from_center_size(rect.center(), egui::vec2(avatar_size, avatar_size))
+    };
     if let Some(account) = account {
         avatars::paint_avatar(
             ui,
@@ -2933,34 +2979,40 @@ fn account_switcher(
             p.sidebar_muted,
         );
     }
-    let painter = ui.painter();
-    let text = fit_line(
-        painter,
-        label,
-        egui::FontId::proportional(13.0),
-        p.sidebar_text,
-        (rect.width() - 64.0).max(40.0),
-    );
-    painter.text(
-        egui::pos2(avatar_rect.right() + 8.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        egui::FontId::proportional(13.0),
-        p.sidebar_text,
-    );
-    let chevron_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 15.0, rect.center().y),
-        egui::vec2(13.0, 13.0),
-    );
-    icons::paint(
-        ui.painter(),
-        chevron_rect,
-        icons::Icon::ChevronDown,
-        p.sidebar_muted,
-    );
+    if expanded {
+        let painter = ui.painter();
+        let text = fit_line(
+            painter,
+            label,
+            egui::FontId::proportional(13.0),
+            p.sidebar_text,
+            (rect.width() - 64.0).max(40.0),
+        );
+        painter.text(
+            egui::pos2(avatar_rect.right() + 8.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(13.0),
+            p.sidebar_text,
+        );
+        let chevron_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 15.0, rect.center().y),
+            egui::vec2(13.0, 13.0),
+        );
+        icons::paint(
+            ui.painter(),
+            chevron_rect,
+            icons::Icon::ChevronDown,
+            p.sidebar_muted,
+        );
+    }
     if let Some(color) = status {
-        ui.painter()
-            .circle_filled(egui::pos2(rect.right() - 30.0, rect.center().y), 4.0, color);
+        let pos = if expanded {
+            egui::pos2(rect.right() - 30.0, rect.center().y)
+        } else {
+            avatar_rect.right_top() + egui::vec2(0.0, 1.0)
+        };
+        ui.painter().circle_filled(pos, 3.5, color);
     }
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3007,6 +3059,7 @@ fn fit_line(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn nav_item_with_icon(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -3014,10 +3067,11 @@ fn nav_item_with_icon(
     label: &str,
     selected: bool,
     badge: Option<String>,
+    expanded: bool,
     on_click: impl FnOnce(),
 ) {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
     let fill = if selected {
         p.brand_soft
     } else if response.hovered() {
@@ -3042,8 +3096,8 @@ fn nav_item_with_icon(
     };
     {
         let painter = ui.painter();
-        painter.rect_filled(rect, 7.0, fill);
-        if selected {
+        painter.rect_filled(rect, 8.0, fill);
+        if selected && expanded {
             painter.rect_filled(
                 egui::Rect::from_min_size(
                     egui::pos2(rect.left() + 3.0, rect.center().y - 7.0),
@@ -3053,41 +3107,52 @@ fn nav_item_with_icon(
                 p.brand,
             );
         }
+        let icon_x = if expanded {
+            rect.left() + 20.0
+        } else {
+            rect.center().x
+        };
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 19.0, rect.center().y),
-            egui::vec2(15.0, 15.0),
+            egui::pos2(icon_x, rect.center().y),
+            egui::vec2(16.0, 16.0),
         );
         icons::paint(
             painter,
             icon_rect,
             icon,
-            if selected {
+            if selected || response.hovered() {
                 p.brand_strong
             } else {
                 p.sidebar_muted
             },
         );
-        let galley = painter.layout_no_wrap(
-            tr(label).to_owned(),
-            egui::FontId::proportional(13.5),
-            text_color,
-        );
-        let text_pos = egui::pos2(rect.left() + 34.0, rect.center().y - galley.size().y / 2.0);
-        painter.add(egui::Shape::galley(text_pos, galley, text_color));
+        if expanded {
+            let galley = painter.layout_no_wrap(
+                tr(label).to_owned(),
+                egui::FontId::proportional(13.5),
+                text_color,
+            );
+            let text_pos = egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0);
+            painter.add(egui::Shape::galley(text_pos, galley, text_color));
+        }
         if let Some(badge_text) = &badge {
-            let pos = rect.right_center() + egui::vec2(-13.0, 0.0);
-            painter.circle_filled(pos, 8.5, p.gold);
+            let pos = if expanded {
+                rect.right_center() + egui::vec2(-13.0, 0.0)
+            } else {
+                egui::pos2(icon_rect.right() - 1.0, icon_rect.top() + 2.0)
+            };
+            painter.circle_filled(pos, 7.5, p.gold);
             painter.text(
                 pos,
                 egui::Align2::CENTER_CENTER,
                 badge_text,
-                egui::FontId::proportional(10.0),
+                egui::FontId::proportional(9.0),
                 p.on_brand,
             );
         }
     }
     let response = if hint.is_empty() {
-        response
+        response.on_hover_text(tr(label))
     } else {
         response.on_hover_text(tr_fmt!("{} ({})", label, hint))
     };
