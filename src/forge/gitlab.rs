@@ -15,7 +15,7 @@ use crate::model::{
     ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
     LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
     ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
-    RepoReadme, RepoRelease, RepoSettingsUpdate, RepoUpstream, Review, ReviewCommentInput,
+    RepoReadme, RepoRelease, RepoSettingsUpdate, RepoTag, RepoUpstream, Review, ReviewCommentInput,
     ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
@@ -607,6 +607,62 @@ impl ForgeAdapter for GitlabAdapter {
             .into_iter()
             .take(10)
             .map(|release| merge_release(release, &base, account))
+            .collect())
+    }
+
+    async fn repo_tags(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<RepoTag>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!("{base}/repository/tags?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GlTag> = response.json().await.unwrap_or_default();
+        let fallback_base = format!(
+            "{}/{}",
+            account.web_base(),
+            repo_full_name.trim_matches('/')
+        );
+        Ok(raw
+            .into_iter()
+            .map(|tag| {
+                let commit = tag.commit;
+                RepoTag {
+                    html_url: commit
+                        .as_ref()
+                        .and_then(|commit| commit.web_url.clone())
+                        .or_else(|| {
+                            Some(format!(
+                                "{fallback_base}/-/tags/{}",
+                                crate::forge::encode_uri_component(&tag.name)
+                            ))
+                        }),
+                    commit_sha: commit
+                        .as_ref()
+                        .map(|commit| commit.id.clone())
+                        .filter(|sha| !sha.is_empty())
+                        .or(tag.target),
+                    commit_title: commit
+                        .as_ref()
+                        .map(|commit| commit.title.clone())
+                        .filter(|title| !title.trim().is_empty())
+                        .or(tag.message),
+                    created_at: commit.and_then(|commit| commit.created_at),
+                    zip_url: Some(format!(
+                        "{base}/repository/archive.zip?sha={}",
+                        crate::forge::encode_uri_component(&tag.name)
+                    )),
+                    tar_url: Some(format!(
+                        "{base}/repository/archive.tar.gz?sha={}",
+                        crate::forge::encode_uri_component(&tag.name)
+                    )),
+                    name: tag.name,
+                }
+            })
             .collect())
     }
 
@@ -3700,6 +3756,29 @@ struct GlReleaseAssets {
 struct GlReleaseLinks {
     #[serde(default, rename = "self")]
     self_link: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GlTag {
+    name: String,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    commit: Option<GlTagCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GlTagCommit {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    web_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

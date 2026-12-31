@@ -15,7 +15,7 @@ use crate::model::{
     CreateRepoRequest, ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate,
     Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
     ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
-    RepoReadme, RepoRelease, RepoSettingsUpdate, RepoUpstream, Review, ReviewCommentInput,
+    RepoReadme, RepoRelease, RepoSettingsUpdate, RepoTag, RepoUpstream, Review, ReviewCommentInput,
     ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent, UserOverview,
     UserProfile,
 };
@@ -657,6 +657,52 @@ impl ForgeAdapter for CodebergAdapter {
                 .await?;
         let raw: Vec<CbRelease> = response.json().await?;
         Ok(raw.into_iter().take(10).map(merge_release).collect())
+    }
+
+    async fn repo_tags(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<RepoTag>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let mut tags_url = reqwest::Url::parse(&format!("{repo_url}/tags"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid tags URL: {err}")))?;
+        tags_url.query_pairs_mut().append_pair("limit", "100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, tags_url.to_string(), token))
+                .await?;
+        let raw: Vec<CbTag> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .map(|tag| {
+                let commit = tag.commit;
+                RepoTag {
+                    html_url: Some(format!(
+                        "{}/{}/src/tag/{}",
+                        account.web_base(),
+                        repo_full_name,
+                        crate::forge::encode_uri_component(&tag.name)
+                    )),
+                    commit_sha: commit
+                        .as_ref()
+                        .map(|commit| commit.sha.clone())
+                        .filter(|sha| !sha.is_empty()),
+                    commit_title: commit
+                        .as_ref()
+                        .and_then(|commit| commit.message.as_deref())
+                        .and_then(|message| message.lines().next())
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .map(str::to_owned),
+                    created_at: commit.and_then(|commit| commit.created_at),
+                    zip_url: tag.zipball_url.filter(|url| !url.is_empty()),
+                    tar_url: tag.tarball_url.filter(|url| !url.is_empty()),
+                    name: tag.name,
+                }
+            })
+            .collect())
     }
 
     async fn download_release_asset(
@@ -3652,6 +3698,27 @@ struct CbCommitInner {
 struct CbCommitAuthor {
     name: String,
     date: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbTag {
+    name: String,
+    #[serde(default)]
+    commit: Option<CbTagCommit>,
+    #[serde(default)]
+    zipball_url: Option<String>,
+    #[serde(default)]
+    tarball_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CbTagCommit {
+    #[serde(default)]
+    sha: String,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    created_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]

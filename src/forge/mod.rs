@@ -13,8 +13,8 @@ use crate::model::{
     Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
     ForgeCapabilities, ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
     LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
-    RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, RepoSettingsUpdate, Review,
-    ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview,
+    RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, RepoSettingsUpdate, RepoTag,
+    Review, ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -149,6 +149,15 @@ pub trait ForgeAdapter: Send + Sync {
         token: &str,
         repo_full_name: &str,
     ) -> Result<Vec<RepoRelease>, ForgeError>;
+
+    /// Load git tags, including tags that do not have a forge release.
+    async fn repo_tags(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+    ) -> Result<Vec<RepoTag>, ForgeError>;
 
     /// Load a single file from a repository for the in-app file reader.
     async fn repo_file(
@@ -1725,6 +1734,20 @@ pub fn normalize_host(host: &str, default_host: &str) -> String {
 }
 
 /// Split `owner/repo` into its two parts, returning an API error if malformed.
+/// Percent-encode one URI path segment (used for tag links).
+pub fn encode_uri_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 pub fn split_repo(full_name: &str) -> Result<(&str, &str), ForgeError> {
     let mut parts = full_name.trim().split('/');
     let owner = parts.next().unwrap_or_default();

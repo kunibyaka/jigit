@@ -2122,6 +2122,9 @@ impl JigitApp {
                 Event::ReleasesLoaded { key, result } => {
                     self.apply_repo_releases(key, result);
                 }
+                Event::TagsLoaded { key, result } => {
+                    self.apply_repo_tags(key, result);
+                }
                 Event::LatestCommitLoaded {
                     account_id,
                     repo,

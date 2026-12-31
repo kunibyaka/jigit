@@ -58,6 +58,20 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} tag(s)" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Тегов: {}" $(, $args)*)
+        } else {
+            format!("{} tag(s)" $(, $args)*)
+        }
+    };
+    ("Could not load tags: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить теги: {}" $(, $args)*)
+        } else {
+            format!("Could not load tags: {}" $(, $args)*)
+        }
+    };
     ("Keep current (@{})" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Оставить текущего (@{})" $(, $args)*)
@@ -2819,6 +2833,14 @@ fn russian(text: &str) -> Option<&'static str> {
         "Automatic replacement is available for the Linux AppImage; download this platform package from the release page." => {
             "Автоматическая замена доступна для Linux AppImage; скачайте пакет для вашей платформы со страницы релиза."
         }
+        "Tags" => "Теги",
+        "Loading tags..." => "Загрузка тегов...",
+        "No tags in this repository." => "В этом репозитории нет тегов.",
+        "Open tag" => "Открыть тег",
+        "Download tag source as ZIP" => "Скачать исходник тега в ZIP",
+        "Download tag source as TAR.GZ" => "Скачать исходник тега в TAR.GZ",
+        "{} tag(s)" => "Тегов: {}",
+        "Could not load tags: {}" => "Не удалось загрузить теги: {}",
         _ => return None,
     })
 }

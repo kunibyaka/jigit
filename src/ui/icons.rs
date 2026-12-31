@@ -54,6 +54,7 @@ pub enum Icon {
     ArrowDown,
     ArrowUp,
     Upload,
+    Tag,
 }
 
 /// Paint `icon` inside `rect` using `color`.
@@ -181,6 +182,17 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Search => {
             circle(0.43, 0.42, 0.22);
             line((0.59, 0.58), (0.82, 0.82));
+        }
+        Icon::Tag => {
+            polyline(&[
+                (0.16, 0.48),
+                (0.48, 0.16),
+                (0.84, 0.16),
+                (0.84, 0.52),
+                (0.52, 0.84),
+                (0.16, 0.48),
+            ]);
+            dot(0.66, 0.34, 0.055);
         }
         Icon::Star => {
             let mut points = Vec::new();

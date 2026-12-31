@@ -1506,3 +1506,87 @@ async fn gitlab_nested_groups_encode_full_project_path() {
         })
     );
 }
+
+#[tokio::test]
+async fn adapters_load_git_tags_even_without_releases() {
+    let base = serve(|request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        if target.starts_with("/api/v3/repos/acme/demo/tags") {
+            json_response(
+                r#"[{"name":"v1.0.0","commit":{"sha":"abc123"},"zipball_url":"https://example.test/zip","tarball_url":"https://example.test/tar"}]"#,
+            )
+        } else if target.starts_with("/api/v4/projects/group%2Fproject/repository/tags") {
+            json_response(
+                r#"[{"name":"v1.0.0","target":"abc123","message":"Release note","commit":{"id":"abc123","title":"Initial","created_at":"2026-01-02T00:00:00Z","web_url":"http://gitlab.test/group/project/-/commit/abc123"}}]"#,
+            )
+        } else if target.starts_with("/api/v1/repos/acme/demo/tags") {
+            json_response(
+                r#"[{"name":"v1.0.0","commit":{"sha":"abc123","message":"Initial\n\nbody","created_at":"2026-01-02T00:00:00Z"},"zipball_url":"https://codeberg.org/zip","tarball_url":"https://codeberg.org/tar"}]"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_tags = github
+        .repo_tags(&http, &gh_account, "test-token", "acme/demo")
+        .await
+        .unwrap();
+    assert_eq!(gh_tags.len(), 1);
+    assert_eq!(gh_tags[0].name, "v1.0.0");
+    assert_eq!(gh_tags[0].commit_sha.as_deref(), Some("abc123"));
+    assert!(
+        gh_tags[0]
+            .html_url
+            .as_deref()
+            .is_some_and(|url| url.ends_with("/acme/demo/tree/v1.0.0"))
+    );
+    assert_eq!(
+        gh_tags[0].zip_url.as_deref(),
+        Some("https://example.test/zip")
+    );
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_tags = gitlab
+        .repo_tags(&http, &gl_account, "test-token", "group/project")
+        .await
+        .unwrap();
+    assert_eq!(gl_tags.len(), 1);
+    assert_eq!(gl_tags[0].name, "v1.0.0");
+    assert_eq!(gl_tags[0].commit_sha.as_deref(), Some("abc123"));
+    assert_eq!(gl_tags[0].commit_title.as_deref(), Some("Initial"));
+    assert_eq!(
+        gl_tags[0].html_url.as_deref(),
+        Some("http://gitlab.test/group/project/-/commit/abc123")
+    );
+    assert!(gl_tags[0].created_at.is_some());
+    assert!(
+        gl_tags[0]
+            .zip_url
+            .as_deref()
+            .is_some_and(|url| url.contains("archive.zip?sha=v1.0.0"))
+    );
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_tags = codeberg
+        .repo_tags(&http, &cb_account, "test-token", "acme/demo")
+        .await
+        .unwrap();
+    assert_eq!(cb_tags.len(), 1);
+    assert_eq!(cb_tags[0].name, "v1.0.0");
+    assert_eq!(cb_tags[0].commit_sha.as_deref(), Some("abc123"));
+    assert_eq!(cb_tags[0].commit_title.as_deref(), Some("Initial"));
+    assert!(
+        cb_tags[0]
+            .html_url
+            .as_deref()
+            .is_some_and(|url| url.ends_with("/acme/demo/src/tag/v1.0.0"))
+    );
+}

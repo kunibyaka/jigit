@@ -12,8 +12,8 @@ use crate::model::{
     Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
     ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod,
     Milestone, OwnerProfile, PullRequest, Reaction, Repo, RepoCommit, RepoFile, RepoFlags,
-    RepoOverview, RepoRelease, RepoSettingsUpdate, Review, ReviewCommentInput, ReviewEvent,
-    ReviewThread, TimelineEvent, UserOverview, Workspace,
+    RepoOverview, RepoRelease, RepoSettingsUpdate, RepoTag, Review, ReviewCommentInput,
+    ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use crate::updater::{InstalledUpdate, UpdateInfo};
@@ -239,6 +239,10 @@ pub enum Command {
         repo: String,
     },
     LoadReleases {
+        account: Account,
+        repo: String,
+    },
+    LoadTags {
         account: Account,
         repo: String,
     },
@@ -778,6 +782,10 @@ pub enum Event {
     ReleasesLoaded {
         key: String,
         result: Result<Vec<RepoRelease>, String>,
+    },
+    TagsLoaded {
+        key: String,
+        result: Result<Vec<RepoTag>, String>,
     },
     ReleaseAssetProgress {
         id: u64,
@@ -2315,6 +2323,19 @@ async fn handle_command(
             }
             .await;
             Event::ReleasesLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadTags { account, repo } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter.repo_tags(http, &account, &token, &repo).await
+            }
+            .await;
+            Event::TagsLoaded {
                 key,
                 result: result.map_err(|e| e.to_string()),
             }

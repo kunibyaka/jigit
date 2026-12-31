@@ -645,6 +645,24 @@ pub struct RepoRelease {
     pub source_tar: Option<String>,
 }
 
+/// A git tag in a repository (shown even when it has no forge release).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoTag {
+    pub name: String,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+    #[serde(default)]
+    pub commit_title: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub html_url: Option<String>,
+    #[serde(default)]
+    pub zip_url: Option<String>,
+    #[serde(default)]
+    pub tar_url: Option<String>,
+}
+
 /// Everything needed to render a Codeberg-style repository code page.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoOverview {

@@ -4,15 +4,15 @@ use super::JigitApp;
 use super::icons;
 use super::widgets::{
     badge, card, clickable_name, clickable_name_colored, clickable_name_sized, forge_dot,
-    full_row_button, link_button, state_badge, status_line,
+    full_row_button, link_button, section_title, state_badge, status_line,
 };
 use crate::demo;
 use crate::i18n::tr;
 use crate::model::{
     COMMITS_PER_PAGE, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
     ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, Reaction,
-    RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
-    ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
+    RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, RepoTag, Review,
+    ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
@@ -244,6 +244,9 @@ pub struct RepositoryState {
     pub releases: HashMap<String, Vec<RepoRelease>>,
     pub release_loading: Vec<String>,
     pub release_errors: HashMap<String, String>,
+    pub tags: HashMap<String, Vec<RepoTag>>,
+    pub tag_loading: Vec<String>,
+    pub tag_errors: HashMap<String, String>,
     pub return_view: Option<super::View>,
     pub tab: RepositoryTab,
     pub issues: HashMap<String, Vec<Issue>>,
@@ -430,6 +433,9 @@ impl RepositoryState {
         self.releases.clear();
         self.release_loading.clear();
         self.release_errors.clear();
+        self.tags.clear();
+        self.tag_loading.clear();
+        self.tag_errors.clear();
         self.comment_draft.clear();
         self.comment_pending = false;
         self.labels_busy = false;
@@ -558,6 +564,9 @@ impl RepositoryState {
         self.releases.remove(key);
         self.release_loading.retain(|entry| entry != key);
         self.release_errors.remove(key);
+        self.tags.remove(key);
+        self.tag_loading.retain(|entry| entry != key);
+        self.tag_errors.remove(key);
         if self
             .commit_list
             .as_ref()
@@ -3197,6 +3206,68 @@ impl JigitApp {
             }
             Err(err) => {
                 self.repository_view.release_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn ensure_repo_tags(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let key = repo_items_key(&selection.account_id, &selection.full_name);
+        if self.repository_view.tags.contains_key(&key)
+            || self.repository_view.tag_loading.contains(&key)
+            || self.repository_view.tag_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            let branch = self
+                .find_repo(&selection.account_id, &selection.full_name)
+                .map(|repo| repo.default_branch)
+                .unwrap_or_else(|| "main".into());
+            let releases =
+                demo::repo_overview(&account, &selection.full_name, &branch, "").releases;
+            let tags = releases
+                .into_iter()
+                .map(|release| RepoTag {
+                    name: release.tag,
+                    commit_sha: None,
+                    commit_title: None,
+                    created_at: release.published_at,
+                    html_url: release.html_url,
+                    zip_url: release.source_zip,
+                    tar_url: release.source_tar,
+                })
+                .collect();
+            self.repository_view.tags.insert(key, tags);
+            return;
+        }
+        self.repository_view.tag_loading.push(key);
+        self.worker.send(Command::LoadTags {
+            account,
+            repo: selection.full_name,
+        });
+    }
+
+    pub fn apply_repo_tags(&mut self, key: String, result: Result<Vec<RepoTag>, String>) {
+        self.repository_view
+            .tag_loading
+            .retain(|entry| entry != &key);
+        match result {
+            Ok(tags) => {
+                self.repository_view.tag_errors.remove(&key);
+                self.repository_view.tags.insert(key, tags);
+            }
+            Err(err) => {
+                self.repository_view.tag_errors.insert(key, err);
             }
         }
     }
@@ -6678,8 +6749,130 @@ fn repo_settings_form(
     }
 }
 
+fn repository_tags_section(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let loading = app
+        .repository_view
+        .tag_loading
+        .iter()
+        .any(|entry| entry == key);
+    let error = app.repository_view.tag_errors.get(key).cloned();
+    let tags = app.repository_view.tags.get(key).cloned();
+    let repo_name = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| selection.full_name.clone())
+        .unwrap_or_default();
+    let source_repo = repo_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&repo_name)
+        .to_owned();
+    section_title(
+        ui,
+        p,
+        tr("Tags"),
+        tags.as_ref()
+            .map(|tags| tr_fmt!("{} tag(s)", tags.len()))
+            .as_deref(),
+    );
+    ui.add_space(4.0);
+    if let Some(error) = error {
+        card(ui, p, |ui| {
+            status_line(ui, p, &tr_fmt!("Could not load tags: {}", error), true);
+            ui.add_space(6.0);
+            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+                app.repository_view.tag_errors.remove(key);
+            }
+        });
+        return;
+    }
+    if loading && tags.is_none() {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(tr("Loading tags...")).color(p.muted));
+            });
+        });
+        return;
+    }
+    let Some(tags) = tags else {
+        return;
+    };
+    if tags.is_empty() {
+        card(ui, p, |ui| {
+            ui.label(
+                RichText::new(tr("No tags in this repository."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        return;
+    }
+    card(ui, p, |ui| {
+        ui.set_min_width(ui.available_width());
+        for (index, tag) in tags.iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.horizontal_wrapped(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                icons::paint(ui.painter(), rect, icons::Icon::Tag, p.brand_strong);
+                ui.label(RichText::new(&tag.name).strong().color(p.text));
+                if let Some(sha) = tag
+                    .commit_sha
+                    .as_deref()
+                    .filter(|sha| !sha.trim().is_empty())
+                {
+                    let short: String = sha.chars().take(10).collect();
+                    ui.label(RichText::new(short).small().monospace().color(p.muted));
+                }
+                if let Some(title) = tag
+                    .commit_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                {
+                    ui.label(RichText::new(title).small().color(p.muted));
+                }
+                if let Some(date) = tag.created_at {
+                    ui.label(
+                        RichText::new(super::relative_time(date))
+                            .small()
+                            .color(p.muted),
+                    )
+                    .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+                }
+                if let Some(url) = &tag.html_url {
+                    link_button(ui, p, tr("Open tag"), url);
+                }
+                if let Some(url) = &tag.zip_url
+                    && ui
+                        .add(subtle_button(p, "ZIP"))
+                        .on_hover_text(tr("Download tag source as ZIP"))
+                        .clicked()
+                {
+                    let filename = tr_fmt!("{source_repo}-{}.zip", tag.name);
+                    app.download_release_asset(url, &filename, &tag.name, None);
+                }
+                if let Some(url) = &tag.tar_url
+                    && ui
+                        .add(subtle_button(p, "TAR.GZ"))
+                        .on_hover_text(tr("Download tag source as TAR.GZ"))
+                        .clicked()
+                {
+                    let filename = tr_fmt!("{source_repo}-{}.tar.gz", tag.name);
+                    app.download_release_asset(url, &filename, &tag.name, None);
+                }
+            });
+        }
+    });
+}
+
 fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     app.ensure_repo_releases();
+    app.ensure_repo_tags();
     let busy = app.repository_view.release_busy;
     let can_push = app.current_repo_permissions().push;
     ui.horizontal(|ui| {
@@ -6710,7 +6903,11 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         ui.add_space(8.0);
         release_form_card(app, ui, p, key);
     }
-    ui.add_space(8.0);
+    ui.add_space(10.0);
+    repository_tags_section(app, ui, p, key);
+    ui.add_space(14.0);
+    section_title(ui, p, tr("Releases"), None);
+    ui.add_space(4.0);
 
     if let Some(error) = app.repository_view.release_errors.get(key).cloned() {
         status_line(ui, p, &tr_fmt!("Could not load releases: {}", error), true);
