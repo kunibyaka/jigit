@@ -262,8 +262,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   independently via `repo_tags` (`LoadTags` / `TagsLoaded`, state in
   `RepositoryState.tags`/`tag_loading`/`tag_errors`) and renders a **Tags**
   section above releases even when no release exists for a tag: tag name,
-  short commit SHA, commit title/date when the forge provides them, Open tag
-  link, and ZIP/TAR source downloads. GitHub uses `/repos/{owner}/{repo}/tags`,
+  short commit SHA, commit title/date when the forge provides them, internal
+  Open tag action (`open_tag_page`, `RepositoryState.selected_tag`), external
+  forge icon, and ZIP/TAR source downloads. The in-app tag page shows metadata,
+  opens the commit detail when a SHA is available, downloads archives and can
+  switch the code browser to that tag (`browse_tag_files` sets
+  `browser.branch` to the tag name). `go_back_in_repository` closes the tag
+  page after any commit detail. GitHub uses `/repos/{owner}/{repo}/tags`,
   GitLab `/projects/:id/repository/tags`, Forgejo `/repos/{owner}/{repo}/tags`;
   demo mode derives tags from demo releases. Releases can be created, edited,
   and deleted, and local assets up to 64 MB uploaded. Downloads stream to a `.part`
@@ -510,11 +515,16 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   ad-hoc-signed `Jigit.app` bundles (Info.plist, .icns generated with
   `sips`/`iconutil`) and `Jigit-<version>-<arch>.dmg` for both
   `aarch64-apple-darwin` and `x86_64-apple-darwin` (`hdiutil`).
-  `.github/workflows/release.yml` runs Linux AppImage, Windows zip and macOS
-  DMG matrix jobs on `v*` tags (and workflow_dispatch artifacts), verifies the
-  tag matches `Cargo.toml`, collects all files into one release job, generates a
-  combined `SHA256SUMS`, and publishes them to the GitHub Release.
-  `.github/workflows/ci.yml` runs fmt, clippy and tests on push/PR. Windows and
+  `.github/workflows/release.yml` runs Linux AppImage matrix on `ubuntu-latest`
+  (x86_64) and `ubuntu-24.04-arm` (aarch64), Windows zip on `windows-latest`,
+  and macOS DMG matrix on `macos-15` (arm64) and `macos-15-intel` (x86_64) for
+  `v*` tags (and workflow_dispatch artifacts), verifies the tag matches
+  `Cargo.toml`, collects all files into one release job, generates a combined
+  `SHA256SUMS`, and publishes them to the GitHub Release. Workflows use
+  Node-24 action majors (`actions/checkout@v7`, `actions/upload-artifact@v7`,
+  `actions/download-artifact@v8`, `softprops/action-gh-release@v3`).
+  `.github/workflows/ci.yml` runs fmt, clippy and tests on push/PR with
+  `actions/checkout@v7`. Windows and
   macOS currently lack the Linux tray integration and `notify-send` desktop
   notifications (tray is a portable no-op outside Linux).
 - **Memory profiling:** launch the release binary with an isolated
