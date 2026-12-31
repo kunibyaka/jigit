@@ -355,7 +355,8 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   listed on the file and submitted from the review composer.
 - **Repo actions & offline cache:** star/watch/fork and repository
   create/delete are adapter methods callable from the Repositories/Repository
-  pages. Demo mode mutates local state instead of network. Successful
+  pages; `JigitApp::open_new_repository_form` also exposes creation from the top
+  `+` menu and command palette. Demo mode mutates local state instead of network. Successful
   workspaces are saved to `cache/<account>.json` and loaded on the next launch
   before the background refresh finishes.
 - **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64, range

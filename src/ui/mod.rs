@@ -2927,6 +2927,16 @@ impl JigitApp {
                                                 self.set_view(View::Compose);
                                                 ui.close();
                                             }
+                                            ui.separator();
+                                            if icons::menu_item(
+                                                ui,
+                                                p,
+                                                icons::Icon::Repository,
+                                                tr("New repository"),
+                                            ) {
+                                                self.open_new_repository_form();
+                                                ui.close();
+                                            }
                                         },
                                     );
                                     if !self.loading.is_empty() {

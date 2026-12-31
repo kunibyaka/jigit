@@ -64,6 +64,33 @@ pub struct NewRepoState {
 }
 
 impl JigitApp {
+    /// Open the Repositories page and reveal the new-repository form for a
+    /// connected live account.
+    pub fn open_new_repository_form(&mut self) {
+        let live_accounts: Vec<_> = self
+            .all_accounts()
+            .into_iter()
+            .filter(|account| !self.is_demo(&account.id))
+            .collect();
+        if live_accounts.is_empty() {
+            self.set_status(tr("Connect an account to create repositories."), true);
+            return;
+        }
+        self.set_view(super::View::Repositories);
+        self.new_repo.open = true;
+        let preferred = self
+            .active_account()
+            .filter(|account| !self.is_demo(&account.id))
+            .unwrap_or_else(|| live_accounts[0].clone());
+        if self.new_repo.account_id.is_empty()
+            || !live_accounts
+                .iter()
+                .any(|account| account.id == self.new_repo.account_id)
+        {
+            self.new_repo.account_id = preferred.id;
+        }
+    }
+
     pub fn apply_repo_created(&mut self, account_id: String, result: Result<Repo, String>) {
         self.new_repo.busy = false;
         match result {
@@ -437,13 +464,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .on_hover_text(tr("Create a repository on one of your connected accounts"))
             .clicked()
         {
-            app.new_repo.open = !app.new_repo.open;
             if app.new_repo.open {
-                let preferred = app
-                    .active_account()
-                    .filter(|account| !app.is_demo(&account.id))
-                    .unwrap_or_else(|| live_accounts[0].clone());
-                app.new_repo.account_id = preferred.id;
+                app.new_repo.open = false;
+            } else {
+                app.open_new_repository_form();
             }
         }
         if live_accounts.is_empty() {

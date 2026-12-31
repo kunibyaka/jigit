@@ -910,3 +910,57 @@ async fn github_comment_reactions_reviewers_and_draft() {
                 && request.contains("convertPullRequestToDraft"))
     );
 }
+
+#[tokio::test]
+async fn github_and_gitlab_create_repositories() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        if first.starts_with("POST /api/v3/user/repos") {
+            json_response(
+                r#"{"full_name":"alice/new-repo","description":"Demo","private":true,"fork":false,"default_branch":"main","html_url":"https://github.com/alice/new-repo"}"#,
+            )
+        } else if first.starts_with("POST /api/v4/projects") {
+            json_response(
+                r#"{"id":9,"path_with_namespace":"alice/new-repo","description":"Demo","visibility":"private","default_branch":"main","web_url":"http://gitlab.test/alice/new-repo"}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_repo = github
+        .create_repo(&http, &gh_account, "test-token", "new-repo", "Demo", true)
+        .await
+        .unwrap();
+    assert_eq!(gh_repo.full_name, "alice/new-repo");
+    assert!(gh_repo.private);
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_repo = gitlab
+        .create_repo(&http, &gl_account, "test-token", "new-repo", "Demo", true)
+        .await
+        .unwrap();
+    assert_eq!(gl_repo.full_name, "alice/new-repo");
+    assert!(gl_repo.private);
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v3/user/repos")
+            && request.contains("\"name\":\"new-repo\"")
+            && request.contains("\"private\":true")
+            && request.contains("\"auto_init\":true")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v4/projects")
+            && request.contains("\"name\":\"new-repo\"")
+            && request.contains("\"visibility\":\"private\"")
+            && request.contains("\"initialize_with_readme\":true")
+    }));
+}

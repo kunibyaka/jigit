@@ -21,6 +21,7 @@ enum PaletteAction {
     View(View),
     ComposeIssue,
     ComposePull,
+    NewRepository,
     SwitchAccount(String),
     OpenRepo {
         account_id: String,
@@ -86,6 +87,11 @@ impl JigitApp {
             title: tr("New pull request").to_owned(),
             hint: tr("Compose").to_owned(),
             action: PaletteAction::ComposePull,
+        });
+        items.push(PaletteItem {
+            title: tr("New repository").to_owned(),
+            hint: tr("Repositories").to_owned(),
+            action: PaletteAction::NewRepository,
         });
         items.push(PaletteItem {
             title: tr("Refresh all accounts").to_owned(),
@@ -218,6 +224,7 @@ impl JigitApp {
                 self.compose.mode = super::compose::ComposeMode::PullRequest;
                 self.set_view(View::Compose);
             }
+            PaletteAction::NewRepository => self.open_new_repository_form(),
             PaletteAction::SwitchAccount(account_id) => {
                 self.set_active_account(Some(account_id));
             }
