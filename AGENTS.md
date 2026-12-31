@@ -104,8 +104,12 @@ cargo run --release
 
 ## UI map
 
-- `src/ui/mod.rs` — shell, sidebar, top bar, onboarding, view routing,
+- `src/ui/mod.rs` — shell, compact icon sidebar with account switcher popup,
+  icon top bar (`+` create menu, refresh, search), onboarding, view routing,
   account switching, global shortcuts, Vim mode, navigation history.
+- `src/ui/icons.rs` — internal line-icon set painted with egui primitives
+  (no emoji/icon-font dependency) plus icon buttons, toggle buttons, icon+label
+  buttons and popup menu rows with tooltips and accessibility labels.
 - `src/ui/dashboard.rs` — active-account profile dashboard (edge-to-edge avatar
   cover, repo stats, activity) and aggregated **All accounts** dashboard.
 - `src/ui/repos.rs` — repository list, sorting, local filtering, forge-wide
@@ -136,9 +140,9 @@ cargo run --release
   lines/code blocks keyed by theme, language and text.
 - `src/ui/owner.rs` — user/organization profile page with public repositories;
   opened from repository owner, commit authors, issue/PR authors and commenters.
-- `src/ui/settings.rs` — themes, remappable shortcuts, Vim mode, refresh
-  interval, live HTTP/image cache entry/size limits, proxy URL, desktop
-  notifications.
+- `src/ui/settings.rs` — tabbed settings (Appearance, Behaviour, Shortcuts):
+  themes, remappable shortcuts, Vim mode, refresh interval, live HTTP/image
+  cache entry/size limits, proxy URL, desktop notifications.
 - `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
   (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
   used in the current frame are protected from eviction. Cache limits: 64
@@ -152,7 +156,9 @@ cargo run --release
 - `src/ui/users.rs` — dashboard profile slots and activity heatmap.
 - `src/ui/accounts.rs` — account management, PAT/OAuth forms.
 - `src/ui/compose.rs` — create issue/PR, optional local git branch push.
-- `src/ui/notifications.rs` — unified notification inbox.
+- `src/ui/notifications.rs` — unified notification inbox with compact header,
+  filter/forge selection in a filter-icon popup, group toggle icon, and row
+  actions (open in Jigit/forge, read/unread, mute, snooze) in a `⋯` menu.
 - `src/ui/widgets.rs` — shared styled widgets, including `clickable_name`
   (hover pill + underline + pointer cursor) and `full_row_button`.
 
@@ -206,7 +212,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   Jigit + external link; per-file last commit info with author avatars.
 - **Issues / PRs:** list only until an item is clicked; full detail page shows
   author/commenter avatars, clickable profiles, comments (Markdown), labels,
-  assignees, milestones, edit/close/reopen, reviews and merge.
+  assignees, milestones, reviews and merge. Low-frequency item actions
+  (labels/assignees/milestone) live in the `⋯` menu; edit/close stay visible as
+  an icon + compact button. Reactions render as compact count chips with a
+  smile-icon picker popup; comments load reactions lazily and use trash/close
+  icons for two-click deletion. PR check actions (refresh, logs, rerun, cancel)
+  are icon buttons; repository header actions are icon toggles (track, watch,
+  star) plus an overflow menu (fork, copy link, upstream, delete) and a red
+  confirmation trash icon. Local git starts collapsed as a one-line summary
+  and expands on click.
 - **Commits:** commit viewer supports metadata, stats, per-file unified diffs
   with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;
   author names link to profiles; Commits list shows `+additions -deletions`
