@@ -2,7 +2,7 @@
 
 use super::JigitApp;
 use super::widgets::{card, section_title, status_line};
-use crate::git::LocalRepoInfo;
+use crate::git::{LocalChangedFile, LocalRepoInfo};
 use crate::i18n::tr;
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
@@ -14,10 +14,18 @@ pub struct LocalGitState {
     pub path: String,
     pub remote: String,
     pub branch: String,
+    pub new_branch: String,
     pub commit_message: String,
+    pub clone_url: String,
+    pub clone_dest: String,
     pub busy: bool,
     pub info: Option<LocalRepoInfo>,
     pub result: Option<Result<String, String>>,
+    pub changes: Vec<LocalChangedFile>,
+    pub changes_loading: bool,
+    pub diff: Option<(String, String)>,
+    pub diff_loading: bool,
+    clone_dest_pending: Option<String>,
 }
 
 impl LocalGitState {
@@ -37,8 +45,16 @@ impl JigitApp {
         info: Option<LocalRepoInfo>,
     ) {
         self.local_git.busy = false;
+        let cloned = result.is_ok() && self.local_git.clone_dest_pending.is_some();
+        if let Some(dest) = self.local_git.clone_dest_pending.take()
+            && result.is_ok()
+        {
+            self.local_git.path = dest.clone();
+            self.config.ui.local_git_path = dest;
+            self.save_config();
+        }
         if let Some(info) = info {
-            if self.local_git.branch.trim().is_empty() {
+            if self.local_git.branch.trim().is_empty() || cloned {
                 self.local_git.branch = info.branch.clone();
             }
             self.local_git.info = Some(info);
@@ -48,6 +64,46 @@ impl JigitApp {
             Err(err) => self.set_status(format!("Local git: {err}"), true),
         }
         self.local_git.result = Some(result);
+        if self.local_git.info.is_some() {
+            self.request_local_git_status();
+        }
+    }
+
+    pub fn apply_local_git_status(&mut self, result: Result<Vec<LocalChangedFile>, String>) {
+        self.local_git.changes_loading = false;
+        match result {
+            Ok(changes) => self.local_git.changes = changes,
+            Err(err) => {
+                self.local_git.changes.clear();
+                self.local_git.result = Some(Err(err));
+            }
+        }
+    }
+
+    pub fn apply_local_git_diff(&mut self, staged: bool, result: Result<String, String>) {
+        self.local_git.diff_loading = false;
+        match result {
+            Ok(text) => {
+                self.local_git.diff = Some((
+                    if staged {
+                        tr("Staged diff").to_owned()
+                    } else {
+                        tr("Unstaged diff").to_owned()
+                    },
+                    text,
+                ));
+            }
+            Err(err) => self.local_git.result = Some(Err(err)),
+        }
+    }
+
+    fn request_local_git_status(&mut self) {
+        let path = self.local_git.path.trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        self.local_git.changes_loading = true;
+        self.worker.send(Command::LocalGitStatus { path });
     }
 
     fn local_git_command(&mut self, command: impl FnOnce(&str) -> Command) {
@@ -81,7 +137,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.local_git.path)
                     .hint_text("/path/to/repository")
-                    .desired_width(360.0),
+                    .desired_width(320.0),
             )
             .labelled_by(label.id);
             if ui
@@ -125,7 +181,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.local_git.branch)
                     .hint_text("main")
-                    .desired_width(150.0),
+                    .desired_width(140.0),
             )
             .labelled_by(label.id);
             if ui
@@ -145,9 +201,38 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.local_git.remote)
                     .hint_text("origin")
-                    .desired_width(110.0),
+                    .desired_width(100.0),
             )
             .labelled_by(label.id);
+            let label = ui.label(
+                RichText::new(tr("New branch"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut app.local_git.new_branch)
+                    .hint_text("feature/name")
+                    .desired_width(160.0),
+            )
+            .labelled_by(label.id);
+            if ui
+                .add_enabled(
+                    !app.local_git.busy && !app.local_git.new_branch.trim().is_empty(),
+                    subtle_button(p, tr("Create branch")),
+                )
+                .clicked()
+            {
+                let branch = app.local_git.new_branch.trim().to_owned();
+                app.local_git.new_branch.clear();
+                app.local_git_command(|path| Command::LocalGitCreateBranch {
+                    path: path.to_owned(),
+                    branch: branch.clone(),
+                });
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label(
                 RichText::new(tr("Commit message"))
                     .small()
@@ -157,7 +242,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.add(
                 egui::TextEdit::singleline(&mut app.local_git.commit_message)
                     .hint_text(tr("Describe your change..."))
-                    .desired_width(300.0),
+                    .desired_width(320.0),
             )
             .labelled_by(label.id);
             if ui
@@ -174,6 +259,38 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     path: path.to_owned(),
                     message: message.clone(),
                 });
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("Clone")).small().strong().color(p.muted));
+            let label = ui.label(RichText::new(tr("URL")).small().color(p.muted));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.local_git.clone_url)
+                    .hint_text("https://github.com/owner/repo.git")
+                    .desired_width(300.0),
+            )
+            .labelled_by(label.id);
+            let label = ui.label(RichText::new(tr("Destination")).small().color(p.muted));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.local_git.clone_dest)
+                    .hint_text("/path/to/clone")
+                    .desired_width(220.0),
+            )
+            .labelled_by(label.id);
+            let can_clone = !app.local_git.busy
+                && !app.local_git.clone_url.trim().is_empty()
+                && !app.local_git.clone_dest.trim().is_empty();
+            if ui
+                .add_enabled(can_clone, subtle_button(p, tr("Clone")))
+                .clicked()
+            {
+                let url = app.local_git.clone_url.trim().to_owned();
+                let dest = app.local_git.clone_dest.trim().to_owned();
+                app.local_git.busy = true;
+                app.local_git.result = None;
+                app.local_git.clone_dest_pending = Some(dest.clone());
+                app.worker.send(Command::LocalGitClone { url, dest });
             }
         });
         if let Some(info) = &app.local_git.info {
@@ -203,6 +320,161 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     status_line(ui, p, &error, true);
                 }
             }
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(tr_fmt!("Changed files ({})", app.local_git.changes.len()))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            if app.local_git.changes_loading {
+                ui.spinner();
+            }
+            if ui
+                .add_enabled(
+                    !app.local_git.diff_loading,
+                    subtle_button(p, tr("Diff unstaged")),
+                )
+                .clicked()
+            {
+                let path = app.local_git.path.trim().to_owned();
+                if !path.is_empty() {
+                    app.local_git.diff_loading = true;
+                    app.worker.send(Command::LocalGitDiff {
+                        path,
+                        staged: false,
+                    });
+                }
+            }
+            if ui
+                .add_enabled(
+                    !app.local_git.diff_loading,
+                    subtle_button(p, tr("Diff staged")),
+                )
+                .clicked()
+            {
+                let path = app.local_git.path.trim().to_owned();
+                if !path.is_empty() {
+                    app.local_git.diff_loading = true;
+                    app.worker
+                        .send(Command::LocalGitDiff { path, staged: true });
+                }
+            }
+            if ui
+                .add_enabled(
+                    !app.local_git.busy && !app.local_git.changes.is_empty(),
+                    subtle_button(p, tr("Stage all")),
+                )
+                .clicked()
+            {
+                app.local_git_command(|path| Command::LocalGitStage {
+                    path: path.to_owned(),
+                    file: None,
+                });
+            }
+            if ui
+                .add_enabled(
+                    !app.local_git.busy && !app.local_git.changes.is_empty(),
+                    subtle_button(p, tr("Unstage all")),
+                )
+                .clicked()
+            {
+                app.local_git_command(|path| Command::LocalGitUnstage {
+                    path: path.to_owned(),
+                    file: None,
+                });
+            }
+        });
+        let changes = app.local_git.changes.clone();
+        if changes.is_empty() {
+            ui.label(
+                RichText::new(tr("No local changes in the working tree."))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+        for change in &changes {
+            ui.horizontal_wrapped(|ui| {
+                let index = change.index_status.trim();
+                let worktree = change.worktree_status.trim();
+                let status_text = match (index.is_empty(), worktree.is_empty()) {
+                    (false, false) => format!("{index}/{worktree}"),
+                    (false, true) => index.to_owned(),
+                    (true, false) => worktree.to_owned(),
+                    (true, true) => "?".to_owned(),
+                };
+                super::widgets::badge(ui, p, &status_text, p.canvas, p.muted);
+                if super::widgets::clickable_name(ui, p, &change.path, true)
+                    .on_hover_text(tr("Show diff for this file"))
+                    .clicked()
+                {
+                    let path = app.local_git.path.trim().to_owned();
+                    if !path.is_empty() {
+                        let staged = !index.is_empty() && worktree.is_empty();
+                        app.local_git.diff_loading = true;
+                        app.worker.send(Command::LocalGitDiff { path, staged });
+                    }
+                }
+                let can_stage = !worktree.is_empty()
+                    || change.index_status == "?"
+                    || change.worktree_status == "?";
+                if can_stage
+                    && ui
+                        .add_enabled(!app.local_git.busy, subtle_button(p, tr("Stage")))
+                        .clicked()
+                {
+                    let file = change.path.clone();
+                    app.local_git_command(|path| Command::LocalGitStage {
+                        path: path.to_owned(),
+                        file: Some(file.clone()),
+                    });
+                }
+                if !index.is_empty()
+                    && index != "?"
+                    && ui
+                        .add_enabled(!app.local_git.busy, subtle_button(p, tr("Unstage")))
+                        .clicked()
+                {
+                    let file = change.path.clone();
+                    app.local_git_command(|path| Command::LocalGitUnstage {
+                        path: path.to_owned(),
+                        file: Some(file.clone()),
+                    });
+                }
+            });
+        }
+        if let Some((title, text)) = app.local_git.diff.clone() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&title).small().strong().color(p.muted));
+                if ui.add(subtle_button(p, tr("Close"))).clicked() {
+                    app.local_git.diff = None;
+                }
+            });
+            egui::Frame::default()
+                .fill(p.field_bg)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width());
+                    egui::ScrollArea::both()
+                        .id_salt("local_git_diff")
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).monospace().small().color(p.text),
+                                )
+                                .selectable(true),
+                            );
+                        });
+                });
         }
     });
 }

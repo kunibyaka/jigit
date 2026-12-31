@@ -132,3 +132,48 @@ async fn probe_rejects_plain_directories_and_detached_head() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn status_stage_diff_branch_and_clone_workflow() {
+    let root = temp_root("git-worktree");
+    let work = root.join("work");
+    let cloned = root.join("cloned");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo(&work, "main");
+    run_ok(&work, &["config", "user.name", "Test"]);
+    run_ok(&work, &["config", "user.email", "test@example.com"]);
+    std::fs::write(work.join("README.md"), "hello\n").unwrap();
+    run_ok(&work, &["add", "README.md"]);
+    run_ok(&work, &["commit", "-m", "initial"]);
+
+    std::fs::write(work.join("draft.txt"), "notes\n").unwrap();
+    let path = work.to_str().unwrap().to_owned();
+    let changed = jigit::git::changed_files(&path).await.unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].path, "draft.txt");
+    assert_eq!(changed[0].index_status, "?");
+    assert_eq!(changed[0].worktree_status, "?");
+
+    jigit::git::stage(&path, Some("draft.txt")).await.unwrap();
+    let staged = jigit::git::changed_files(&path).await.unwrap();
+    assert_eq!(staged[0].index_status, "A");
+    let diff = jigit::git::diff(&path, true).await.unwrap();
+    assert!(diff.contains("+notes"));
+
+    jigit::git::unstage(&path, Some("draft.txt")).await.unwrap();
+    let unstaged = jigit::git::changed_files(&path).await.unwrap();
+    assert_eq!(unstaged[0].index_status, "?");
+
+    jigit::git::create_branch(&path, "feature/test")
+        .await
+        .unwrap();
+    assert_eq!(
+        jigit::git::probe(&path).await.unwrap().branch,
+        "feature/test"
+    );
+
+    let cloned_path = cloned.to_str().unwrap();
+    jigit::git::clone(&path, cloned_path).await.unwrap();
+    assert!(cloned.join(".git").is_dir());
+    let _ = std::fs::remove_dir_all(&root);
+}

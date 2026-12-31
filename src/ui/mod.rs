@@ -1811,6 +1811,12 @@ impl JigitApp {
                 Event::LocalGitDone { result, info } => {
                     self.apply_local_git_done(result, info);
                 }
+                Event::LocalGitStatusLoaded { result } => {
+                    self.apply_local_git_status(result);
+                }
+                Event::LocalGitDiffLoaded { staged, result } => {
+                    self.apply_local_git_diff(staged, result);
+                }
                 Event::RepoFileUpdated { key, path, result } => {
                     self.apply_repo_file_updated(key, path, result);
                 }

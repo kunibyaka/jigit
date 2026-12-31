@@ -96,6 +96,132 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
     })
 }
 
+/// One changed file in a local working tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalChangedFile {
+    pub path: String,
+    pub index_status: String,
+    pub worktree_status: String,
+}
+
+/// List changed files in the working tree (`git status --porcelain`).
+pub async fn changed_files(path: &str) -> Result<Vec<LocalChangedFile>, GitError> {
+    probe(path).await?;
+    let output = run_git(path, &["status", "--porcelain"]).await?;
+    let mut files = Vec::new();
+    for line in output.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let index_status = line[0..1].to_owned();
+        let worktree_status = line[1..2].to_owned();
+        let raw_path = line[3..].trim();
+        let path = raw_path
+            .rsplit_once(" -> ")
+            .map(|(_, new)| new.to_owned())
+            .unwrap_or_else(|| raw_path.to_owned());
+        if path.is_empty() {
+            continue;
+        }
+        files.push(LocalChangedFile {
+            path,
+            index_status,
+            worktree_status,
+        });
+    }
+    Ok(files)
+}
+
+/// Unified diff of unstaged (`staged = false`) or staged changes.
+pub async fn diff(path: &str, staged: bool) -> Result<String, GitError> {
+    probe(path).await?;
+    let args = if staged {
+        vec!["diff", "--cached"]
+    } else {
+        vec!["diff"]
+    };
+    let output = run_git(path, &args).await?;
+    if output.is_empty() {
+        Ok(if staged {
+            "(no staged changes)".to_owned()
+        } else {
+            "(no unstaged changes)".to_owned()
+        })
+    } else {
+        Ok(output)
+    }
+}
+
+/// Stage one file, or everything when `file` is `None`.
+pub async fn stage(path: &str, file: Option<&str>) -> Result<String, GitError> {
+    probe(path).await?;
+    match file {
+        Some(file) => {
+            run_git(path, &["add", "--", file]).await?;
+            Ok(format!("Staged {file}."))
+        }
+        None => {
+            run_git(path, &["add", "-A"]).await?;
+            Ok("Staged all changes.".to_owned())
+        }
+    }
+}
+
+/// Unstage one file, or everything when `file` is `None`.
+pub async fn unstage(path: &str, file: Option<&str>) -> Result<String, GitError> {
+    probe(path).await?;
+    match file {
+        Some(file) => {
+            run_git(path, &["restore", "--staged", "--", file]).await?;
+            Ok(format!("Unstaged {file}."))
+        }
+        None => {
+            run_git(path, &["reset", "-q"]).await?;
+            Ok("Unstaged all changes.".to_owned())
+        }
+    }
+}
+
+/// Create and check out a new branch.
+pub async fn create_branch(path: &str, branch: &str) -> Result<String, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::new("branch name is empty"));
+    }
+    probe(path).await?;
+    run_git(path, &["checkout", "-b", branch]).await?;
+    Ok(format!("Created and checked out {branch}."))
+}
+
+/// Clone `url` into `destination`.
+pub async fn clone(url: &str, destination: &str) -> Result<String, GitError> {
+    let url = url.trim();
+    let destination = destination.trim();
+    if url.is_empty() || destination.is_empty() {
+        return Err(GitError::new("clone URL and destination are required"));
+    }
+    let output = tokio::time::timeout(
+        GIT_TIMEOUT,
+        Command::new("git")
+            .args(["clone", "--", url, destination])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .map_err(|_| GitError::new("git clone timed out"))?
+    .map_err(|err| GitError::new(format!("could not run git: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(GitError::new(if stderr.is_empty() {
+            format!("git clone failed with {}", output.status)
+        } else {
+            format!("git clone: {stderr}")
+        }));
+    }
+    Ok(format!("Cloned into {destination}."))
+}
+
 /// Pull the current branch with a fast-forward-only merge.
 pub async fn pull(path: &str) -> Result<String, GitError> {
     probe(path).await?;

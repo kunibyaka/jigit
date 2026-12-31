@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Changed files ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Изменённые файлы ({})" $(, $args)*)
+        } else {
+            format!("Changed files ({})" $(, $args)*)
+        }
+    };
     ("Could not load check logs: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось загрузить логи проверок: {}" $(, $args)*)
@@ -2062,6 +2069,26 @@ fn russian(text: &str) -> Option<&'static str> {
         "heart" => "сердце",
         "rocket" => "ракета",
         "eyes" => "глаза",
+        "New branch" => "Новая ветка",
+        "Create branch" => "Создать ветку",
+        "Create and check out a new branch" => "Создать и переключиться на новую ветку",
+        "Clone" => "Клонировать",
+        "URL" => "URL",
+        "Destination" => "Куда",
+        "Clone URL and destination are required" => "Нужны URL и папка назначения",
+        "Staged diff" => "Staged diff",
+        "Unstaged diff" => "Unstaged diff",
+        "Changed files ({})" => "Изменённые файлы ({})",
+        "Diff unstaged" => "Diff без индекса",
+        "Diff staged" => "Staged diff",
+        "Stage all" => "Индексировать всё",
+        "Unstage all" => "Убрать из индекса",
+        "Stage" => "Индексировать",
+        "Unstage" => "Убрать из индекса",
+        "No local changes in the working tree." => "В рабочем дереве нет локальных изменений.",
+        "Show diff for this file" => "Показать diff файла",
+        "Could not run git" => "Не удалось запустить git",
+        "git clone: {}" => "git clone: {}",
         _ => return None,
     })
 }

@@ -359,6 +359,29 @@ pub enum Command {
         path: String,
         remote: String,
     },
+    LocalGitStatus {
+        path: String,
+    },
+    LocalGitDiff {
+        path: String,
+        staged: bool,
+    },
+    LocalGitStage {
+        path: String,
+        file: Option<String>,
+    },
+    LocalGitUnstage {
+        path: String,
+        file: Option<String>,
+    },
+    LocalGitCreateBranch {
+        path: String,
+        branch: String,
+    },
+    LocalGitClone {
+        url: String,
+        dest: String,
+    },
     UpdateRepoFile {
         account: Account,
         repo: String,
@@ -644,6 +667,13 @@ pub enum Event {
     LocalGitDone {
         result: Result<String, String>,
         info: Option<crate::git::LocalRepoInfo>,
+    },
+    LocalGitStatusLoaded {
+        result: Result<Vec<crate::git::LocalChangedFile>, String>,
+    },
+    LocalGitDiffLoaded {
+        staged: bool,
+        result: Result<String, String>,
     },
     RepoFileUpdated {
         key: String,
@@ -2193,6 +2223,67 @@ async fn handle_command(
             })
             .await;
             Event::Noop
+        }
+        Command::LocalGitStatus { path } => {
+            let result = crate::git::changed_files(&path).await;
+            Event::LocalGitStatusLoaded {
+                result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitDiff { path, staged } => {
+            let result = crate::git::diff(&path, staged).await;
+            Event::LocalGitDiffLoaded {
+                staged,
+                result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitStage { path, file } => {
+            let result = crate::git::stage(&path, file.as_deref()).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitUnstage { path, file } => {
+            let result = crate::git::unstage(&path, file.as_deref()).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitCreateBranch { path, branch } => {
+            let result = crate::git::create_branch(&path, &branch).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitClone { url, dest } => {
+            let result = crate::git::clone(&url, &dest).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&dest).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
         }
         Command::LocalGitInspect { path } => {
             let result = crate::git::probe(&path).await;
