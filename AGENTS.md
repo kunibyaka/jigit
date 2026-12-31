@@ -262,7 +262,7 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   `CommitChecksLoaded` cached under `RepositoryState.commit_checks` keyed by
   `commit_checks_key(account_id, repo, sha)` (`...::checks::sha`). Clicking the
   dot opens a popover listing each check with normalized state badge,
-  description and Details link; hover summarises passed/failed/running. Demo
+  description and clickable check/job name linking to the run (no separate Details button); hover summarises passed/failed/running. Demo
   mode synthesises a CI check so the dot renders offline.
 - **Releases, tags & downloads:** release notes render Markdown; assets and
   source ZIP/TAR are full-width clickable rows. The Releases tab loads tags
@@ -350,8 +350,12 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   and `search_code` (GitHub search API, GitLab `/search` with `scope=blobs` +
   `/users`, Forgejo user search; Forgejo has no global issue/code search).
   `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
-  qualifiers: free text is sent to forges while qualifiers filter normalized
-  hits locally. Recent queries persist in `UiPrefs.search_history`. Issue/PR
+  qualifiers; a bare single-token `owner/repo` (without a dot in the repo
+  segment) is treated as the `repo:` shorthand. Repo-scoped searches call
+  `search_repo_items` instead of forge-wide code/user search (GitHub adds a
+  `repo:` qualifier to issue search, GitLab uses project issues/MRs or project
+  search, Forgejo queries repo issues with `type=issues|pulls`). Free text is
+  sent to forges while qualifiers filter normalized hits locally. Recent queries persist in `UiPrefs.search_history`. Issue/PR
   hits open the exact item (`selected_item` = item URL), code hits open the
   repository file, and user hits open the profile. PR Overview lists checks and
   workflow/pipeline jobs (`pull_request_jobs`: GitHub Actions runs for the head
