@@ -288,7 +288,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   or `Win+Q`); quitting
   from the tray sets `quitting_via_tray` so the close proceeds. `on_exit` shuts
   the tray service down. The tray is a no-op outside Linux and when
-  `JIGIT_DISABLE_TRAY` is set.
+  `JIGIT_DISABLE_TRAY` is set. On niri, `main` clears `WAYLAND_DISPLAY` at
+  startup (when `DISPLAY` exists) so winit uses XWayland, where unmapping the
+  window actually hides it; `JIGIT_NATIVE_WAYLAND=1` opts out.
 - **Notifications:** optional grouping by repository (`UiPrefs.notification_grouped`,
   default on) with unread counts and **Mark group read**; **Mentions** filter
   matches `reason` containing `mention` (Forgejo notifications parse `reason`

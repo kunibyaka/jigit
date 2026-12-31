@@ -1991,8 +1991,12 @@ impl eframe::App for JigitApp {
         {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // winit's `set_visible(false)` is a no-op on Wayland; minimizing
+            // asks the compositor to hide the window while the tray stays.
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         let unread = self.unread_notification_count();
         if self.last_tray_unread != Some(unread) {
@@ -2113,6 +2117,7 @@ impl JigitApp {
     fn handle_tray_action(&mut self, ctx: &egui::Context, action: crate::tray::TrayAction) {
         use crate::tray::TrayAction;
         let show_window = |ctx: &egui::Context| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         };
