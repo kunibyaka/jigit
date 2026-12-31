@@ -270,6 +270,7 @@ pub struct JigitApp {
     pub owner: owner::OwnerState,
     pub palette: palette::PaletteState,
     pub item_selection: std::collections::HashSet<String>,
+    pub list_selection: HashMap<String, usize>,
     pub local_git: local_git::LocalGitState,
     pub global_search: search::GlobalSearchState,
     last_window_title: String,
@@ -368,6 +369,7 @@ impl JigitApp {
             owner: owner::OwnerState::default(),
             palette: palette::PaletteState::default(),
             item_selection: std::collections::HashSet::new(),
+            list_selection: HashMap::new(),
             local_git: local_git::LocalGitState::new(config_local_git_path),
             global_search: search::GlobalSearchState::default(),
             last_window_title: String::new(),
@@ -2328,6 +2330,12 @@ impl eframe::App for JigitApp {
         }
         if self.view == View::Notifications {
             notifications::handle_keys(self, ui.ctx());
+        } else if self.view == View::Issues {
+            items::handle_keys(self, ui.ctx(), false);
+        } else if self.view == View::PullRequests {
+            items::handle_keys(self, ui.ctx(), true);
+        } else if self.view == View::Repository {
+            repository::handle_list_keys(self, ui.ctx());
         }
         self.handle_vim_mode(ui.ctx());
         self.handle_shortcuts(ui.ctx());

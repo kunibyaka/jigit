@@ -8061,6 +8061,147 @@ fn item_author_row(
     }
 }
 
+fn issue_list_selection_key(key: &str) -> String {
+    format!("issues:{key}")
+}
+
+fn pull_list_selection_key(key: &str) -> String {
+    format!("pulls:{key}")
+}
+
+fn filtered_issue_indices(state: &RepositoryState, key: &str) -> Vec<usize> {
+    let Some(issues) = state.issues.get(key) else {
+        return Vec::new();
+    };
+    let mut indices: Vec<usize> = issues
+        .iter()
+        .enumerate()
+        .filter(|(_, issue)| matches_issue(issue, &state.issue_filters))
+        .map(|(index, _)| index)
+        .collect();
+    match state.issue_filters.sort {
+        ItemSort::Newest => {
+            indices.sort_by_key(|&index| std::cmp::Reverse(issues[index].created_at))
+        }
+        ItemSort::Oldest => indices.sort_by_key(|&index| issues[index].created_at),
+        ItemSort::Title => indices.sort_by(|&a, &b| {
+            issues[a]
+                .title
+                .to_ascii_lowercase()
+                .cmp(&issues[b].title.to_ascii_lowercase())
+        }),
+    }
+    indices
+}
+
+fn filtered_pull_indices(state: &RepositoryState, key: &str) -> Vec<usize> {
+    let Some(pulls) = state.pulls.get(key) else {
+        return Vec::new();
+    };
+    let mut indices: Vec<usize> = pulls
+        .iter()
+        .enumerate()
+        .filter(|(_, pull)| matches_pull(pull, &state.pull_filters))
+        .map(|(index, _)| index)
+        .collect();
+    match state.pull_filters.sort {
+        ItemSort::Newest => {
+            indices.sort_by_key(|&index| std::cmp::Reverse(pulls[index].created_at))
+        }
+        ItemSort::Oldest => indices.sort_by_key(|&index| pulls[index].created_at),
+        ItemSort::Title => indices.sort_by(|&a, &b| {
+            pulls[a]
+                .title
+                .to_ascii_lowercase()
+                .cmp(&pulls[b].title.to_ascii_lowercase())
+        }),
+    }
+    indices
+}
+
+/// Keyboard navigation for the Issues / Pull requests lists inside a repository.
+pub fn handle_list_keys(app: &mut JigitApp, ctx: &egui::Context) {
+    if app.settings.capturing.is_some()
+        || app.palette.open
+        || app.show_shortcuts
+        || ctx.egui_wants_keyboard_input()
+        || app.repository_view.selected_item.is_some()
+    {
+        return;
+    }
+    let Some(selection) = app.repository_view.selection.clone() else {
+        return;
+    };
+    let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+    let (state_key, items): (String, Vec<(String, String)>) = match app.repository_view.page_tab {
+        RepoPageTab::Issues => {
+            let indices = filtered_issue_indices(&app.repository_view, &repo_key);
+            let Some(issues) = app.repository_view.issues.get(&repo_key) else {
+                return;
+            };
+            (
+                issue_list_selection_key(&repo_key),
+                indices
+                    .into_iter()
+                    .filter_map(|index| {
+                        issues
+                            .get(index)
+                            .map(|item| (item.id.clone(), item.title.clone()))
+                    })
+                    .collect(),
+            )
+        }
+        RepoPageTab::PullRequests => {
+            let indices = filtered_pull_indices(&app.repository_view, &repo_key);
+            let Some(pulls) = app.repository_view.pulls.get(&repo_key) else {
+                return;
+            };
+            (
+                pull_list_selection_key(&repo_key),
+                indices
+                    .into_iter()
+                    .filter_map(|index| {
+                        pulls
+                            .get(index)
+                            .map(|item| (item.id.clone(), item.title.clone()))
+                    })
+                    .collect(),
+            )
+        }
+        _ => return,
+    };
+    if items.is_empty() {
+        return;
+    }
+    let selected = app
+        .list_selection
+        .get(&state_key)
+        .copied()
+        .unwrap_or(0)
+        .min(items.len() - 1);
+    let down = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::J)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+    });
+    let up = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::K)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+    });
+    let enter = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let mut next = selected;
+    if down {
+        next = (selected + 1).min(items.len() - 1);
+    }
+    if up {
+        next = selected.saturating_sub(1);
+    }
+    app.list_selection.insert(state_key, next);
+    if enter && let Some((id, _)) = items.get(next) {
+        app.repository_view.selected_item = Some(id.clone());
+        app.repository_view.reset_item_forms();
+    }
+}
+
 fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, issues_len: usize) {
     if issues_len == 0 {
         if let Some(error) = app.repository_view.issue_more_errors.get(key).cloned() {
@@ -8183,6 +8324,8 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
             .as_ref()
             .map(|selection| app.forge_for(&selection.account_id))
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
+        let selection_key = issue_list_selection_key(key);
+        let selected_pos = app.list_selection.get(&selection_key).copied().unwrap_or(0);
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             for (position, index) in filtered.iter().enumerate() {
@@ -8198,46 +8341,57 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
                 else {
                     continue;
                 };
-                ui.horizontal(|ui| {
-                    state_badge(ui, p, issue.state);
-                    if clickable_name_colored(
-                        ui,
-                        p,
-                        &tr_fmt!("#{} {}", issue.number, issue.title),
-                        p.text,
-                        true,
-                    )
-                    .on_hover_text(tr("Open issue"))
-                    .clicked()
-                    {
-                        app.repository_view.selected_item = Some(issue.id.clone());
-                        app.repository_view.reset_item_forms();
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let comments = if issue.comments == 1 {
-                            "1 comment".to_owned()
-                        } else {
-                            tr_fmt!("{} comments", issue.comments)
-                        };
-                        ui.label(RichText::new(comments).small().color(p.muted));
+                let is_selected = position == selected_pos;
+                egui::Frame::default()
+                    .fill(if is_selected { p.brand_soft } else { p.panel })
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            state_badge(ui, p, issue.state);
+                            if clickable_name_colored(
+                                ui,
+                                p,
+                                &tr_fmt!("#{} {}", issue.number, issue.title),
+                                p.text,
+                                true,
+                            )
+                            .on_hover_text(tr("Open issue"))
+                            .clicked()
+                            {
+                                app.list_selection.insert(selection_key.clone(), position);
+                                app.repository_view.selected_item = Some(issue.id.clone());
+                                app.repository_view.reset_item_forms();
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let comments = if issue.comments == 1 {
+                                        "1 comment".to_owned()
+                                    } else {
+                                        tr_fmt!("{} comments", issue.comments)
+                                    };
+                                    ui.label(RichText::new(comments).small().color(p.muted));
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            item_author_row(
+                                app,
+                                ui,
+                                p,
+                                &forge,
+                                &issue.account_id,
+                                &issue.author,
+                                issue.avatar_url.as_deref(),
+                                issue.created_at,
+                            );
+                            for label in &issue.labels {
+                                badge(ui, p, label, p.canvas, p.muted);
+                            }
+                        });
                     });
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(4.0);
-                    item_author_row(
-                        app,
-                        ui,
-                        p,
-                        &forge,
-                        &issue.account_id,
-                        &issue.author,
-                        issue.avatar_url.as_deref(),
-                        issue.created_at,
-                    );
-                    for label in &issue.labels {
-                        badge(ui, p, label, p.canvas, p.muted);
-                    }
-                });
             }
         });
     }
@@ -8536,6 +8690,8 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
             .as_ref()
             .map(|selection| app.forge_for(&selection.account_id))
             .unwrap_or_else(|| ForgeKind::GITHUB.into());
+        let selection_key = pull_list_selection_key(key);
+        let selected_pos = app.list_selection.get(&selection_key).copied().unwrap_or(0);
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             for (position, index) in filtered.iter().enumerate() {
@@ -8551,47 +8707,58 @@ fn show_pulls(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, pul
                 else {
                     continue;
                 };
-                ui.horizontal(|ui| {
-                    state_badge(ui, p, pull.state);
-                    if clickable_name_colored(
-                        ui,
-                        p,
-                        &tr_fmt!("#{} {}", pull.number, pull.title),
-                        p.text,
-                        true,
-                    )
-                    .on_hover_text(tr("Open pull request"))
-                    .clicked()
-                    {
-                        app.repository_view.selected_item = Some(pull.id.clone());
-                        app.repository_view.reset_item_forms();
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        badge(
-                            ui,
-                            p,
-                            &tr_fmt!("{} -> {}", pull.head, pull.base),
-                            p.brand_soft,
-                            p.brand_strong,
-                        );
+                let is_selected = position == selected_pos;
+                egui::Frame::default()
+                    .fill(if is_selected { p.brand_soft } else { p.panel })
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            state_badge(ui, p, pull.state);
+                            if clickable_name_colored(
+                                ui,
+                                p,
+                                &tr_fmt!("#{} {}", pull.number, pull.title),
+                                p.text,
+                                true,
+                            )
+                            .on_hover_text(tr("Open pull request"))
+                            .clicked()
+                            {
+                                app.list_selection.insert(selection_key.clone(), position);
+                                app.repository_view.selected_item = Some(pull.id.clone());
+                                app.repository_view.reset_item_forms();
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    badge(
+                                        ui,
+                                        p,
+                                        &tr_fmt!("{} -> {}", pull.head, pull.base),
+                                        p.brand_soft,
+                                        p.brand_strong,
+                                    );
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            item_author_row(
+                                app,
+                                ui,
+                                p,
+                                &forge,
+                                &pull.account_id,
+                                &pull.author,
+                                pull.avatar_url.as_deref(),
+                                pull.created_at,
+                            );
+                            for label in &pull.labels {
+                                badge(ui, p, label, p.canvas, p.muted);
+                            }
+                        });
                     });
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(4.0);
-                    item_author_row(
-                        app,
-                        ui,
-                        p,
-                        &forge,
-                        &pull.account_id,
-                        &pull.author,
-                        pull.avatar_url.as_deref(),
-                        pull.created_at,
-                    );
-                    for label in &pull.labels {
-                        badge(ui, p, label, p.canvas, p.muted);
-                    }
-                });
             }
         });
     }

@@ -139,6 +139,139 @@ fn row_selection_key(row: &Row) -> String {
     selection_key(&row.account_id, &row.repo, row.number)
 }
 
+fn collect_rows(app: &JigitApp, is_pull: bool) -> (Vec<Row>, Vec<String>, Vec<String>) {
+    let tracked = app.tracked_repos_visible();
+    let query = app.search.trim().to_ascii_lowercase();
+    let mut rows: Vec<Row> = Vec::new();
+    let mut loading_slots: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for tracked in &tracked {
+        let key = repo_items_key(&tracked.account_id, &tracked.full_name);
+        let slot = tr_fmt!("{key}:{}", if is_pull { "pulls" } else { "issues" });
+        if let Some(error) = app.repository_view.errors.get(&slot) {
+            errors.push(tr_fmt!("{}: {error}", tracked.full_name));
+        }
+        if app
+            .repository_view
+            .loading
+            .iter()
+            .any(|entry| entry == &slot)
+        {
+            loading_slots.push(tracked.full_name.clone());
+        }
+        if is_pull {
+            if let Some(pulls) = app.repository_view.pulls.get(&key) {
+                for pull in pulls {
+                    if !query.is_empty()
+                        && !pull.title.to_ascii_lowercase().contains(&query)
+                        && !tracked.full_name.to_ascii_lowercase().contains(&query)
+                        && !pull.author.to_ascii_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
+                    rows.push(Row {
+                        account_id: tracked.account_id.clone(),
+                        repo: tracked.full_name.clone(),
+                        item_id: pull.id.clone(),
+                        number: pull.number,
+                        title: pull.title.clone(),
+                        author: pull.author.clone(),
+                        labels: pull.labels.clone(),
+                        state: pull.state,
+                        created_at: pull.created_at,
+                        comments: 0,
+                        html_url: pull.html_url.clone(),
+                    });
+                }
+            }
+        } else if let Some(issues) = app.repository_view.issues.get(&key) {
+            for issue in issues {
+                if !query.is_empty()
+                    && !issue.title.to_ascii_lowercase().contains(&query)
+                    && !tracked.full_name.to_ascii_lowercase().contains(&query)
+                    && !issue.author.to_ascii_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                rows.push(Row {
+                    account_id: tracked.account_id.clone(),
+                    repo: tracked.full_name.clone(),
+                    item_id: issue.id.clone(),
+                    number: issue.number,
+                    title: issue.title.clone(),
+                    author: issue.author.clone(),
+                    labels: issue.labels.clone(),
+                    state: issue.state,
+                    created_at: issue.created_at,
+                    comments: issue.comments,
+                    html_url: issue.html_url.clone(),
+                });
+            }
+        }
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+    (rows, loading_slots, errors)
+}
+
+fn list_key(is_pull: bool) -> &'static str {
+    if is_pull {
+        "cross:pulls"
+    } else {
+        "cross:issues"
+    }
+}
+
+/// Keyboard navigation for the cross-repository Issues / Pull requests lists.
+pub fn handle_keys(app: &mut JigitApp, ctx: &egui::Context, is_pull: bool) {
+    if app.settings.capturing.is_some()
+        || app.palette.open
+        || app.show_shortcuts
+        || ctx.egui_wants_keyboard_input()
+    {
+        return;
+    }
+    let (rows, _, _) = collect_rows(app, is_pull);
+    if rows.is_empty() {
+        return;
+    }
+    let key = list_key(is_pull).to_owned();
+    let selected = app
+        .list_selection
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
+        .min(rows.len() - 1);
+    let down = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::J)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+    });
+    let up = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::K)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+    });
+    let enter = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let mut next = selected;
+    if down {
+        next = (selected + 1).min(rows.len() - 1);
+    }
+    if up {
+        next = selected.saturating_sub(1);
+    }
+    app.list_selection.insert(key, next);
+    if enter && let Some(row) = rows.get(next) {
+        app.open_repository_at(
+            &row.account_id,
+            &row.repo,
+            if is_pull {
+                RepositoryTab::PullRequests
+            } else {
+                RepositoryTab::Issues
+            },
+            Some(row.item_id.clone()),
+        );
+    }
+}
+
 fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool) {
     if is_pull {
         tracked_header(
@@ -236,76 +369,10 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
         return;
     }
 
-    let query = app.search.trim().to_ascii_lowercase();
-    let mut rows: Vec<Row> = Vec::new();
-    let mut loading_slots: Vec<String> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    for tracked in &tracked {
-        let key = repo_items_key(&tracked.account_id, &tracked.full_name);
-        let slot = tr_fmt!("{key}:{}", if is_pull { "pulls" } else { "issues" });
-        if let Some(error) = app.repository_view.errors.get(&slot) {
-            errors.push(tr_fmt!("{}: {error}", tracked.full_name));
-        }
-        if app
-            .repository_view
-            .loading
-            .iter()
-            .any(|entry| entry == &slot)
-        {
-            loading_slots.push(tracked.full_name.clone());
-        }
-        if is_pull {
-            if let Some(pulls) = app.repository_view.pulls.get(&key) {
-                for pull in pulls {
-                    if !query.is_empty()
-                        && !pull.title.to_ascii_lowercase().contains(&query)
-                        && !tracked.full_name.to_ascii_lowercase().contains(&query)
-                        && !pull.author.to_ascii_lowercase().contains(&query)
-                    {
-                        continue;
-                    }
-                    rows.push(Row {
-                        account_id: tracked.account_id.clone(),
-                        repo: tracked.full_name.clone(),
-                        item_id: pull.id.clone(),
-                        number: pull.number,
-                        title: pull.title.clone(),
-                        author: pull.author.clone(),
-                        labels: pull.labels.clone(),
-                        state: pull.state,
-                        created_at: pull.created_at,
-                        comments: 0,
-                        html_url: pull.html_url.clone(),
-                    });
-                }
-            }
-        } else if let Some(issues) = app.repository_view.issues.get(&key) {
-            for issue in issues {
-                if !query.is_empty()
-                    && !issue.title.to_ascii_lowercase().contains(&query)
-                    && !tracked.full_name.to_ascii_lowercase().contains(&query)
-                    && !issue.author.to_ascii_lowercase().contains(&query)
-                {
-                    continue;
-                }
-                rows.push(Row {
-                    account_id: tracked.account_id.clone(),
-                    repo: tracked.full_name.clone(),
-                    item_id: issue.id.clone(),
-                    number: issue.number,
-                    title: issue.title.clone(),
-                    author: issue.author.clone(),
-                    labels: issue.labels.clone(),
-                    state: issue.state,
-                    created_at: issue.created_at,
-                    comments: issue.comments,
-                    html_url: issue.html_url.clone(),
-                });
-            }
-        }
-    }
+    let (mut rows, loading_slots, errors) = collect_rows(app, is_pull);
     rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
 
+    let query = app.search.trim().to_ascii_lowercase();
     if !errors.is_empty() {
         for error in &errors {
             status_line(ui, p, &tr_fmt!("Could not load items: {}", error), true);
@@ -421,71 +488,90 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
         });
         ui.add_space(8.0);
     }
+    let selected_row = app
+        .list_selection
+        .get(list_key(is_pull))
+        .copied()
+        .unwrap_or(0)
+        .min(rows.len() - 1);
+    let key = list_key(is_pull).to_owned();
+    let mut clicked_index: Option<usize> = None;
     card(ui, p, |ui| {
         for (index, row) in rows.iter().enumerate() {
             if index > 0 {
                 ui.separator();
             }
-            ui.horizontal(|ui| {
-                let key = row_selection_key(row);
-                let mut selected = app.item_selection.contains(&key);
-                if ui
-                    .checkbox(&mut selected, "")
-                    .on_hover_text(tr("Select item"))
-                    .changed()
-                {
-                    if selected {
-                        app.item_selection.insert(key);
-                    } else {
-                        app.item_selection.remove(&row_selection_key(row));
-                    }
-                }
-                state_badge(ui, p, row.state);
-                if clickable_name(ui, p, &tr_fmt!("#{} {}", row.number, row.title), true)
-                    .on_hover_text(tr("Open in repository"))
-                    .clicked()
-                {
-                    app.open_repository_at(
-                        &row.account_id,
-                        &row.repo,
-                        if is_pull {
-                            RepositoryTab::PullRequests
-                        } else {
-                            RepositoryTab::Issues
-                        },
-                        Some(row.item_id.clone()),
-                    );
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&row.repo).small().color(p.muted));
-                ui.label(RichText::new(tr("·")).small().color(p.muted));
-                ui.label(
-                    RichText::new(tr_fmt!("@{}", row.author))
-                        .small()
-                        .color(p.brand_strong),
-                );
-                if let Some(created) = row.created_at {
-                    ui.label(
-                        RichText::new(super::relative_time(created))
-                            .small()
-                            .color(p.muted),
-                    );
-                }
-                if row.comments > 0 {
-                    ui.label(
-                        RichText::new(tr_fmt!("{} comments", row.comments))
-                            .small()
-                            .color(p.muted),
-                    );
-                }
-                for label in &row.labels {
-                    badge(ui, p, label, p.canvas, p.muted);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    link_button(ui, p, tr("Open on forge"), &row.html_url);
+            let is_selected = index == selected_row;
+            egui::Frame::default()
+                .fill(if is_selected { p.brand_soft } else { p.panel })
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(4, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let key = row_selection_key(row);
+                        let mut selected = app.item_selection.contains(&key);
+                        if ui
+                            .checkbox(&mut selected, "")
+                            .on_hover_text(tr("Select item"))
+                            .changed()
+                        {
+                            if selected {
+                                app.item_selection.insert(key);
+                            } else {
+                                app.item_selection.remove(&row_selection_key(row));
+                            }
+                        }
+                        state_badge(ui, p, row.state);
+                        if clickable_name(ui, p, &tr_fmt!("#{} {}", row.number, row.title), true)
+                            .on_hover_text(tr("Open in repository"))
+                            .clicked()
+                        {
+                            clicked_index = Some(index);
+                            app.open_repository_at(
+                                &row.account_id,
+                                &row.repo,
+                                if is_pull {
+                                    RepositoryTab::PullRequests
+                                } else {
+                                    RepositoryTab::Issues
+                                },
+                                Some(row.item_id.clone()),
+                            );
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&row.repo).small().color(p.muted));
+                        ui.label(RichText::new(tr("·")).small().color(p.muted));
+                        ui.label(
+                            RichText::new(tr_fmt!("@{}", row.author))
+                                .small()
+                                .color(p.brand_strong),
+                        );
+                        if let Some(created) = row.created_at {
+                            ui.label(
+                                RichText::new(super::relative_time(created))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                        if row.comments > 0 {
+                            ui.label(
+                                RichText::new(tr_fmt!("{} comments", row.comments))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                        for label in &row.labels {
+                            badge(ui, p, label, p.canvas, p.muted);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            link_button(ui, p, tr("Open on forge"), &row.html_url);
+                        });
+                    });
                 });
-            });
         }
     });
+    if let Some(index) = clicked_index {
+        app.list_selection.insert(key, index);
+    }
 }
