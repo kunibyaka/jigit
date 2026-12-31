@@ -58,6 +58,34 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not open folder: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось открыть папку: {}" $(, $args)*)
+        } else {
+            format!("Could not open folder: {}" $(, $args)*)
+        }
+    };
+    ("by {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("автор: {}" $(, $args)*)
+        } else {
+            format!("by {}" $(, $args)*)
+        }
+    };
+    ("Checks finished for #{}: {} passed, {} failed." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверки для #{} завершены: {} успешно, {} с ошибкой." $(, $args)*)
+        } else {
+            format!("Checks finished for #{}: {} passed, {} failed." $(, $args)*)
+        }
+    };
+    ("Checks passed for #{}: {} passed." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Проверки для #{} пройдены: {} успешно." $(, $args)*)
+        } else {
+            format!("Checks passed for #{}: {} passed." $(, $args)*)
+        }
+    };
     ("{} is bound to {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("{} назначено на {}" $(, $args)*)
@@ -2353,6 +2381,30 @@ fn russian(text: &str) -> Option<&'static str> {
         "Diff layout" => "Вид диффа",
         "Side-by-side diffs enabled." => "Диффы в две колонки включены.",
         "Unified diffs enabled." => "Единый diff включён.",
+        "Refresh checks" => "Обновить проверки",
+        "Reload checks and jobs for this pull request" => {
+            "Перезагрузить проверки и job’ы для этого pull request"
+        }
+        "Demo: checks refreshed locally." => "Demo: проверки обновлены локально.",
+        "Open folder" => "Открыть папку",
+        "Open the local repository folder" => "Открыть папку локального репозитория",
+        "Could not open folder: {}" => "Не удалось открыть папку: {}",
+        "Delete branch" => "Удалить ветку",
+        "Delete this local branch (git branch -d)" => "Удалить локальную ветку (git branch -d)",
+        "Recent commits" => "Последние коммиты",
+        "No commits in this repository yet." => "В этом репозитории пока нет коммитов.",
+        "by {}" => "автор: {}",
+        "Open in Jigit" => "Открыть в Jigit",
+        "Stop tracking current repository" => "Перестать отслеживать текущий репозиторий",
+        "Track current repository" => "Отслеживать текущий репозиторий",
+        "Unstar current repository" => "Снять звезду с текущего репозитория",
+        "Star current repository" => "Поставить звезду текущему репозиторию",
+        "Fork current repository" => "Сделать форк текущего репозитория",
+        "Repository details are still loading." => "Детали репозитория ещё загружаются.",
+        "Checks finished for #{}: {} passed, {} failed." => {
+            "Проверки для #{} завершены: {} успешно, {} с ошибкой."
+        }
+        "Checks passed for #{}: {} passed." => "Проверки для #{} пройдены: {} успешно.",
         _ => return None,
     })
 }

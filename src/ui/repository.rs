@@ -19,6 +19,7 @@ use crate::worker::{Command, comments_key, repo_items_key};
 use chrono::Utc;
 use egui::RichText;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct RepositorySelection {
@@ -310,6 +311,8 @@ pub struct RepositoryState {
     pub pull_jobs_loading: Vec<String>,
     pub pull_jobs_errors: HashMap<String, String>,
     pub ci_action_busy: bool,
+    pub check_refresh_at: HashMap<String, Instant>,
+    pub check_previous: HashMap<String, Vec<(String, String)>>,
     pub review_threads: HashMap<String, Vec<ReviewThread>>,
     pub review_threads_loading: Vec<String>,
     pub review_threads_errors: HashMap<String, String>,
@@ -422,6 +425,8 @@ impl RepositoryState {
         self.pull_jobs_loading.clear();
         self.pull_jobs_errors.clear();
         self.ci_action_busy = false;
+        self.check_refresh_at.clear();
+        self.check_previous.clear();
         self.review_threads.clear();
         self.review_threads_loading.clear();
         self.review_threads_errors.clear();
@@ -1317,20 +1322,145 @@ impl JigitApp {
     pub fn apply_pull_checks(
         &mut self,
         key: String,
-        _number: u64,
+        number: u64,
         result: Result<Vec<CheckStatus>, String>,
     ) {
         self.repository_view
             .pull_checks_loading
             .retain(|id| id != &key);
+        let previous = self.repository_view.check_previous.remove(&key);
         match result {
             Ok(checks) => {
                 self.repository_view.pull_checks_errors.remove(&key);
+                let had_pending = previous
+                    .as_ref()
+                    .is_some_and(|prev| prev.iter().any(|(_, state)| state == "pending"));
+                let still_pending = checks.iter().any(|check| check.state == "pending");
+                let passed = checks
+                    .iter()
+                    .filter(|check| check.state == "success")
+                    .count();
+                let failed = checks
+                    .iter()
+                    .filter(|check| check.state == "failure")
+                    .count();
+                if had_pending && !still_pending && !checks.is_empty() {
+                    let message = if failed > 0 {
+                        tr_fmt!(
+                            "Checks finished for #{}: {} passed, {} failed.",
+                            number,
+                            passed,
+                            failed
+                        )
+                    } else {
+                        tr_fmt!("Checks passed for #{}: {} passed.", number, passed)
+                    };
+                    if self.config.desktop_notifications {
+                        super::notify_desktop(&message);
+                    }
+                    self.set_status(message, failed > 0);
+                }
+                self.repository_view
+                    .check_refresh_at
+                    .insert(key.clone(), Instant::now());
                 self.repository_view.pull_checks.insert(key, checks);
             }
             Err(err) => {
                 self.repository_view.pull_checks_errors.insert(key, err);
             }
+        }
+    }
+
+    /// Manually or automatically reload checks and jobs for a pull request.
+    pub fn refresh_pull_checks(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.is_demo(account_id) {
+            if let Some(checks) = self.repository_view.pull_checks.get_mut(&key) {
+                for check in checks {
+                    if check.state == "pending" {
+                        check.state = "success".into();
+                        check.description = "Completed".into();
+                    }
+                }
+            }
+            if let Some(jobs) = self.repository_view.pull_jobs.get_mut(&key) {
+                for job in jobs {
+                    if job.state == "pending" {
+                        job.state = "success".into();
+                        job.description = "completed · success".into();
+                    }
+                }
+            }
+            self.repository_view
+                .check_refresh_at
+                .insert(key, Instant::now());
+            self.set_status(tr("Demo: checks refreshed locally."), false);
+            return;
+        }
+        let previous = self
+            .repository_view
+            .pull_checks
+            .get(&key)
+            .map(|checks| {
+                checks
+                    .iter()
+                    .map(|check| (check.name.clone(), check.state.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.repository_view
+            .check_previous
+            .insert(key.clone(), previous);
+        self.repository_view.pull_checks.remove(&key);
+        self.repository_view.pull_checks_errors.remove(&key);
+        self.repository_view
+            .pull_checks_loading
+            .retain(|id| id != &key);
+        self.repository_view.pull_jobs.remove(&key);
+        self.repository_view.pull_jobs_errors.remove(&key);
+        self.repository_view
+            .pull_jobs_loading
+            .retain(|id| id != &key);
+        self.repository_view.check_logs.remove(&key);
+        self.repository_view.check_logs_errors.remove(&key);
+        self.repository_view
+            .check_refresh_at
+            .insert(key, Instant::now());
+        self.ensure_pull_checks(account_id, repo, number);
+        self.ensure_pull_jobs(account_id, repo, number);
+    }
+
+    /// Refresh pending checks periodically while the pull request is open.
+    pub fn auto_refresh_pull_checks(&mut self, account_id: &str, repo: &str, number: u64) {
+        if self.is_demo(account_id) {
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.pull_checks_loading.contains(&key)
+            || self.repository_view.pull_jobs_loading.contains(&key)
+        {
+            return;
+        }
+        let checks_pending = self
+            .repository_view
+            .pull_checks
+            .get(&key)
+            .is_some_and(|checks| checks.iter().any(|check| check.state == "pending"));
+        let jobs_pending = self
+            .repository_view
+            .pull_jobs
+            .get(&key)
+            .is_some_and(|jobs| jobs.iter().any(|job| job.state == "pending"));
+        if !checks_pending && !jobs_pending {
+            return;
+        }
+        let due = self
+            .repository_view
+            .check_refresh_at
+            .get(&key)
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(30));
+        if due {
+            self.refresh_pull_checks(account_id, repo, number);
         }
     }
 
@@ -9168,6 +9298,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 }
                 app.ensure_pull_checks(&pull.account_id, &pull.repo_full_name, pull.number);
                 app.ensure_pull_jobs(&pull.account_id, &pull.repo_full_name, pull.number);
+                app.auto_refresh_pull_checks(&pull.account_id, &pull.repo_full_name, pull.number);
                 pull_checks_section(
                     app,
                     ui,
@@ -9293,6 +9424,11 @@ fn pull_checks_section(
     }
     let checks = checks.unwrap_or_default();
     let jobs = jobs.unwrap_or_default();
+    if checks.iter().any(|check| check.state == "pending")
+        || jobs.iter().any(|job| job.state == "pending")
+    {
+        ui.ctx().request_repaint_after(Duration::from_secs(5));
+    }
     let passed = checks
         .iter()
         .filter(|check| check.state == "success")
@@ -9368,8 +9504,15 @@ fn pull_checks_section(
         }
     }
     ui.add_space(6.0);
-    let busy = app.repository_view.ci_action_busy;
+    let busy = app.repository_view.ci_action_busy || checks_loading || jobs_loading;
     ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(!busy, subtle_button(p, tr("Refresh checks")))
+            .on_hover_text(tr("Reload checks and jobs for this pull request"))
+            .clicked()
+        {
+            app.refresh_pull_checks(account_id, repo, number);
+        }
         if app.repository_view.check_logs.contains_key(&key) {
             if ui.add(subtle_button(p, tr("Hide check logs"))).clicked() {
                 app.repository_view.check_logs.remove(&key);
