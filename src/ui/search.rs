@@ -7,7 +7,7 @@ use super::repository::RepositoryTab;
 use super::widgets::{badge, card, clickable_name, forge_dot, link_button, status_line};
 use crate::i18n::tr;
 use crate::model::GlobalSearchHit;
-use crate::theme::Palette;
+use crate::theme::{Palette, subtle_button};
 use crate::tr_fmt;
 use egui::RichText;
 
@@ -18,6 +18,8 @@ pub struct GlobalSearchState {
     pub hits: Vec<GlobalSearchHit>,
     pub errors: Vec<String>,
     pub searched: bool,
+    /// Selected `forge|host` instance keys; empty means all instances.
+    pub selected_instances: Vec<String>,
 }
 
 impl JigitApp {
@@ -146,6 +148,28 @@ fn repo_full_name_from_hit(url: &str) -> Option<String> {
     }
 }
 
+fn instance_key(account: &crate::model::Account) -> String {
+    format!(
+        "{}|{}",
+        account.forge.as_str(),
+        account.host.trim_end_matches('/').to_ascii_lowercase()
+    )
+}
+
+fn search_instances(accounts: &[crate::model::Account]) -> Vec<(String, String)> {
+    let mut instances: Vec<(String, String)> = Vec::new();
+    for account in accounts {
+        let key = instance_key(account);
+        if instances.iter().any(|(existing, _)| existing == &key) {
+            continue;
+        }
+        let label = format!("{} · {}", forge_display_name(&account.forge), account.host);
+        instances.push((key, label));
+    }
+    instances.sort_by(|a, b| a.1.cmp(&b.1));
+    instances
+}
+
 fn forge_display_name(forge: &crate::model::ForgeKind) -> &str {
     match forge.as_str() {
         "github" => "GitHub",
@@ -244,6 +268,64 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             .color(p.muted),
         );
     }
+    let accounts = app.all_accounts();
+    let instances = search_instances(
+        &accounts
+            .iter()
+            .filter(|account| !app.is_demo(&account.id))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    if !instances.is_empty() && app.global_search.searched {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(tr("Instances"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            let all_selected = app.global_search.selected_instances.is_empty();
+            if ui
+                .add(
+                    subtle_button(
+                        p,
+                        RichText::new(tr("All instances")).color(if all_selected {
+                            p.on_brand
+                        } else {
+                            p.text
+                        }),
+                    )
+                    .fill(if all_selected { p.brand } else { p.panel }),
+                )
+                .clicked()
+            {
+                app.global_search.selected_instances.clear();
+            }
+            for (key, label) in &instances {
+                let selected = app.global_search.selected_instances.contains(key);
+                if ui
+                    .add(
+                        subtle_button(
+                            p,
+                            RichText::new(label).color(if selected { p.on_brand } else { p.text }),
+                        )
+                        .fill(if selected { p.brand } else { p.panel }),
+                    )
+                    .on_hover_text(tr("Filter search results by this instance"))
+                    .clicked()
+                {
+                    if selected {
+                        app.global_search
+                            .selected_instances
+                            .retain(|entry| entry != key);
+                    } else {
+                        app.global_search.selected_instances.push(key.clone());
+                    }
+                }
+            }
+        });
+    }
     ui.add_space(10.0);
 
     if !app.global_search.errors.is_empty() {
@@ -306,6 +388,27 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     let mut hits = app.global_search.hits.clone();
+    if !app.global_search.selected_instances.is_empty() {
+        hits.retain(|hit| {
+            accounts
+                .iter()
+                .find(|account| account.id == hit.account_id)
+                .map(|account| {
+                    app.global_search
+                        .selected_instances
+                        .contains(&instance_key(account))
+                })
+                .unwrap_or(false)
+        });
+        if hits.is_empty() {
+            card(ui, p, |ui| {
+                ui.label(
+                    RichText::new(tr("No results for the selected instances.")).color(p.muted),
+                );
+            });
+            return;
+        }
+    }
     hits.sort_by(|a, b| {
         kind_rank(&a.kind).cmp(&kind_rank(&b.kind)).then_with(|| {
             a.title
@@ -381,5 +484,48 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
         ui.add_space(6.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(forge: &str, host: &str, username: &str) -> crate::model::Account {
+        crate::model::Account {
+            id: format!("{forge}:{host}:{username}"),
+            forge: crate::model::ForgeKind::from(forge),
+            host: host.into(),
+            username: username.into(),
+            display_name: None,
+            avatar_url: None,
+            created_at: chrono::Utc::now(),
+            token_scopes: Vec::new(),
+            oauth_client_id: None,
+            oauth_expires_at: None,
+        }
+    }
+
+    #[test]
+    fn groups_search_instances_by_forge_and_host() {
+        let accounts = vec![
+            account("github", "github.com", "alice"),
+            account("github", "github.com", "bob"),
+            account("codeberg", "codeberg.org", "alice"),
+            account("gitlab", "gitlab.example.test", "alice"),
+        ];
+        let instances = search_instances(&accounts);
+        assert_eq!(instances.len(), 3);
+        assert!(
+            instances.iter().any(|(key, label)| {
+                key == "github|github.com" && label == "GitHub · github.com"
+            })
+        );
+        assert!(instances.iter().any(|(key, label)| {
+            key == "codeberg|codeberg.org" && label == "Codeberg · codeberg.org"
+        }));
+        assert!(instances.iter().any(|(key, label)| {
+            key == "gitlab|gitlab.example.test" && label == "GitLab · gitlab.example.test"
+        }));
     }
 }

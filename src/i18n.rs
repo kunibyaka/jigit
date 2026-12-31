@@ -2902,6 +2902,12 @@ fn russian(text: &str) -> Option<&'static str> {
             "Vim mode: j/k — прокрутка, h/l — по горизонтали, gg/G — начало/конец, Ctrl+D/U — полстраницы, Ctrl+B — страница, / или Ctrl+F — поиск"
         }
         "Results for \"{}\"" => "Результаты по запросу \"{}\"",
+        "Instances" => "Инстансы",
+        "All instances" => "Все инстансы",
+        "Filter search results by this instance" => {
+            "Фильтровать результаты поиска по этому инстансу"
+        }
+        "No results for the selected instances." => "Нет результатов для выбранных инстансов.",
         _ => return None,
     })
 }
