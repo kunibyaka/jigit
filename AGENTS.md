@@ -145,9 +145,11 @@ cargo run --release
   opened from repository owner, commit authors, issue/PR authors and commenters.
 - `src/ui/settings.rs` — tabbed settings (Appearance, Behaviour, Shortcuts):
   themes, accent presets, text size, density (compact/comfortable/spacious),
-  custom sidebar background color, remappable shortcuts, Vim mode, refresh
-  interval, live HTTP/image cache entry/size limits, proxy URL, desktop
-  notifications.
+  custom sidebar background color, language switcher (in Appearance),
+  remappable shortcuts, Vim mode, refresh interval, desktop notifications, and
+  a collapsed **Advanced** section for HTTP/image cache limits, proxy URL,
+  download concurrency/speed limits, tray-close behavior and cache notes.
+  The redundant Current palette preview card was removed.
 - `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
   (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
   used in the current frame are protected from eviction. Cache limits: 64
@@ -226,10 +228,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   field is focused) expands the input (`search_open` + animated width via
   `Context::animate_value_with_time`, 0.18 s) and requests focus. `Esc`
   collapses an empty search; an empty field also collapses on focus loss.
-  Non-empty searches stay visible. The Search view has no second input — it
-  renders history/help/repositories buttons and results only; the
-  Repositories page has no in-page search input either (typing in the top bar
-  filters its list locally, Enter runs unified search with repository hits).
+  Non-empty searches stay visible. The Search view has no second input or
+  duplicated heading — it renders history/help/repositories buttons, filters
+  and results only; the Repositories page has no in-page search input either
+  (typing in the top bar filters its list locally, Enter runs unified search
+  with repository hits). Duplicate in-page headings were removed from Search,
+  Settings, Repositories, Accounts, Notifications, Downloads, Profile, Last
+  updates and Compose; the top bar carries the current view name.
 - **Dashboard & themes:** five themes (`Fjord Light`, `Fjord Dark`, `Midnight`,
   `Nord`, `Orchid`) stored in config; dark theme default. Dashboard profile
   avatar is an edge-to-edge cover without outline; All accounts mode aggregates
@@ -260,8 +265,8 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   Write/Preview tabs + formatting toolbar (`apply_markdown_action`, selection
   tracked via `ComposeForm.body_selection`), mention suggestions and a
   Create issue/Create pull request button; the right sidebar holds
-  account/repository pickers for issues and PR branches/draft/local-push
-  options for pull requests.
+  account/repository pickers for issues and PR branches/draft plus a collapsed
+  **Local git** section for pull requests.
   PR check actions (refresh, logs, rerun, cancel) are icon buttons; repository
   header actions are icon toggles (track, watch, star) plus an overflow menu
   (Fork and Copy link are always present, using an `account.web_base()/full_name`
@@ -283,10 +288,14 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   source ZIP/TAR are full-width clickable rows. The Releases tab loads tags
   independently via `repo_tags` (`LoadTags` / `TagsLoaded`, state in
   `RepositoryState.tags`/`tag_loading`/`tag_errors`) and renders a **Tags**
-  section above releases even when no release exists for a tag: tag name,
-  short commit SHA, commit title/date when the forge provides them, internal
-  Open tag action (`open_tag_page`, `RepositoryState.selected_tag`), external
-  forge icon, and ZIP/TAR source downloads. The in-app tag page shows metadata,
+  section above releases even when no release exists for a tag (the whole Tags
+  section is hidden when there are no tags): clickable tag name opening
+  `open_tag_page` (`RepositoryState.selected_tag`), short commit SHA, commit
+  title/date when the forge provides them, external forge icon, and ZIP/TAR
+  source downloads. Empty label/assignee/milestone/reviewer values render
+  inline as `· None` instead of a separate line; issue Participants appears
+  only when more than the author is involved; commit rows omit the redundant
+  Full diff button because clicking the commit opens it. The in-app tag page shows metadata,
   opens the commit detail when a SHA is available, downloads archives and can
   switch the code browser to that tag (`browse_tag_files` sets
   `browser.branch` to the tag name). `go_back_in_repository` closes the tag
