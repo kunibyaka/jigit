@@ -805,8 +805,21 @@ impl ForgeAdapter for GitlabAdapter {
                     .append_pair("per_page", &limit.to_string());
                 url.to_string()
             };
-            let response =
-                send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+            let response = match send_with_retry(|| {
+                self.request(http, Method::GET, url.clone(), token)
+            })
+            .await
+            {
+                Ok(response) => response,
+                Err(ForgeError::Api {
+                    status: 403 | 404, ..
+                }) => {
+                    return Err(ForgeError::Unsupported(format!(
+                        "repository {repo_full_name} was not found or is not accessible on this GitLab host"
+                    )));
+                }
+                Err(err) => return Err(err),
+            };
             let items: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
             for item in items.into_iter().take(limit) {
                 let Some(html_url) = item.get("web_url").and_then(|value| value.as_str()) else {

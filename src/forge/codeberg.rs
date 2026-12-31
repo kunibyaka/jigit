@@ -1107,8 +1107,21 @@ impl ForgeAdapter for CodebergAdapter {
                     pairs.append_pair("q", text.trim());
                 }
             }
-            let response =
-                send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+            let response = match send_with_retry(|| {
+                self.request(http, Method::GET, url.to_string(), token)
+            })
+            .await
+            {
+                Ok(response) => response,
+                Err(ForgeError::Api {
+                    status: 403 | 404, ..
+                }) => {
+                    return Err(ForgeError::Unsupported(format!(
+                        "repository {repo_full_name} was not found or is not accessible on this Forgejo host"
+                    )));
+                }
+                Err(err) => return Err(err),
+            };
             let raw: Vec<CbIssue> = response.json().await.unwrap_or_default();
             for item in raw.into_iter().take(limit) {
                 hits.push(GlobalSearchHit {

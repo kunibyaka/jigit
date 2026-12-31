@@ -979,8 +979,18 @@ impl ForgeAdapter for GithubAdapter {
         } else {
             format!("repo:{repo_full_name} {}", text.trim())
         };
-        self.search_issues(http, account, token, &query, limit)
+        match self
+            .search_issues(http, account, token, &query, limit)
             .await
+        {
+            Ok(hits) => Ok(hits),
+            Err(ForgeError::Api {
+                status: 404 | 422, ..
+            }) => Err(ForgeError::Unsupported(format!(
+                "repository {repo_full_name} was not found or is not accessible on this GitHub host"
+            ))),
+            Err(err) => Err(err),
+        }
     }
 
     async fn search_users(

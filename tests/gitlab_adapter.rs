@@ -1735,3 +1735,57 @@ async fn adapters_search_issues_inside_one_repository() {
             && request.contains("q=bug")
     }));
 }
+
+#[tokio::test]
+async fn adapters_report_missing_repo_in_scoped_search() {
+    let base = serve(|request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        if target.starts_with("/api/v3/search/issues") {
+            "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 80\r\nConnection: close\r\n\r\n{\"message\":\"Validation Failed\",\"errors\":[{\"resource\":\"Search\",\"field\":\"q\",\"code\":\"invalid\"}]}".into()
+        } else if target.starts_with("/api/v4/projects/group%2Fproject") {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_err = github
+        .search_repo_items(&http, &gh_account, "test-token", "acme/relay", "", 5)
+        .await
+        .unwrap_err();
+    assert!(
+        gh_err
+            .to_string()
+            .contains("not found or is not accessible")
+    );
+    assert!(!gh_err.to_string().contains("Validation Failed"));
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_err = gitlab
+        .search_repo_items(&http, &gl_account, "test-token", "group/project", "", 5)
+        .await
+        .unwrap_err();
+    assert!(
+        gl_err
+            .to_string()
+            .contains("not found or is not accessible")
+    );
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_err = codeberg
+        .search_repo_items(&http, &cb_account, "test-token", "acme/relay", "", 5)
+        .await
+        .unwrap_err();
+    assert!(
+        cb_err
+            .to_string()
+            .contains("not found or is not accessible")
+    );
+}
