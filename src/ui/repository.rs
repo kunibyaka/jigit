@@ -6890,6 +6890,19 @@ fn check_state_colors(p: &Palette, state: &str) -> (egui::Color32, egui::Color32
     }
 }
 
+fn check_name_link(ui: &mut egui::Ui, p: &Palette, name: &str, url: Option<&str>) {
+    if let Some(url) = url {
+        if clickable_name_colored(ui, p, name, p.brand_strong, true)
+            .on_hover_text(url)
+            .clicked()
+        {
+            let _ = open::that(url);
+        }
+    } else {
+        ui.label(RichText::new(name).strong().color(p.text));
+    }
+}
+
 fn commit_checks_dot(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, sha: &str) {
     let Some(selection) = app.repository_view.selection.clone() else {
         return;
@@ -6966,17 +6979,9 @@ fn commit_checks_dot(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, sha: &s
                 let (bg, fg) = check_state_colors(p, &check.state);
                 ui.horizontal_wrapped(|ui| {
                     badge(ui, p, &check.state, bg, fg);
-                    ui.label(RichText::new(&check.name).strong().color(p.text));
+                    check_name_link(ui, p, &check.name, check.url.as_deref());
                     if !check.description.is_empty() {
                         ui.label(RichText::new(&check.description).small().color(p.muted));
-                    }
-                    if let Some(url) = &check.url
-                        && ui
-                            .add(subtle_button(p, tr("Details")))
-                            .on_hover_text(url)
-                            .clicked()
-                    {
-                        let _ = open::that(url);
                     }
                 });
             }
@@ -11993,17 +11998,9 @@ fn pull_checks_section(
             };
             ui.horizontal_wrapped(|ui| {
                 badge(ui, p, &check.state, bg, fg);
-                ui.label(RichText::new(&check.name).strong().color(p.text));
+                check_name_link(ui, p, &check.name, check.url.as_deref());
                 if !check.description.is_empty() {
                     ui.label(RichText::new(&check.description).small().color(p.muted));
-                }
-                if let Some(url) = &check.url
-                    && ui
-                        .add(subtle_button(p, tr("Details")))
-                        .on_hover_text(url)
-                        .clicked()
-                {
-                    let _ = open::that(url);
                 }
             });
         }
@@ -12028,17 +12025,9 @@ fn pull_checks_section(
             };
             ui.horizontal_wrapped(|ui| {
                 badge(ui, p, &job.state, bg, fg);
-                ui.label(RichText::new(&job.name).strong().color(p.text));
+                check_name_link(ui, p, &job.name, job.url.as_deref());
                 if !job.description.is_empty() {
                     ui.label(RichText::new(&job.description).small().color(p.muted));
-                }
-                if let Some(url) = &job.url
-                    && ui
-                        .add(subtle_button(p, tr("Details")))
-                        .on_hover_text(url)
-                        .clicked()
-                {
-                    let _ = open::that(url);
                 }
             });
         }
