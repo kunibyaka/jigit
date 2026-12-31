@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} is bound to {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} назначено на {}" $(, $args)*)
+        } else {
+            format!("{} is bound to {}" $(, $args)*)
+        }
+    };
     ("Could not load reactions: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Не удалось загрузить реакции: {}" $(, $args)*)
@@ -2312,6 +2319,40 @@ fn russian(text: &str) -> Option<&'static str> {
         }
         "Marked as unread (locally)." => "Помечено непрочитанным (локально).",
         "Mark unread" => "Пометить непрочитанным",
+        "Side-by-side diffs" => "Диффы в две колонки",
+        "Show commit and pull request diffs in two columns" => {
+            "Показывать диффы коммитов и pull request в две колонки"
+        }
+        "Side-by-side diff" => "Две колонки",
+        "Unified diff" => "Единый diff",
+        "Toggle diff layout" => "Переключить вид диффа",
+        "Press ? or Esc to close" => "Нажмите ? или Esc, чтобы закрыть",
+        "Lists and notifications" => "Списки и уведомления",
+        "Move selection in Issues, Pull requests and Notifications" => {
+            "Перемещать выбор в Issues, Pull requests и уведомлениях"
+        }
+        "Open selected notification or item" => "Открыть выбранное уведомление или элемент",
+        "Mark selected notification read / unread" => {
+            "Пометить выбранное уведомление прочитанным / непрочитанным"
+        }
+        "Snooze selected notification 1 hour / 1 day" => {
+            "Отложить выбранное уведомление на 1 час / 1 день"
+        }
+        "Mute or unmute the selected notification repository" => {
+            "Отключить или включить репозиторий выбранного уведомления"
+        }
+        "Show or hide this shortcut cheat sheet" => "Показать или скрыть эту шпаргалку",
+        "Vim mode: j/k scroll, h/l horizontal, gg/G top/bottom, Ctrl+D/U half page" => {
+            "Vim-режим: j/k прокрутка, h/l по горизонтали, gg/G в начало/конец, Ctrl+D/U полстраницы"
+        }
+        "{} is bound to {}" => "{} назначено на {}",
+        "Mark all notifications read" => "Отметить все уведомления прочитанными",
+        "Show keyboard shortcuts" => "Показать горячие клавиши",
+        "Use unified diffs" => "Включить единый diff",
+        "Use side-by-side diffs" => "Включить диффы в две колонки",
+        "Diff layout" => "Вид диффа",
+        "Side-by-side diffs enabled." => "Диффы в две колонки включены.",
+        "Unified diffs enabled." => "Единый diff включён.",
         _ => return None,
     })
 }

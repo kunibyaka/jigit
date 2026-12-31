@@ -5,6 +5,7 @@ pub mod avatars;
 pub mod compose;
 pub mod dashboard;
 pub mod downloads;
+pub mod help;
 pub mod highlight;
 pub mod items;
 pub mod local_git;
@@ -275,6 +276,7 @@ pub struct JigitApp {
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
+    pub show_shortcuts: bool,
     pub avatars: avatars::AvatarCache,
     pub tray: crate::tray::TrayHandle,
     last_tray_unread: Option<usize>,
@@ -372,6 +374,7 @@ impl JigitApp {
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
             onboarding_form_open: false,
+            show_shortcuts: false,
             avatars: avatar_cache,
             tray,
             last_tray_unread: None,
@@ -967,6 +970,26 @@ impl JigitApp {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();
+        if self.show_shortcuts {
+            let close = ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    || input.consume_key(egui::Modifiers::SHIFT, egui::Key::Questionmark)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Questionmark)
+            });
+            if close {
+                self.show_shortcuts = false;
+            }
+            return;
+        }
+        if !typing
+            && ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::SHIFT, egui::Key::Questionmark)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Questionmark)
+            })
+        {
+            self.show_shortcuts = true;
+            return;
+        }
         let bindings = self.config.keybindings.clone();
         let mut triggered = Vec::new();
         for action in ShortcutAction::ALL {
@@ -2312,6 +2335,7 @@ impl eframe::App for JigitApp {
         self.render_sidebar(ui, &p);
         self.render_main(ui, &p);
         palette::show(self, ui.ctx());
+        help::show(self, ui.ctx());
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {

@@ -227,6 +227,9 @@ pub struct UiPrefs {
     /// `account_id:notification_id` keys marked unread locally.
     #[serde(default)]
     pub locally_unread_notifications: Vec<String>,
+    /// Render commit/PR diffs in two columns instead of unified format.
+    #[serde(default)]
+    pub side_by_side_diff: bool,
 }
 
 impl Default for UiPrefs {
@@ -249,6 +252,7 @@ impl Default for UiPrefs {
             search_history: Vec::new(),
             local_repo_links: Vec::new(),
             locally_unread_notifications: Vec::new(),
+            side_by_side_diff: false,
         }
     }
 }

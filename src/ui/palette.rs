@@ -26,6 +26,9 @@ enum PaletteAction {
         full_name: String,
     },
     RefreshAll,
+    MarkAllRead,
+    ShowShortcuts,
+    ToggleSideBySide,
     ToggleVim,
     Theme(ThemeMode),
 }
@@ -83,6 +86,25 @@ impl JigitApp {
             title: tr("Refresh all accounts").to_owned(),
             hint: "Ctrl+R".to_owned(),
             action: PaletteAction::RefreshAll,
+        });
+        items.push(PaletteItem {
+            title: tr("Mark all notifications read").to_owned(),
+            hint: tr("Notifications").to_owned(),
+            action: PaletteAction::MarkAllRead,
+        });
+        items.push(PaletteItem {
+            title: tr("Show keyboard shortcuts").to_owned(),
+            hint: "?".to_owned(),
+            action: PaletteAction::ShowShortcuts,
+        });
+        items.push(PaletteItem {
+            title: if self.config.ui.side_by_side_diff {
+                tr("Use unified diffs").to_owned()
+            } else {
+                tr("Use side-by-side diffs").to_owned()
+            },
+            hint: tr("Diff layout").to_owned(),
+            action: PaletteAction::ToggleSideBySide,
         });
         items.push(PaletteItem {
             title: tr("Toggle Vim mode").to_owned(),
@@ -165,6 +187,20 @@ impl JigitApp {
                 self.open_repository(&account_id, &full_name);
             }
             PaletteAction::RefreshAll => self.refresh_all(),
+            PaletteAction::MarkAllRead => self.mark_all_notifications_read(),
+            PaletteAction::ShowShortcuts => self.show_shortcuts = true,
+            PaletteAction::ToggleSideBySide => {
+                self.config.ui.side_by_side_diff = !self.config.ui.side_by_side_diff;
+                self.persist_ui_prefs();
+                self.set_status(
+                    if self.config.ui.side_by_side_diff {
+                        "Side-by-side diffs enabled."
+                    } else {
+                        "Unified diffs enabled."
+                    },
+                    false,
+                );
+            }
             PaletteAction::ToggleVim => {
                 self.config.vim_mode = !self.config.vim_mode;
                 self.save_config();

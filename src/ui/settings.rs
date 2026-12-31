@@ -323,6 +323,19 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.add_space(4.0);
         }
+        let mut side_by_side = app.config.ui.side_by_side_diff;
+        if ui
+            .checkbox(
+                &mut side_by_side,
+                RichText::new(tr("Side-by-side diffs")).color(p.text),
+            )
+            .on_hover_text(tr("Show commit and pull request diffs in two columns"))
+            .changed()
+        {
+            app.config.ui.side_by_side_diff = side_by_side;
+            changed = true;
+        }
+        ui.add_space(4.0);
         let mut follow_system = app.config.follow_system_theme;
         if ui
             .checkbox(

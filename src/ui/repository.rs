@@ -6405,6 +6405,19 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             if let Some(url) = &html_url {
                 link_button(ui, p, tr("Open on forge"), url);
             }
+            let label = if app.config.ui.side_by_side_diff {
+                tr("Unified diff")
+            } else {
+                tr("Side-by-side diff")
+            };
+            if ui
+                .add(subtle_button(p, label))
+                .on_hover_text(tr("Toggle diff layout"))
+                .clicked()
+            {
+                app.config.ui.side_by_side_diff = !app.config.ui.side_by_side_diff;
+                app.persist_ui_prefs();
+            }
         });
     });
     ui.add_space(10.0);
@@ -6438,6 +6451,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
 
     app.ensure_avatar(avatar_url.as_deref());
     let texture = app.avatar_texture(avatar_url.as_deref());
+    let side_by_side = app.config.ui.side_by_side_diff;
     let Some(detail) = app
         .repository_view
         .commit_detail
@@ -6566,7 +6580,7 @@ fn show_commit_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 });
                 ui.add_space(6.0);
                 if let Some(patch) = &file.patch {
-                    diff_view(ui, p, patch, index);
+                    diff_view(ui, p, patch, index, side_by_side);
                 } else {
                     ui.label(
                         RichText::new(
@@ -6596,7 +6610,11 @@ fn diff_status_badge(ui: &mut egui::Ui, p: &Palette, status: &str) {
     badge(ui, p, label, bg, fg);
 }
 
-fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
+fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize, side_by_side: bool) {
+    if side_by_side {
+        side_by_side_diff_view(ui, p, patch, file_index);
+        return;
+    }
     const MAX_DIFF_LINES: usize = 1500;
     let all_line_count = patch.lines().count();
     let lines: Vec<String> = patch
@@ -6659,6 +6677,173 @@ fn diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
                             font.clone(),
                             fg,
                         );
+                    }
+                });
+        });
+    if all_line_count > lines.len() {
+        ui.label(
+            RichText::new(tr_fmt!(
+                "Diff truncated: showing the first {} of {} lines. Open on forge to see the rest.",
+                lines.len(),
+                all_line_count
+            ))
+            .small()
+            .color(p.muted),
+        );
+    }
+}
+
+fn side_by_side_diff_view(ui: &mut egui::Ui, p: &Palette, patch: &str, file_index: usize) {
+    const MAX_DIFF_LINES: usize = 1500;
+    let all_line_count = patch.lines().count();
+    let lines: Vec<String> = patch
+        .lines()
+        .take(MAX_DIFF_LINES)
+        .map(|line| line.replace('\t', "    "))
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    let mut rows: Vec<(Option<String>, Option<String>, bool)> = Vec::new();
+    let mut deletions: Vec<String> = Vec::new();
+    let mut additions: Vec<String> = Vec::new();
+    let flush = |rows: &mut Vec<(Option<String>, Option<String>, bool)>,
+                 deletions: &mut Vec<String>,
+                 additions: &mut Vec<String>| {
+        let count = deletions.len().max(additions.len());
+        for index in 0..count {
+            rows.push((
+                deletions.get(index).cloned(),
+                additions.get(index).cloned(),
+                false,
+            ));
+        }
+        deletions.clear();
+        additions.clear();
+    };
+    for line in &lines {
+        if line.starts_with("@@") || line.starts_with("--- ") || line.starts_with("+++ ") {
+            flush(&mut rows, &mut deletions, &mut additions);
+            rows.push((Some(line.clone()), None, true));
+        } else if line.starts_with('-') {
+            deletions.push(line.clone());
+        } else if line.starts_with('+') {
+            additions.push(line.clone());
+        } else if line.starts_with('\\') {
+            flush(&mut rows, &mut deletions, &mut additions);
+            rows.push((Some(line.clone()), None, false));
+        } else {
+            flush(&mut rows, &mut deletions, &mut additions);
+            rows.push((Some(line.clone()), Some(line.clone()), false));
+        }
+    }
+    flush(&mut rows, &mut deletions, &mut additions);
+    if rows.is_empty() {
+        return;
+    }
+    let font = egui::FontId::monospace(12.0);
+    let row_height = 18.0;
+    let widest = rows
+        .iter()
+        .flat_map(|(left, right, _)| [left.as_deref(), right.as_deref()])
+        .flatten()
+        .map(|line| {
+            ui.painter()
+                .layout_no_wrap(line.to_owned(), font.clone(), p.text)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let column_width = (widest + 24.0).max(220.0);
+    let width = column_width * 2.0 + 20.0;
+    egui::Frame::default()
+        .fill(p.field_bg)
+        .corner_radius(8)
+        .show(ui, |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt(("commit_diff_scroll", file_index))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                    let height = rows.len() as f32 * row_height + 8.0;
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    let divider = rect.left() + column_width + 10.0;
+                    painter.line_segment(
+                        [
+                            egui::pos2(divider, rect.top()),
+                            egui::pos2(divider, rect.bottom()),
+                        ],
+                        egui::Stroke::new(1.0, p.border),
+                    );
+                    for (row_index, (left, right, header)) in rows.iter().enumerate() {
+                        let y = rect.top() + 4.0 + row_index as f32 * row_height;
+                        let row_rect = egui::Rect::from_min_size(
+                            egui::pos2(rect.left(), y),
+                            egui::vec2(rect.width(), row_height),
+                        );
+                        if *header {
+                            painter.rect_filled(row_rect, 0.0, p.brand_soft);
+                            let text = left.clone().unwrap_or_default();
+                            painter.text(
+                                egui::pos2(rect.left() + 10.0, y + row_height / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                text,
+                                font.clone(),
+                                p.brand_strong,
+                            );
+                            continue;
+                        }
+                        let left_x = rect.left() + 10.0;
+                        let right_x = divider + 10.0;
+                        if let Some(line) = left {
+                            let (bg, fg) = if line.starts_with('-') {
+                                (Some(p.danger_soft), p.danger)
+                            } else {
+                                (None, p.text)
+                            };
+                            if let Some(bg) = bg {
+                                painter.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(rect.left(), y),
+                                        egui::vec2(column_width + 10.0, row_height),
+                                    ),
+                                    0.0,
+                                    bg,
+                                );
+                            }
+                            painter.text(
+                                egui::pos2(left_x, y + row_height / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                line.clone(),
+                                font.clone(),
+                                fg,
+                            );
+                        }
+                        if let Some(line) = right {
+                            let (bg, fg) = if line.starts_with('+') {
+                                (Some(p.success_soft), p.success)
+                            } else {
+                                (None, p.text)
+                            };
+                            if let Some(bg) = bg {
+                                painter.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(divider + 10.0, y),
+                                        egui::vec2(column_width, row_height),
+                                    ),
+                                    0.0,
+                                    bg,
+                                );
+                            }
+                            painter.text(
+                                egui::pos2(right_x, y + row_height / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                line.clone(),
+                                font.clone(),
+                                fg,
+                            );
+                        }
                     }
                 });
         });
@@ -9549,18 +9734,33 @@ fn pull_files_section(
     }
     let total_additions: u32 = files.iter().map(|file| file.additions).sum();
     let total_deletions: u32 = files.iter().map(|file| file.deletions).sum();
-    ui.label(
-        RichText::new(tr_fmt!(
-            "{} changed {} · +{} -{}",
-            files.len(),
-            if files.len() == 1 { "file" } else { "files" },
-            total_additions,
-            total_deletions
-        ))
-        .small()
-        .strong()
-        .color(p.muted),
-    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(tr_fmt!(
+                "{} changed {} · +{} -{}",
+                files.len(),
+                if files.len() == 1 { "file" } else { "files" },
+                total_additions,
+                total_deletions
+            ))
+            .small()
+            .strong()
+            .color(p.muted),
+        );
+        let label = if app.config.ui.side_by_side_diff {
+            tr("Unified diff")
+        } else {
+            tr("Side-by-side diff")
+        };
+        if ui
+            .add(subtle_button(p, label))
+            .on_hover_text(tr("Toggle diff layout"))
+            .clicked()
+        {
+            app.config.ui.side_by_side_diff = !app.config.ui.side_by_side_diff;
+            app.persist_ui_prefs();
+        }
+    });
     ui.add_space(6.0);
     let pending_total = app.repository_view.review_comments.len();
     if pending_total > 0 {
@@ -9583,6 +9783,7 @@ fn pull_files_section(
         });
         ui.add_space(6.0);
     }
+    let side_by_side = app.config.ui.side_by_side_diff;
     for (index, file) in files.iter().enumerate() {
         if index > 0 {
             ui.add_space(10.0);
@@ -9613,7 +9814,7 @@ fn pull_files_section(
             });
         });
         if let Some(patch) = &file.patch {
-            diff_view(ui, p, patch, index);
+            diff_view(ui, p, patch, index, side_by_side);
         } else {
             ui.label(
                 RichText::new(tr("Diff preview is not available for this file."))
