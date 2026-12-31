@@ -256,7 +256,14 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
 - **Commits:** commit viewer supports metadata, stats, per-file unified diffs
   with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;
   author names link to profiles; Commits list shows `+additions -deletions`
-  only (no inline patch).
+  only (no inline patch). Commit rows (latest commit, Commits tab visible rows,
+  file history, PR commits and commit detail header) show a small CI status dot
+  from `ForgeAdapter::commit_checks` / worker `LoadCommitChecks` /
+  `CommitChecksLoaded` cached under `RepositoryState.commit_checks` keyed by
+  `commit_checks_key(account_id, repo, sha)` (`...::checks::sha`). Clicking the
+  dot opens a popover listing each check with normalized state badge,
+  description and Details link; hover summarises passed/failed/running. Demo
+  mode synthesises a CI check so the dot renders offline.
 - **Releases, tags & downloads:** release notes render Markdown; assets and
   source ZIP/TAR are full-width clickable rows. The Releases tab loads tags
   independently via `repo_tags` (`LoadTags` / `TagsLoaded`, state in
@@ -398,6 +405,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   right sidebar card contains Reviewers (add/remove), Labels/Assignees/Milestone
   editors, Checks/Jobs (with logs and auto-refresh), Notifications subscription,
   Reference copy/open, Edit/Close/Reopen plus draft-toggle and merge controls.
+- **Commit checks:** `commit_checks` is implemented per forge: GitHub
+  `/commits/{sha}/check-runs` + `/commits/{sha}/status` (shared helper with PR
+  checks), GitLab `/repository/commits/{sha}/statuses`, Forgejo
+  `/commits/{sha}/status`.
 - **Forge parity additions:** GitLab `issue_subscription` /
   `set_issue_subscription` and Forgejo subscription endpoints, read-only
   review threads from Forgejo pull reviews/comments with best-effort thread
