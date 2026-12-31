@@ -1743,8 +1743,6 @@ async fn adapters_report_missing_repo_in_scoped_search() {
         let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
         if target.starts_with("/api/v3/search/issues") {
             "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 80\r\nConnection: close\r\n\r\n{\"message\":\"Validation Failed\",\"errors\":[{\"resource\":\"Search\",\"field\":\"q\",\"code\":\"invalid\"}]}".into()
-        } else if target.starts_with("/api/v4/projects/group%2Fproject") {
-            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
         } else {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
         }
