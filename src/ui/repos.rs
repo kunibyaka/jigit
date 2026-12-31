@@ -2,7 +2,7 @@
 
 use super::JigitApp;
 use super::repository::RepositoryTab;
-use super::widgets::{badge, card, clickable_name, forge_dot, link_button, section_title};
+use super::widgets::{badge, card, clickable_name, forge_dot, link_button};
 use crate::i18n::tr;
 use crate::model::{CreateRepoRequest, ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -179,22 +179,6 @@ impl JigitApp {
     }
 }
 
-/// Remote (forge-side) repository search state.
-#[derive(Default)]
-pub struct RepoSearchState {
-    pub query: String,
-    pub loading: Vec<String>,
-    pub results: Vec<Repo>,
-    pub errors: Vec<String>,
-    pub searched: bool,
-}
-
-impl RepoSearchState {
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-}
-
 fn normalize_host(raw: &str) -> String {
     let raw = raw.trim().trim_end_matches('/');
     let raw = raw
@@ -291,86 +275,6 @@ impl JigitApp {
         self.open_repository(&account.id, &full_name);
         self.set_status(tr_fmt!("Opening {} on {}...", full_name, host), false);
         true
-    }
-
-    pub fn start_repo_search(&mut self) {
-        let query = self.search.trim().to_owned();
-        if query.is_empty() {
-            return;
-        }
-        if self.try_open_repo_url(&query) {
-            return;
-        }
-        self.repo_search.query = query.clone();
-        self.repo_search.loading.clear();
-        self.repo_search.results.clear();
-        self.repo_search.errors.clear();
-        self.repo_search.searched = true;
-        let accounts: Vec<_> = self
-            .all_accounts()
-            .into_iter()
-            .filter(|account| !self.is_demo(&account.id))
-            .collect();
-        if accounts.is_empty() {
-            self.repo_search.searched = false;
-            self.set_status(
-                "Connect an account to search public repositories on a forge.",
-                true,
-            );
-            return;
-        }
-        for account in accounts {
-            self.repo_search.loading.push(account.id.clone());
-            self.worker.send(Command::SearchRepositories {
-                account,
-                query: query.clone(),
-            });
-        }
-        self.set_status(
-            tr_fmt!("Searching connected forges for \"{}\"...", query),
-            false,
-        );
-    }
-
-    pub fn apply_repo_search(
-        &mut self,
-        account_id: String,
-        query: String,
-        result: Result<Vec<Repo>, String>,
-    ) {
-        if self.repo_search.query != query {
-            return;
-        }
-        self.repo_search.loading.retain(|id| id != &account_id);
-        match result {
-            Ok(repos) => {
-                for repo in repos {
-                    if !self
-                        .repo_search
-                        .results
-                        .iter()
-                        .any(|existing| existing.html_url == repo.html_url)
-                    {
-                        self.repo_search.results.push(repo);
-                    }
-                }
-            }
-            Err(err) => self.repo_search.errors.push(err),
-        }
-        if self.repo_search.loading.is_empty() {
-            if !self.repo_search.errors.is_empty() {
-                let errors = self.repo_search.errors.join("; ");
-                self.set_status(tr_fmt!("Repository search failed: {}", errors), true);
-            } else {
-                self.set_status(
-                    tr_fmt!(
-                        "Found {} public repositories on connected forges.",
-                        self.repo_search.results.len()
-                    ),
-                    false,
-                );
-            }
-        }
     }
 }
 
@@ -723,58 +627,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(10.0);
     }
 
-    // Search field: instant local filtering plus an explicit forge-wide search.
-    ui.horizontal(|ui| {
-        let label = ui.label(RichText::new(tr("Search")).small().strong().color(p.muted));
-        let response = ui
-            .add(
-                egui::TextEdit::singleline(&mut app.search)
-                    .hint_text(tr("Name, description or language…"))
-                    .desired_width(340.0),
-            )
-            .labelled_by(label.id);
-        let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if response.changed() {
-            if app.repo_search.query != app.search.trim() {
-                app.repo_search.reset();
-            }
-            let pasted = app.search.clone();
-            app.try_open_repo_url(&pasted);
-        }
-        if response.lost_focus() {
-            app.persist_ui_prefs();
-        }
-        if !app.search.is_empty() && ui.add(subtle_button(p, tr("Clear"))).clicked() {
-            app.search.clear();
-            app.repo_search.reset();
-            app.persist_ui_prefs();
-        }
-        let query = app.search.trim().to_owned();
-        let has_live_accounts = app
-            .all_accounts()
-            .iter()
-            .any(|account| !app.is_demo(&account.id));
-        let can_search_forge = !query.is_empty() && has_live_accounts;
-        let forge_search = ui
-            .add_enabled(
-                can_search_forge,
-                primary_button(p, tr("Search connected forges")),
-            )
-            .on_hover_text(
-                "Search public repositories across your connected GitHub and Codeberg hosts, \
-                 including repositories that are not yours.",
-            );
-        if (forge_search.clicked() || (enter && can_search_forge))
-            && app.repo_search.loading.is_empty()
-        {
-            app.start_repo_search();
-        }
-        if !app.repo_search.loading.is_empty() {
-            ui.spinner();
-        }
-    });
-    ui.add_space(10.0);
-
     // Forge filter chips and sort selector.
     ui.horizontal(|ui| {
         let all = app.repo_filter.is_none();
@@ -945,66 +797,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 repo_row(app, ui, p, repo);
             }
         });
-    }
-
-    // Results of the explicit forge-wide public repository search.
-    if app.repo_search.searched {
-        ui.add_space(16.0);
-        section_title(
-            ui,
-            p,
-            "More repositories from connected forges",
-            Some(&tr_fmt!("for \"{}\"", app.repo_search.query)),
-        );
-        ui.add_space(6.0);
-        let errors = app.repo_search.errors.clone();
-        for error in &errors {
-            ui.label(
-                RichText::new(tr_fmt!("Search failed: {}", error))
-                    .small()
-                    .color(p.danger),
-            );
-        }
-        if !app.repo_search.loading.is_empty() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(
-                    RichText::new(tr("Searching connected forges..."))
-                        .small()
-                        .color(p.muted),
-                );
-            });
-            ui.add_space(6.0);
-        }
-        let loaded = app.combined_repos_shared();
-        let remote: Vec<Repo> = app
-            .repo_search
-            .results
-            .iter()
-            .filter(|repo| !loaded.iter().any(|local| local.html_url == repo.html_url))
-            .cloned()
-            .collect();
-        if remote.is_empty() {
-            if app.repo_search.loading.is_empty() {
-                card(ui, p, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "No additional public repositories found on connected forges.",
-                        )
-                        .color(p.muted),
-                    );
-                });
-            }
-        } else {
-            card(ui, p, |ui| {
-                for (idx, repo) in remote.iter().enumerate() {
-                    if idx > 0 {
-                        ui.separator();
-                    }
-                    repo_row(app, ui, p, repo);
-                }
-            });
-        }
     }
 }
 

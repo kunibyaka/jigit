@@ -253,7 +253,6 @@ pub struct JigitApp {
     pub created_items: Vec<compose::CreatedItem>,
     pub repo_filter: Option<ForgeKind>,
     pub repo_sort: repos::RepoSort,
-    pub repo_search: repos::RepoSearchState,
     pub new_repo: repos::NewRepoState,
     pub notification_filter: notifications::NotificationFilter,
     pub notification_grouped: bool,
@@ -362,7 +361,6 @@ impl JigitApp {
             created_items: Vec::new(),
             repo_filter,
             repo_sort,
-            repo_search: repos::RepoSearchState::default(),
             new_repo: repos::NewRepoState::default(),
             notification_filter,
             notification_grouped,
@@ -1021,10 +1019,6 @@ impl JigitApp {
                         delta.y += 420.0;
                         handled = true;
                     }
-                    egui::Key::F => {
-                        delta.y -= 620.0;
-                        handled = true;
-                    }
                     egui::Key::B => {
                         delta.y += 620.0;
                         handled = true;
@@ -1110,6 +1104,13 @@ impl JigitApp {
             })
         {
             self.show_shortcuts = true;
+            return;
+        }
+        if !typing
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Slash))
+        {
+            self.search_open = true;
+            self.focus_search = true;
             return;
         }
         let bindings = self.config.keybindings.clone();
@@ -2059,13 +2060,6 @@ impl JigitApp {
                     result,
                 } => {
                     self.apply_owner_profile(account_id, username, result);
-                }
-                Event::RepositoriesSearched {
-                    account_id,
-                    query,
-                    result,
-                } => {
-                    self.apply_repo_search(account_id, query, result);
                 }
                 Event::RepoOverviewLoaded {
                     key,
@@ -3025,7 +3019,7 @@ impl JigitApp {
                                         tr("Search (Ctrl+F)"),
                                     )
                                     .on_hover_text(tr(
-                                        "Search repositories and notifications (Ctrl+F)",
+                                        "Search repositories, issues, pull requests, code and users (Ctrl+F or /)",
                                     ));
                                     if search_button.clicked() {
                                         if self.search_open && self.search.trim().is_empty() {
@@ -3046,10 +3040,10 @@ impl JigitApp {
                                                     .clip_text(true),
                                             )
                                             .accessible_name(
-                                                "Search repositories and notifications",
+                                                "Search repositories, issues, pull requests, code and users",
                                             )
                                             .on_hover_text(
-                                                "Search repositories and notifications (Ctrl+F)",
+                                                "Search repositories, issues, pull requests, code and users (Ctrl+F or /)",
                                             );
                                         if self.focus_search {
                                             search.request_focus();
@@ -3068,25 +3062,28 @@ impl JigitApp {
                                             && ui
                                                 .input(|input| input.key_pressed(egui::Key::Enter));
                                         if search.changed() {
-                                            if self.repo_search.query != self.search.trim() {
-                                                self.repo_search.reset();
-                                            }
                                             let query = self.search.trim().to_owned();
-                                            if !self.try_open_repo_url(&query)
+                                            if self.view == View::Search {
+                                                if self.global_search.query != query {
+                                                    self.global_search.searched = false;
+                                                    self.global_search.hits.clear();
+                                                    self.global_search.errors.clear();
+                                                    self.global_search.query.clear();
+                                                }
+                                            } else if !self.try_open_repo_url(&query)
                                                 && !self.search.is_empty()
                                                 && self.view != View::Notifications
                                             {
                                                 self.set_view(View::Repositories);
                                             }
                                         }
-                                        if submitted && self.repo_search.loading.is_empty() {
-                                            if self.search.trim().is_empty() {
-                                            } else if crate::ui::repos::parse_repo_url(
-                                                self.search.trim(),
-                                            )
-                                            .is_some()
+                                        if submitted {
+                                            let query = self.search.trim().to_owned();
+                                            if query.is_empty() {
+                                            } else if crate::ui::repos::parse_repo_url(&query)
+                                                .is_some()
                                             {
-                                                self.start_repo_search();
+                                                self.try_open_repo_url(&query);
                                             } else {
                                                 self.start_global_search();
                                                 self.set_view(View::Search);

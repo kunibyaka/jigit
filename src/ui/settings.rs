@@ -803,7 +803,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.label(
             RichText::new(
-                "j / k — scroll down / up, h / l — scroll left / right, gg — top, G — bottom, Ctrl+D / Ctrl+U — half page, Ctrl+F / Ctrl+B — page.",
+                "j / k — scroll down / up, h / l — scroll left / right, gg — top, G — bottom, Ctrl+D / Ctrl+U — half page, Ctrl+B — page, / or Ctrl+F — search.",
             )
             .small()
             .color(p.muted),

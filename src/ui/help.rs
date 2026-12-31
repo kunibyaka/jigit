@@ -105,7 +105,7 @@ pub fn show(app: &mut JigitApp, ctx: &egui::Context) {
             if app.config.vim_mode {
                 ui.label(
                     RichText::new(tr(
-                        "Vim mode: j/k scroll, h/l horizontal, gg/G top/bottom, Ctrl+D/U half page",
+                        "Vim mode: j/k scroll, h/l horizontal, gg/G top/bottom, Ctrl+D/U half page, Ctrl+B page, / or Ctrl+F search",
                     ))
                     .small()
                     .color(p.muted),

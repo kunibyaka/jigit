@@ -88,6 +88,15 @@ impl JigitApp {
             self.open_owner_profile(&hit.account_id, &hit.title);
             return;
         }
+        if hit.kind == "repo" {
+            let full_name = if !hit.repo_full_name.is_empty() {
+                hit.repo_full_name.as_str()
+            } else {
+                hit.title.as_str()
+            };
+            self.open_repository(&hit.account_id, full_name);
+            return;
+        }
         let full_name = if !hit.repo_full_name.is_empty() {
             Some(hit.repo_full_name.clone())
         } else {
@@ -137,67 +146,60 @@ fn repo_full_name_from_hit(url: &str) -> Option<String> {
     }
 }
 
+fn kind_rank(kind: &str) -> u8 {
+    match kind {
+        "repo" => 0,
+        "issue" => 1,
+        "pull" => 2,
+        "code" => 3,
+        "user" => 4,
+        _ => 5,
+    }
+}
+
 pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
-    ui.label(RichText::new(tr("Global search")).heading().color(p.text));
-    ui.add_space(6.0);
     let history = app.config.ui.search_history.clone();
     ui.horizontal(|ui| {
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut app.search)
-                .hint_text(tr("Search issues, pull requests, code and users..."))
-                .desired_width(420.0),
-        );
-        let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if (icons::labeled_button(
-            ui,
-            p,
-            icons::Icon::Search,
-            tr("Search"),
-            tr("Search all connected forges"),
-        )
-        .clicked()
-            || enter)
-            && !app.global_search.loading
-        {
-            app.start_global_search();
-        }
-        if !history.is_empty() {
-            icons::menu_button(ui, p, icons::Icon::History, tr("Recent searches"), |ui| {
-                for entry in &history {
-                    if icons::menu_item(ui, p, icons::Icon::Search, entry) {
-                        app.search = entry.clone();
-                        app.start_global_search();
+        ui.label(RichText::new(tr("Global search")).heading().color(p.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !history.is_empty() {
+                icons::menu_button(ui, p, icons::Icon::History, tr("Recent searches"), |ui| {
+                    for entry in &history {
+                        if icons::menu_item(ui, p, icons::Icon::Search, entry) {
+                            app.search = entry.clone();
+                            app.search_open = true;
+                            app.start_global_search();
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if icons::menu_item(ui, p, icons::Icon::Trash, tr("Clear history")) {
+                        app.config.ui.search_history.clear();
+                        app.persist_ui_prefs();
                         ui.close();
                     }
-                }
-                ui.separator();
-                if icons::menu_item(ui, p, icons::Icon::Trash, tr("Clear history")) {
-                    app.config.ui.search_history.clear();
-                    app.persist_ui_prefs();
-                    ui.close();
-                }
-            });
-        }
-        icons::icon_button(
-            ui,
-            p,
-            icons::Icon::Info,
-            tr("Qualifiers: is:pr, is:issue, author:name, repo:owner/name (or just owner/name)"),
-        );
-        if icons::icon_button(
-            ui,
-            p,
-            icons::Icon::Repository,
-            tr("Search repositories on connected forges instead"),
-        )
-        .clicked()
-        {
-            app.set_view(View::Repositories);
-        }
-        if app.global_search.loading {
-            ui.spinner();
-        }
+                });
+            }
+            icons::icon_button(
+                ui,
+                p,
+                icons::Icon::Info,
+                tr("Qualifiers: is:pr, is:issue, author:name, repo:owner/name (or just owner/name)"),
+            );
+            if icons::icon_button(ui, p, icons::Icon::Repository, tr("Open repositories page"))
+                .clicked()
+            {
+                app.set_view(View::Repositories);
+            }
+        });
     });
+    if !app.global_search.query.is_empty() {
+        ui.label(
+            RichText::new(tr_fmt!("Results for \"{}\"", app.global_search.query))
+                .small()
+                .color(p.muted),
+        );
+    }
     let parsed = crate::search_query::parse(app.search.trim());
     let mut active_filters: Vec<String> = Vec::new();
     if parsed.is_pull {
@@ -242,11 +244,21 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(4.0);
     }
 
+    if app.global_search.loading && app.global_search.hits.is_empty() {
+        card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(tr("Searching connected forges...")).color(p.muted));
+            });
+        });
+        return;
+    }
+
     if !app.global_search.searched {
         card(ui, p, |ui| {
             ui.label(
                 RichText::new(tr(
-                    "Type a query and press Enter to search all connected accounts.",
+                    "Type a query in the top search field and press Enter to search all connected accounts.",
                 ))
                 .color(p.muted),
             );
@@ -273,8 +285,10 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         if !app.global_search.loading {
             card(ui, p, |ui| {
                 ui.label(
-                    RichText::new(tr("No issues, pull requests, code or users matched."))
-                        .color(p.muted),
+                    RichText::new(tr(
+                        "No repositories, issues, pull requests, code or users matched.",
+                    ))
+                    .color(p.muted),
                 );
             });
         }
@@ -282,7 +296,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     let mut hits = app.global_search.hits.clone();
-    hits.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.title.cmp(&b.title)));
+    hits.sort_by(|a, b| {
+        kind_rank(&a.kind).cmp(&kind_rank(&b.kind)).then_with(|| {
+            a.title
+                .to_ascii_lowercase()
+                .cmp(&b.title.to_ascii_lowercase())
+        })
+    });
     let mut last_kind = String::new();
     for hit in &hits {
         if hit.kind != last_kind {
@@ -291,6 +311,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
             last_kind = hit.kind.clone();
             let label = match hit.kind.as_str() {
+                "repo" => tr("Repositories"),
                 "issue" => tr("Issues"),
                 "pull" => tr("Pull requests"),
                 "user" => tr("Users"),
@@ -304,6 +325,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let kind = match hit.kind.as_str() {
+                    "repo" => tr("repo"),
                     "issue" => tr("issue"),
                     "pull" => tr("pull"),
                     "user" => tr("user"),

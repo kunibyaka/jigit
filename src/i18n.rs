@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Results for \"{}\"" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Результаты по запросу \"{}\"" $(, $args)*)
+        } else {
+            format!("Results for \"{}\"" $(, $args)*)
+        }
+    };
     ("Showing issues and pull requests in {}. Add keywords to search inside." $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Показаны issues и pull requests из {}. Добавьте слова, чтобы искать внутри." $(, $args)*)
@@ -2878,6 +2885,23 @@ fn russian(text: &str) -> Option<&'static str> {
         "Showing issues and pull requests in {}. Add keywords to search inside." => {
             "Показаны issues и pull requests из {}. Добавьте слова, чтобы искать внутри."
         }
+        "Search repositories, issues, pull requests, code and users (Ctrl+F or /)" => {
+            "Поиск репозиториев, issues, pull requests, кода и пользователей (Ctrl+F или /)"
+        }
+        "Search repositories, issues, pull requests, code and users" => {
+            "Поиск репозиториев, issues, pull requests, кода и пользователей"
+        }
+        "Open repositories page" => "Открыть страницу репозиториев",
+        "Type a query in the top search field and press Enter to search all connected accounts." => {
+            "Введите запрос в верхней строке поиска и нажмите Enter, чтобы искать по всем подключённым аккаунтам."
+        }
+        "No repositories, issues, pull requests, code or users matched." => {
+            "Ничего не найдено среди репозиториев, issues, pull requests, кода и пользователей."
+        }
+        "Vim mode: j/k scroll, h/l horizontal, gg/G top/bottom, Ctrl+D/U half page, Ctrl+B page, / or Ctrl+F search" => {
+            "Vim mode: j/k — прокрутка, h/l — по горизонтали, gg/G — начало/конец, Ctrl+D/U — полстраницы, Ctrl+B — страница, / или Ctrl+F — поиск"
+        }
+        "Results for \"{}\"" => "Результаты по запросу \"{}\"",
         _ => return None,
     })
 }

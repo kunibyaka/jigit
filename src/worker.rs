@@ -217,10 +217,6 @@ pub enum Command {
         account: Account,
         username: String,
     },
-    SearchRepositories {
-        account: Account,
-        query: String,
-    },
     LoadRepoOverview {
         account: Account,
         repo: String,
@@ -756,11 +752,6 @@ pub enum Event {
         username: String,
         result: Result<OwnerProfile, String>,
     },
-    RepositoriesSearched {
-        account_id: String,
-        query: String,
-        result: Result<Vec<Repo>, String>,
-    },
     RepoOverviewLoaded {
         key: String,
         branch: String,
@@ -1149,6 +1140,39 @@ impl Worker {
 /// Stable cache key for per-repository issue/PR lists.
 pub fn repo_items_key(account_id: &str, repo: &str) -> String {
     format!("{account_id}:{repo}")
+}
+
+fn repo_search_hit(repo: Repo) -> GlobalSearchHit {
+    let mut details = Vec::new();
+    if let Some(description) = repo
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|description| !description.is_empty())
+    {
+        details.push(description.to_owned());
+    }
+    if let Some(language) = repo.language.as_deref().filter(|lang| !lang.is_empty()) {
+        details.push(language.to_owned());
+    }
+    details.push(format!("{} stars", repo.stars));
+    if repo.forks > 0 {
+        details.push(format!("{} forks", repo.forks));
+    }
+    GlobalSearchHit {
+        account_id: repo.account_id.clone(),
+        kind: "repo".into(),
+        title: repo.full_name.clone(),
+        subtitle: details.join(" · "),
+        html_url: repo.html_url.clone(),
+        author: repo
+            .full_name
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        repo_full_name: repo.full_name,
+    }
 }
 
 /// Stable cache key for the comments of one issue or pull request.
@@ -1999,21 +2023,6 @@ async fn handle_command(
             .await;
             Event::UserLoaded {
                 key,
-                result: result.map_err(|e| e.to_string()),
-            }
-        }
-        Command::SearchRepositories { account, query } => {
-            let result = async {
-                let token = token_for(tokens, &account.id).await?;
-                let adapter = registry.adapter_for(&account.forge)?;
-                adapter
-                    .search_repositories(http, &account, &token, &query, 30)
-                    .await
-            }
-            .await;
-            Event::RepositoriesSearched {
-                account_id: account.id,
-                query,
                 result: result.map_err(|e| e.to_string()),
             }
         }
@@ -3034,6 +3043,7 @@ async fn handle_command(
                 !parsed.is_pull && !parsed.is_issue && parsed.repo.is_none() && !text.is_empty();
             let search_code =
                 !parsed.is_pull && !parsed.is_issue && !text.is_empty() && parsed.author.is_none();
+            let search_repos = search_code && parsed.repo.is_none();
             let mut hits = Vec::new();
             let mut errors = Vec::new();
             for account in accounts {
@@ -3063,7 +3073,7 @@ async fn handle_command(
                 } else {
                     parsed.author.clone().unwrap_or_default()
                 };
-                let (issues, users, code) = tokio::join!(
+                let (issues, repos, users, code) = tokio::join!(
                     async {
                         if let Some(repo) = &parsed.repo {
                             adapter
@@ -3075,6 +3085,15 @@ async fn handle_command(
                             adapter
                                 .search_issues(http, &account, &token, &issue_query, 20)
                                 .await
+                        }
+                    },
+                    async {
+                        if search_repos {
+                            adapter
+                                .search_repositories(http, &account, &token, &text, 10)
+                                .await
+                        } else {
+                            Ok(Vec::new())
                         }
                     },
                     async {
@@ -3096,6 +3115,10 @@ async fn handle_command(
                 );
                 match issues {
                     Ok(mut found) => hits.append(&mut found),
+                    Err(err) => errors.push(format!("{}: {err}", account.label())),
+                }
+                match repos {
+                    Ok(found) => hits.extend(found.into_iter().map(repo_search_hit)),
                     Err(err) => errors.push(format!("{}: {err}", account.label())),
                 }
                 match users {
