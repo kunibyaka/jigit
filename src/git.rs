@@ -96,6 +96,54 @@ pub async fn probe(path: &str) -> Result<LocalRepoInfo, GitError> {
     })
 }
 
+/// Pull the current branch with a fast-forward-only merge.
+pub async fn pull(path: &str) -> Result<String, GitError> {
+    probe(path).await?;
+    let output = run_git(path, &["pull", "--ff-only"]).await?;
+    if output.is_empty() {
+        Ok("Already up to date.".to_owned())
+    } else {
+        Ok(output.lines().next().unwrap_or("Pulled").to_owned())
+    }
+}
+
+/// Check out an existing local branch.
+pub async fn checkout(path: &str, branch: &str) -> Result<String, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::new("branch name is empty"));
+    }
+    probe(path).await?;
+    run_git(path, &["checkout", branch]).await?;
+    Ok(format!("Checked out {branch}."))
+}
+
+/// Stage all changes in the working tree and create a commit.
+pub async fn commit(path: &str, message: &str) -> Result<String, GitError> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(GitError::new("commit message is empty"));
+    }
+    probe(path).await?;
+    let status = run_git(path, &["status", "--porcelain"]).await?;
+    if status.trim().is_empty() {
+        return Err(GitError::new("nothing to commit"));
+    }
+    run_git(path, &["add", "-A"]).await?;
+    let output = run_git(path, &["commit", "-m", message]).await?;
+    Ok(output
+        .lines()
+        .next()
+        .unwrap_or("Committed changes.")
+        .to_owned())
+}
+
+/// Push the current branch to `remote`.
+pub async fn push(path: &str, remote: &str) -> Result<String, GitError> {
+    let branch = push_branch(path, remote, None).await?;
+    Ok(format!("Pushed {branch} to {}.", remote.trim()))
+}
+
 /// Push the checked-out branch of a local repository to `remote`.
 ///
 /// When `expected_head` is non-empty it must match the checked-out branch, so

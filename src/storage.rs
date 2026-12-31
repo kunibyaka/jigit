@@ -191,6 +191,9 @@ pub struct UiPrefs {
     pub notification_grouped: bool,
     #[serde(default)]
     pub saved_searches: Vec<String>,
+    /// Last local repository path used by the Local working copy panel.
+    #[serde(default)]
+    pub local_git_path: String,
 }
 
 impl Default for UiPrefs {
@@ -206,6 +209,7 @@ impl Default for UiPrefs {
             tracked_repos: Vec::new(),
             notification_grouped: default_notification_grouped(),
             saved_searches: Vec::new(),
+            local_git_path: String::new(),
         }
     }
 }

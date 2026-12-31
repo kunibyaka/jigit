@@ -341,6 +341,24 @@ pub enum Command {
     SaveDownloads {
         json: String,
     },
+    LocalGitInspect {
+        path: String,
+    },
+    LocalGitPull {
+        path: String,
+    },
+    LocalGitCheckout {
+        path: String,
+        branch: String,
+    },
+    LocalGitCommit {
+        path: String,
+        message: String,
+    },
+    LocalGitPush {
+        path: String,
+        remote: String,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -604,6 +622,10 @@ pub enum Event {
     Noop,
     DownloadsLoaded {
         items: Vec<crate::storage::PersistedDownload>,
+    },
+    LocalGitDone {
+        result: Result<String, String>,
+        info: Option<crate::git::LocalRepoInfo>,
     },
     RepoFileRawLoaded {
         key: String,
@@ -2139,6 +2161,76 @@ async fn handle_command(
             })
             .await;
             Event::Noop
+        }
+        Command::LocalGitInspect { path } => {
+            let result = crate::git::probe(&path).await;
+            match result {
+                Ok(info) => Event::LocalGitDone {
+                    result: Ok(format!(
+                        "On branch {} · {} uncommitted change(s) · remotes: {}",
+                        info.branch,
+                        info.changed_files,
+                        if info.remotes.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            info.remotes.join(", ")
+                        }
+                    )),
+                    info: Some(info),
+                },
+                Err(err) => Event::LocalGitDone {
+                    result: Err(err.to_string()),
+                    info: None,
+                },
+            }
+        }
+        Command::LocalGitPull { path } => {
+            let result = crate::git::pull(&path).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitCheckout { path, branch } => {
+            let result = crate::git::checkout(&path, &branch).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitCommit { path, message } => {
+            let result = crate::git::commit(&path, &message).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
+        }
+        Command::LocalGitPush { path, remote } => {
+            let result = crate::git::push(&path, &remote).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
+            }
         }
         Command::LoadPullChecks {
             account,

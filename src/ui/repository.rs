@@ -5022,6 +5022,7 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             ui.label(RichText::new(tr("No README found on this branch.")).color(p.muted));
         });
     }
+    super::local_git::show(app, ui, p);
 }
 
 fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {

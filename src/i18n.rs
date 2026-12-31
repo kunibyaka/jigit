@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("On branch {} · {} changed file(s) · remotes: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ветка {} · изменённых файлов: {} · remotes: {}" $(, $args)*)
+        } else {
+            format!("On branch {} · {} changed file(s) · remotes: {}" $(, $args)*)
+        }
+    };
     ("React with {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Реакция {}" $(, $args)*)
@@ -1962,6 +1969,23 @@ fn russian(text: &str) -> Option<&'static str> {
         "Demo: unsubscribed locally." => "Демо: подписка отключена локально.",
         "Demo: reply added locally." => "Демо: ответ добавлен локально.",
         "Demo: comment updated locally." => "Демо: комментарий обновлён локально.",
+        "Local working copy" => "Локальная рабочая копия",
+        "inspect, pull, checkout, commit and push with git" => {
+            "просмотр, pull, checkout, commit и push через git"
+        }
+        "Path" => "Путь",
+        "Inspect" => "Проверить",
+        "Pull" => "Pull",
+        "Push" => "Push",
+        "Checkout" => "Переключить",
+        "Commit message" => "Сообщение коммита",
+        "Describe your change..." => "Опишите изменение...",
+        "Stage all changes and commit" => "Индексировать все изменения и закоммитить",
+        "Enter a local repository path first." => "Сначала введите путь к локальному репозиторию.",
+        "git pull --ff-only" => "git pull --ff-only",
+        "On branch {} · {} changed file(s) · remotes: {}" => {
+            "Ветка {} · изменённых файлов: {} · remotes: {}"
+        }
         _ => return None,
     })
 }

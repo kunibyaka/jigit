@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod downloads;
 pub mod highlight;
 pub mod items;
+pub mod local_git;
 pub mod markdown;
 pub mod notifications;
 pub mod owner;
@@ -198,6 +199,7 @@ pub struct JigitApp {
     pub owner: owner::OwnerState,
     pub palette: palette::PaletteState,
     pub item_selection: std::collections::HashSet<String>,
+    pub local_git: local_git::LocalGitState,
     last_window_title: String,
     pub updates_sort: updates::UpdateSort,
     pub account_errors: HashMap<String, String>,
@@ -235,6 +237,7 @@ impl JigitApp {
             let ctx = cc.egui_ctx.clone();
             crate::tray::TrayHandle::start(move || ctx.request_repaint())
         };
+        let config_local_git_path = config.ui.local_git_path.clone();
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
         let repo_sort = repos::RepoSort::from_key(&config.ui.repo_sort);
@@ -288,6 +291,7 @@ impl JigitApp {
             owner: owner::OwnerState::default(),
             palette: palette::PaletteState::default(),
             item_selection: std::collections::HashSet::new(),
+            local_git: local_git::LocalGitState::new(config_local_git_path),
             last_window_title: String::new(),
             updates_sort: updates::UpdateSort::default(),
             account_errors: HashMap::new(),
@@ -724,6 +728,7 @@ impl JigitApp {
         self.config.ui.notification_forge =
             self.notification_forge.as_ref().map(ForgeKind::to_string);
         self.config.ui.search = self.search.clone();
+        self.config.ui.local_git_path = self.local_git.path.clone();
         self.save_config();
     }
 
@@ -1795,6 +1800,9 @@ impl JigitApp {
                 Event::Noop => {}
                 Event::DownloadsLoaded { items } => {
                     self.apply_downloads_loaded(items);
+                }
+                Event::LocalGitDone { result, info } => {
+                    self.apply_local_git_done(result, info);
                 }
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
