@@ -104,9 +104,10 @@ cargo run --release
 
 ## UI map
 
-- `src/ui/mod.rs` — shell, compact icon sidebar with account switcher popup,
-  icon top bar (`+` create menu, refresh, search), onboarding, view routing,
-  account switching, global shortcuts, Vim mode, navigation history.
+- `src/ui/mod.rs` — shell, icon-only sidebar by default (`UiPrefs.sidebar_expanded`
+  toggles labels, account switcher popup, bottom settings gear), icon top bar
+  (`+` create menu, refresh, search), onboarding, view routing, account
+  switching, global shortcuts, Vim mode, navigation history.
 - `src/ui/icons.rs` — internal line-icon set painted with egui primitives
   (no emoji/icon-font dependency) plus icon buttons, toggle buttons, icon+label
   buttons and popup menu rows with tooltips and accessibility labels.
@@ -197,9 +198,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   `page`/`limit` pagination; retries with capped backoff for 429/5xx and rate
   limits, never for plain auth failures. GitHub and Codeberg share one
   conditional-GET cache (6 MiB / 256 entries), cleared after writes.
-- **Progressive loading:** repository Code page loads only what it needs;
-  Issues/Pull requests fetch 30-item pages in the background and append as
-  they arrive; Commits fetch 50-item pages with **Load more commits** and load
+- **Progressive loading:** repository Code page loads its directory listing,
+  README and latest commit first; per-entry last commits are fetched afterwards
+  through `ForgeAdapter::repo_entry_commits` (`LoadRepoEntryCommits` ->
+  `RepoEntryCommitsLoaded`) and merged into `RepoBrowserState.overview`, so
+  large directories render without waiting for dozens of per-file commit
+  requests. File names open files/directories (no separate Open/View row
+  buttons); the language bar spans full width directly above the latest-commit
+  row, whose author opens the profile. Issues/Pull requests fetch 30-item pages
+  in the background and append as they arrive; Commits fetch 50-item pages with **Load more commits** and load
   compact additions/deletions stats per commit. Releases are loaded lazily only
   when the Releases tab is opened.
 - **Dashboard & themes:** five themes (`Fjord Light`, `Fjord Dark`, `Midnight`,
