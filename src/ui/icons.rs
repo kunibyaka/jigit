@@ -488,6 +488,53 @@ pub fn labeled_button(
     response
 }
 
+/// Tab-style button with icon and label, highlighted when selected.
+pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: bool) -> Response {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text);
+    let width = 32.0 + galley.size().x + 12.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let hovered = response.hovered();
+    let fill = if selected {
+        p.brand
+    } else if hovered {
+        p.brand_soft
+    } else {
+        p.panel
+    };
+    let fg = if selected {
+        p.on_brand
+    } else if hovered {
+        p.brand_strong
+    } else {
+        p.text
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        fill,
+        Stroke::new(1.0, if selected { p.brand } else { p.border }),
+        StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 17.0, rect.center().y),
+        Vec2::splat(15.0),
+    );
+    paint(ui.painter(), icon_rect, icon, fg);
+    ui.painter().text(
+        egui::pos2(rect.left() + 31.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
+}
+
 /// Menu row with an icon and label. Returns true when clicked.
 pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
     let width = ui.available_width().max(170.0);

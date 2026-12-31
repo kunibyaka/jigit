@@ -1,6 +1,7 @@
 //! Settings page: appearance and theme selection.
 
 use super::JigitApp;
+use super::icons;
 use super::widgets::{badge, card, section_title, status_line};
 use crate::i18n::{self, Language, tr};
 use crate::shortcuts::{self, ShortcutAction};
@@ -8,10 +9,19 @@ use crate::theme::{Palette, ThemeMode, primary_button, subtle_button};
 use crate::tr_fmt;
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    Appearance,
+    Behaviour,
+    Shortcuts,
+}
+
 #[derive(Default)]
 pub struct SettingsState {
     pub capturing: Option<ShortcutAction>,
     pub error: Option<String>,
+    pub tab: SettingsTab,
 }
 
 impl JigitApp {
@@ -31,184 +41,207 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     ui.label(
         RichText::new(tr("Appearance and interface preferences for this device.")).color(p.muted),
     );
-    ui.add_space(16.0);
-
-    section_title(ui, p, tr("Theme"), Some("pick a color theme for Jigit"));
-    ui.add_space(8.0);
-
-    let gap = 14.0;
-    let card_width = ((ui.available_width() - gap) / 2.0).clamp(260.0, 440.0);
-    let mut selected_theme = app.config.theme;
-    egui::Grid::new("settings_theme_grid")
-        .num_columns(2)
-        .spacing([gap, gap])
-        .show(ui, |ui| {
-            for (index, theme) in ThemeMode::ALL.iter().enumerate() {
-                if theme_card(ui, p, card_width, *theme, app.config.theme == *theme) {
-                    selected_theme = *theme;
-                }
-                if index % 2 == 1 {
-                    ui.end_row();
-                }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        for (tab, icon, label) in [
+            (SettingsTab::Appearance, icons::Icon::Star, tr("Appearance")),
+            (
+                SettingsTab::Behaviour,
+                icons::Icon::Settings,
+                tr("Behaviour"),
+            ),
+            (
+                SettingsTab::Shortcuts,
+                icons::Icon::Keyboard,
+                tr("Shortcuts"),
+            ),
+        ] {
+            if icons::tab_button(ui, p, icon, label, app.settings.tab == tab).clicked() {
+                app.settings.tab = tab;
             }
-        });
-    if selected_theme != app.config.theme {
-        app.set_theme(selected_theme);
-    }
+        }
+    });
+    ui.add_space(14.0);
 
-    ui.add_space(18.0);
-    section_title(
-        ui,
-        p,
-        "Current palette",
-        Some(&tr_fmt!(
-            "{} · saved automatically",
-            app.config.theme.label()
-        )),
-    );
-    ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        let preview = Palette::for_mode(app.config.theme);
-        ui.horizontal(|ui| {
-            theme_swatch(ui, &preview, 76.0, 52.0);
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(app.config.theme.label())
-                        .size(16.0)
-                        .strong()
-                        .color(p.text),
-                );
-                ui.label(
-                    RichText::new(app.config.theme.description())
-                        .small()
-                        .color(p.muted),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    badge(ui, p, tr("open"), p.success_soft, p.success);
-                    badge(ui, p, tr("merged"), p.brand_soft, p.brand_strong);
-                    badge(ui, p, tr("closed"), p.danger_soft, p.danger);
-                    badge(ui, p, tr("warning"), p.gold_soft, p.warning);
+    if app.settings.tab == SettingsTab::Appearance {
+        section_title(ui, p, tr("Theme"), Some("pick a color theme for Jigit"));
+        ui.add_space(8.0);
+
+        let gap = 14.0;
+        let card_width = ((ui.available_width() - gap) / 2.0).clamp(260.0, 440.0);
+        let mut selected_theme = app.config.theme;
+        egui::Grid::new("settings_theme_grid")
+            .num_columns(2)
+            .spacing([gap, gap])
+            .show(ui, |ui| {
+                for (index, theme) in ThemeMode::ALL.iter().enumerate() {
+                    if theme_card(ui, p, card_width, *theme, app.config.theme == *theme) {
+                        selected_theme = *theme;
+                    }
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        if selected_theme != app.config.theme {
+            app.set_theme(selected_theme);
+        }
+
+        ui.add_space(18.0);
+        section_title(
+            ui,
+            p,
+            "Current palette",
+            Some(&tr_fmt!(
+                "{} · saved automatically",
+                app.config.theme.label()
+            )),
+        );
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            let preview = Palette::for_mode(app.config.theme);
+            ui.horizontal(|ui| {
+                theme_swatch(ui, &preview, 76.0, 52.0);
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(app.config.theme.label())
+                            .size(16.0)
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.label(
+                        RichText::new(app.config.theme.description())
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        badge(ui, p, tr("open"), p.success_soft, p.success);
+                        badge(ui, p, tr("merged"), p.brand_soft, p.brand_strong);
+                        badge(ui, p, tr("closed"), p.danger_soft, p.danger);
+                        badge(ui, p, tr("warning"), p.gold_soft, p.warning);
+                    });
                 });
             });
-        });
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.label(
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(
             RichText::new(
                 "Clickable repository, issue and file names highlight with an accent pill and underline on hover.",
             )
             .small()
             .color(p.muted),
         );
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let _ = ui.add(primary_button(p, tr("Primary action")));
-            let _ = ui.add(subtle_button(p, tr("Secondary")));
-            ui.label(RichText::new(tr("Muted hint text")).small().color(p.muted));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let _ = ui.add(primary_button(p, tr("Primary action")));
+                let _ = ui.add(subtle_button(p, tr("Secondary")));
+                ui.label(RichText::new(tr("Muted hint text")).small().color(p.muted));
+            });
         });
-    });
-    ui.add_space(18.0);
+        ui.add_space(18.0);
+    }
 
-    section_title(
-        ui,
-        p,
-        "Refresh, cache and notifications",
-        Some("background sync and memory limits"),
-    );
-    ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        let mut changed = false;
-        let mut limits_changed = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Auto-refresh interval")).color(p.text));
-            let mut secs = app.config.auto_refresh_secs;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut secs)
-                        .range(30..=3600)
-                        .suffix(" s"),
-                )
-                .on_hover_text(tr("How often connected accounts refresh in the background"))
-                .changed()
-            {
-                app.config.auto_refresh_secs = secs.clamp(30, 3600);
-                changed = true;
-            }
-            ui.label(
-                RichText::new(tr("minimum 30 seconds"))
-                    .small()
-                    .color(p.muted),
-            );
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("HTTP cache pages")).color(p.text));
-            let mut entries = app.config.cache_max_entries;
-            if ui
-                .add(egui::DragValue::new(&mut entries).range(0..=4096))
-                .on_hover_text(tr("Maximum cached API responses; 0 disables the cache"))
-                .changed()
-            {
-                app.config.cache_max_entries = entries.min(4096);
-                changed = true;
-                limits_changed = true;
-            }
-            ui.label(RichText::new(tr("·")).small().color(p.muted));
-            ui.label(RichText::new(tr("Cache size (MiB)")).color(p.text));
-            let mut megabytes = app.config.cache_max_mb;
-            if ui
-                .add(egui::DragValue::new(&mut megabytes).range(0..=128))
-                .on_hover_text(tr("Maximum memory used by cached API response bodies"))
-                .changed()
-            {
-                app.config.cache_max_mb = megabytes.min(128);
-                changed = true;
-                limits_changed = true;
-            }
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Image cache entries")).color(p.text));
-            let mut image_entries = app.config.image_cache_entries;
-            if ui
-                .add(egui::DragValue::new(&mut image_entries).range(8..=256))
-                .on_hover_text(tr(
-                    "Decoded avatar and Markdown image textures kept in memory",
-                ))
-                .changed()
-            {
-                app.config.image_cache_entries = image_entries.clamp(8, 256);
-                changed = true;
-                limits_changed = true;
-            }
-            ui.label(RichText::new(tr("·")).small().color(p.muted));
-            ui.label(RichText::new(tr("Image cache size (MiB)")).color(p.text));
-            let mut image_mb = app.config.image_cache_mb;
-            if ui
-                .add(egui::DragValue::new(&mut image_mb).range(1..=64))
-                .on_hover_text(tr("Maximum texture memory for cached images"))
-                .changed()
-            {
-                app.config.image_cache_mb = image_mb.clamp(1, 64);
-                changed = true;
-                limits_changed = true;
-            }
-            ui.label(
-                RichText::new(tr("visible images are never evicted mid-frame"))
-                    .small()
-                    .color(p.muted),
-            );
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let label = ui.label(RichText::new(tr("Proxy URL")).color(p.text));
-            let mut proxy = app.config.proxy.clone();
-            if ui
+    if app.settings.tab == SettingsTab::Behaviour {
+        section_title(
+            ui,
+            p,
+            "Refresh, cache and notifications",
+            Some("background sync and memory limits"),
+        );
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut changed = false;
+            let mut limits_changed = false;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Auto-refresh interval")).color(p.text));
+                let mut secs = app.config.auto_refresh_secs;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut secs)
+                            .range(30..=3600)
+                            .suffix(" s"),
+                    )
+                    .on_hover_text(tr("How often connected accounts refresh in the background"))
+                    .changed()
+                {
+                    app.config.auto_refresh_secs = secs.clamp(30, 3600);
+                    changed = true;
+                }
+                ui.label(
+                    RichText::new(tr("minimum 30 seconds"))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("HTTP cache pages")).color(p.text));
+                let mut entries = app.config.cache_max_entries;
+                if ui
+                    .add(egui::DragValue::new(&mut entries).range(0..=4096))
+                    .on_hover_text(tr("Maximum cached API responses; 0 disables the cache"))
+                    .changed()
+                {
+                    app.config.cache_max_entries = entries.min(4096);
+                    changed = true;
+                    limits_changed = true;
+                }
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
+                ui.label(RichText::new(tr("Cache size (MiB)")).color(p.text));
+                let mut megabytes = app.config.cache_max_mb;
+                if ui
+                    .add(egui::DragValue::new(&mut megabytes).range(0..=128))
+                    .on_hover_text(tr("Maximum memory used by cached API response bodies"))
+                    .changed()
+                {
+                    app.config.cache_max_mb = megabytes.min(128);
+                    changed = true;
+                    limits_changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Image cache entries")).color(p.text));
+                let mut image_entries = app.config.image_cache_entries;
+                if ui
+                    .add(egui::DragValue::new(&mut image_entries).range(8..=256))
+                    .on_hover_text(tr(
+                        "Decoded avatar and Markdown image textures kept in memory",
+                    ))
+                    .changed()
+                {
+                    app.config.image_cache_entries = image_entries.clamp(8, 256);
+                    changed = true;
+                    limits_changed = true;
+                }
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
+                ui.label(RichText::new(tr("Image cache size (MiB)")).color(p.text));
+                let mut image_mb = app.config.image_cache_mb;
+                if ui
+                    .add(egui::DragValue::new(&mut image_mb).range(1..=64))
+                    .on_hover_text(tr("Maximum texture memory for cached images"))
+                    .changed()
+                {
+                    app.config.image_cache_mb = image_mb.clamp(1, 64);
+                    changed = true;
+                    limits_changed = true;
+                }
+                ui.label(
+                    RichText::new(tr("visible images are never evicted mid-frame"))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let label = ui.label(RichText::new(tr("Proxy URL")).color(p.text));
+                let mut proxy = app.config.proxy.clone();
+                if ui
                 .add(
                     egui::TextEdit::singleline(&mut proxy)
                         .hint_text(tr("http://127.0.0.1:7890"))
@@ -223,14 +256,14 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 app.config.proxy = proxy.trim().to_owned();
                 changed = true;
             }
-            ui.label(
-                RichText::new(tr("applies after restart"))
-                    .small()
-                    .color(p.muted),
-            );
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tr("applies after restart"))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Interface scale")).color(p.text));
             let mut zoom = app.config.ui_zoom;
             if ui
@@ -260,9 +293,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 changed = true;
             }
         });
-        ui.add_space(4.0);
-        let mut scroll_acceleration = app.config.scroll_acceleration;
-        if ui
+            ui.add_space(4.0);
+            let mut scroll_acceleration = app.config.scroll_acceleration;
+            if ui
             .checkbox(
                 &mut scroll_acceleration,
                 RichText::new(tr("Accelerated scrolling")).color(p.text),
@@ -275,301 +308,308 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             app.config.scroll_acceleration = scroll_acceleration;
             changed = true;
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Parallel downloads")).color(p.text));
-            let mut parallel = app.config.max_parallel_downloads;
-            if ui
-                .add(egui::DragValue::new(&mut parallel).range(1..=8))
-                .on_hover_text(tr("How many release assets download at the same time"))
-                .changed()
-            {
-                app.config.max_parallel_downloads = parallel.clamp(1, 8);
-                changed = true;
-                app.pump_download_queue();
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Parallel downloads")).color(p.text));
+                let mut parallel = app.config.max_parallel_downloads;
+                if ui
+                    .add(egui::DragValue::new(&mut parallel).range(1..=8))
+                    .on_hover_text(tr("How many release assets download at the same time"))
+                    .changed()
+                {
+                    app.config.max_parallel_downloads = parallel.clamp(1, 8);
+                    changed = true;
+                    app.pump_download_queue();
+                }
+                ui.label(RichText::new(tr("·")).small().color(p.muted));
+                ui.label(
+                    RichText::new(tr("Download speed limit (KiB/s, 0 = unlimited)")).color(p.text),
+                );
+                let mut speed_limit = app.config.download_speed_limit_kb;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut speed_limit)
+                            .range(0..=102400)
+                            .suffix(" KiB/s"),
+                    )
+                    .on_hover_text(tr("Per-download speed cap; 0 means unlimited"))
+                    .changed()
+                {
+                    app.config.download_speed_limit_kb = speed_limit.min(102400);
+                    changed = true;
+                }
+            });
+            if app.tray.is_active() {
+                let mut close_to_tray = app.config.close_to_tray;
+                if ui
+                    .checkbox(
+                        &mut close_to_tray,
+                        RichText::new(tr("Close window to tray")).color(p.text),
+                    )
+                    .on_hover_text(tr(
+                        "Keep Jigit running in the system tray when the window is closed",
+                    ))
+                    .changed()
+                {
+                    app.config.close_to_tray = close_to_tray;
+                    changed = true;
+                }
+                ui.add_space(4.0);
             }
-            ui.label(RichText::new(tr("·")).small().color(p.muted));
-            ui.label(
-                RichText::new(tr("Download speed limit (KiB/s, 0 = unlimited)")).color(p.text),
-            );
-            let mut speed_limit = app.config.download_speed_limit_kb;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut speed_limit)
-                        .range(0..=102400)
-                        .suffix(" KiB/s"),
-                )
-                .on_hover_text(tr("Per-download speed cap; 0 means unlimited"))
-                .changed()
-            {
-                app.config.download_speed_limit_kb = speed_limit.min(102400);
-                changed = true;
-            }
-        });
-        if app.tray.is_active() {
-            let mut close_to_tray = app.config.close_to_tray;
+            let mut side_by_side = app.config.ui.side_by_side_diff;
             if ui
                 .checkbox(
-                    &mut close_to_tray,
-                    RichText::new(tr("Close window to tray")).color(p.text),
+                    &mut side_by_side,
+                    RichText::new(tr("Side-by-side diffs")).color(p.text),
                 )
-                .on_hover_text(tr(
-                    "Keep Jigit running in the system tray when the window is closed",
-                ))
+                .on_hover_text(tr("Show commit and pull request diffs in two columns"))
                 .changed()
             {
-                app.config.close_to_tray = close_to_tray;
+                app.config.ui.side_by_side_diff = side_by_side;
                 changed = true;
             }
             ui.add_space(4.0);
-        }
-        let mut side_by_side = app.config.ui.side_by_side_diff;
-        if ui
-            .checkbox(
-                &mut side_by_side,
-                RichText::new(tr("Side-by-side diffs")).color(p.text),
-            )
-            .on_hover_text(tr("Show commit and pull request diffs in two columns"))
-            .changed()
-        {
-            app.config.ui.side_by_side_diff = side_by_side;
-            changed = true;
-        }
-        ui.add_space(4.0);
-        let mut follow_system = app.config.follow_system_theme;
-        if ui
-            .checkbox(
-                &mut follow_system,
-                RichText::new(tr("Follow system light/dark theme")).color(p.text),
-            )
-            .on_hover_text(tr(
-                "Use the operating system appearance instead of the selected theme",
-            ))
-            .changed()
-        {
-            app.config.follow_system_theme = follow_system;
-            changed = true;
-        }
-        ui.add_space(4.0);
-        let mut desktop = app.config.desktop_notifications;
-        if ui
-            .checkbox(
-                &mut desktop,
-                RichText::new(tr("Desktop notifications for new unread items")).color(p.text),
-            )
-            .on_hover_text(tr(
-                "Uses notify-send when a background refresh finds new notifications",
-            ))
-            .changed()
-        {
-            app.config.desktop_notifications = desktop;
-            changed = true;
-        }
-        if limits_changed {
-            app.apply_cache_limits();
-        }
-        if changed {
-            app.save_config();
-        }
-        ui.label(
+            let mut follow_system = app.config.follow_system_theme;
+            if ui
+                .checkbox(
+                    &mut follow_system,
+                    RichText::new(tr("Follow system light/dark theme")).color(p.text),
+                )
+                .on_hover_text(tr(
+                    "Use the operating system appearance instead of the selected theme",
+                ))
+                .changed()
+            {
+                app.config.follow_system_theme = follow_system;
+                changed = true;
+            }
+            ui.add_space(4.0);
+            let mut desktop = app.config.desktop_notifications;
+            if ui
+                .checkbox(
+                    &mut desktop,
+                    RichText::new(tr("Desktop notifications for new unread items")).color(p.text),
+                )
+                .on_hover_text(tr(
+                    "Uses notify-send when a background refresh finds new notifications",
+                ))
+                .changed()
+            {
+                app.config.desktop_notifications = desktop;
+                changed = true;
+            }
+            if limits_changed {
+                app.apply_cache_limits();
+            }
+            if changed {
+                app.save_config();
+            }
+            ui.label(
             RichText::new(
                 "Workspace snapshots are cached on disk so repositories and notifications appear instantly on the next launch, then refresh in the background.",
             )
             .small()
             .color(p.muted),
         );
-    });
-    ui.add_space(18.0);
+        });
+        ui.add_space(18.0);
 
-    section_title(ui, p, tr("Language"), Some("interface language"));
-    ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Interface language")).color(p.text));
-            for language in Language::ALL {
-                let selected = app.config.language == language;
-                if ui
-                    .add(
-                        subtle_button(
-                            p,
-                            RichText::new(language.label()).color(if selected {
-                                p.on_brand
+        section_title(ui, p, tr("Language"), Some("interface language"));
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Interface language")).color(p.text));
+                for language in Language::ALL {
+                    let selected = app.config.language == language;
+                    if ui
+                        .add(
+                            subtle_button(
+                                p,
+                                RichText::new(language.label()).color(if selected {
+                                    p.on_brand
+                                } else {
+                                    p.text
+                                }),
+                            )
+                            .fill(if selected {
+                                p.brand
                             } else {
-                                p.text
+                                p.panel
                             }),
                         )
-                        .fill(if selected { p.brand } else { p.panel }),
-                    )
-                    .clicked()
-                    && !selected
-                {
-                    app.config.language = language;
-                    i18n::set_language(language);
-                    app.highlight_cache.clear();
-                    app.save_config();
+                        .clicked()
+                        && !selected
+                    {
+                        app.config.language = language;
+                        i18n::set_language(language);
+                        app.highlight_cache.clear();
+                        app.save_config();
+                    }
                 }
-            }
+            });
         });
-    });
-    ui.add_space(18.0);
+        ui.add_space(18.0);
 
-    section_title(
-        ui,
-        p,
-        "Navigation",
-        Some("optional keyboard-driven scrolling"),
-    );
-    ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        let mut vim_mode = app.config.vim_mode;
-        if ui
-            .checkbox(
-                &mut vim_mode,
-                RichText::new(tr("Enable Vim mode")).color(p.text),
-            )
-            .on_hover_text(tr("Vim-style scrolling keys when no text field is focused"))
-            .changed()
-        {
-            app.config.vim_mode = vim_mode;
-            app.save_config();
-        }
-        ui.label(
+        section_title(
+            ui,
+            p,
+            "Navigation",
+            Some("optional keyboard-driven scrolling"),
+        );
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut vim_mode = app.config.vim_mode;
+            if ui
+                .checkbox(
+                    &mut vim_mode,
+                    RichText::new(tr("Enable Vim mode")).color(p.text),
+                )
+                .on_hover_text(tr("Vim-style scrolling keys when no text field is focused"))
+                .changed()
+            {
+                app.config.vim_mode = vim_mode;
+                app.save_config();
+            }
+            ui.label(
             RichText::new(
                 "j / k — scroll down / up, h / l — scroll left / right, gg — top, G — bottom, Ctrl+D / Ctrl+U — half page, Ctrl+F / Ctrl+B — page.",
             )
             .small()
             .color(p.muted),
         );
-    });
-    ui.add_space(18.0);
-
-    if let Some(action) = app.settings.capturing
-        && let Some(chord) = shortcuts::capture_chord(ui.ctx())
-    {
-        let binding = chord.format();
-        if let Some(other) = app.config.keybindings.conflict(action, &binding) {
-            app.settings.error = Some(tr_fmt!(
-                "{} is already assigned to {}.",
-                binding,
-                tr(other.label())
-            ));
-        } else {
-            app.config.keybindings.set(action, binding.clone());
-            app.settings.capturing = None;
-            app.settings.error = None;
-            app.save_config();
-            app.set_status(tr_fmt!("{} is now {}.", tr(action.label()), binding), false);
-        }
-    }
-
-    section_title(
-        ui,
-        p,
-        "Keyboard shortcuts",
-        Some("click Change, then press the new combination"),
-    );
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if ui
-            .add(subtle_button(p, tr("Reset all to defaults")))
-            .clicked()
-        {
-            app.config.keybindings.reset_all();
-            app.settings.capturing = None;
-            app.settings.error = None;
-            app.save_config();
-            app.set_status(tr("Keyboard shortcuts reset to defaults."), false);
-        }
-        ui.label(
-            RichText::new(tr("Esc can be bound too; use Cancel to stop recording."))
-                .small()
-                .color(p.muted),
-        );
-    });
-    if let Some(action) = app.settings.capturing {
-        ui.add_space(8.0);
-        let mut cancel = false;
-        card(ui, p, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(tr_fmt!(
-                        "Press a key combination for \"{}\"…",
-                        tr(action.label())
-                    ))
-                    .strong()
-                    .color(p.brand_strong),
-                );
-                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
-                    cancel = true;
-                }
-            });
         });
-        if cancel {
-            app.settings.capturing = None;
-            app.settings.error = None;
+        ui.add_space(18.0);
+    }
+
+    if app.settings.tab == SettingsTab::Shortcuts {
+        if let Some(action) = app.settings.capturing
+            && let Some(chord) = shortcuts::capture_chord(ui.ctx())
+        {
+            let binding = chord.format();
+            if let Some(other) = app.config.keybindings.conflict(action, &binding) {
+                app.settings.error = Some(tr_fmt!(
+                    "{} is already assigned to {}.",
+                    binding,
+                    tr(other.label())
+                ));
+            } else {
+                app.config.keybindings.set(action, binding.clone());
+                app.settings.capturing = None;
+                app.settings.error = None;
+                app.save_config();
+                app.set_status(tr_fmt!("{} is now {}.", tr(action.label()), binding), false);
+            }
         }
-    }
-    if let Some(error) = app.settings.error.clone() {
-        ui.add_space(6.0);
-        status_line(ui, p, &error, true);
-    }
-    ui.add_space(8.0);
-    card(ui, p, |ui| {
-        ui.set_min_width(ui.available_width());
-        egui::Grid::new("shortcut_grid")
-            .num_columns(3)
-            .spacing([16.0, 10.0])
-            .show(ui, |ui| {
-                for action in ShortcutAction::ALL {
-                    let capturing = app.settings.capturing == Some(action);
-                    ui.label(RichText::new(tr(action.label())).small().color(p.text));
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(170.0, 22.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(170.0);
-                            if capturing {
-                                ui.label(
-                                    RichText::new(tr("Press keys…"))
-                                        .monospace()
-                                        .small()
-                                        .color(p.brand_strong),
-                                );
-                            } else {
-                                ui.label(
-                                    RichText::new(app.config.keybindings.binding(action))
-                                        .monospace()
-                                        .small()
-                                        .color(p.brand_strong),
-                                );
-                            }
-                        },
+
+        section_title(
+            ui,
+            p,
+            "Keyboard shortcuts",
+            Some("click Change, then press the new combination"),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add(subtle_button(p, tr("Reset all to defaults")))
+                .clicked()
+            {
+                app.config.keybindings.reset_all();
+                app.settings.capturing = None;
+                app.settings.error = None;
+                app.save_config();
+                app.set_status(tr("Keyboard shortcuts reset to defaults."), false);
+            }
+            ui.label(
+                RichText::new(tr("Esc can be bound too; use Cancel to stop recording."))
+                    .small()
+                    .color(p.muted),
+            );
+        });
+        if let Some(action) = app.settings.capturing {
+            ui.add_space(8.0);
+            let mut cancel = false;
+            card(ui, p, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tr_fmt!(
+                            "Press a key combination for \"{}\"…",
+                            tr(action.label())
+                        ))
+                        .strong()
+                        .color(p.brand_strong),
                     );
-                    ui.horizontal(|ui| {
-                        if capturing {
-                            if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
-                                app.settings.capturing = None;
+                    if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            if cancel {
+                app.settings.capturing = None;
+                app.settings.error = None;
+            }
+        }
+        if let Some(error) = app.settings.error.clone() {
+            ui.add_space(6.0);
+            status_line(ui, p, &error, true);
+        }
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            egui::Grid::new("shortcut_grid")
+                .num_columns(3)
+                .spacing([16.0, 10.0])
+                .show(ui, |ui| {
+                    for action in ShortcutAction::ALL {
+                        let capturing = app.settings.capturing == Some(action);
+                        ui.label(RichText::new(tr(action.label())).small().color(p.text));
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(170.0, 22.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(170.0);
+                                if capturing {
+                                    ui.label(
+                                        RichText::new(tr("Press keys…"))
+                                            .monospace()
+                                            .small()
+                                            .color(p.brand_strong),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new(app.config.keybindings.binding(action))
+                                            .monospace()
+                                            .small()
+                                            .color(p.brand_strong),
+                                    );
+                                }
+                            },
+                        );
+                        ui.horizontal(|ui| {
+                            if capturing {
+                                if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                                    app.settings.capturing = None;
+                                    app.settings.error = None;
+                                }
+                            } else if ui.add(subtle_button(p, tr("Change"))).clicked() {
+                                app.settings.capturing = Some(action);
                                 app.settings.error = None;
                             }
-                        } else if ui.add(subtle_button(p, tr("Change"))).clicked() {
-                            app.settings.capturing = Some(action);
-                            app.settings.error = None;
-                        }
-                        if !app.config.keybindings.is_default(action)
-                            && ui.add(subtle_button(p, tr("Reset"))).clicked()
-                        {
-                            app.config.keybindings.reset_action(action);
-                            app.settings.capturing = None;
-                            app.settings.error = None;
-                            app.save_config();
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-    });
+                            if !app.config.keybindings.is_default(action)
+                                && ui.add(subtle_button(p, tr("Reset"))).clicked()
+                            {
+                                app.config.keybindings.reset_action(action);
+                                app.settings.capturing = None;
+                                app.settings.error = None;
+                                app.save_config();
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        });
+    }
 }
 
 fn theme_card(
