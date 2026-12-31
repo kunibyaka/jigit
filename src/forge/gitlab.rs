@@ -13,9 +13,9 @@ use crate::intern::{intern, intern_opt_string};
 use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, Issue,
     ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, Notification,
-    OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile,
-    RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent,
-    ReviewThread, ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
+    OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
+    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
+    ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -941,6 +941,130 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(ItemPage { items, has_more })
     }
 
+    async fn reply_review_thread(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!("{base}/merge_requests/{number}/discussions/{thread_id}/notes");
+        send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&json!({ "body": body }))
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn edit_review_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        self.mark_mr(account, repo_full_name, number);
+        let base = self.project_url(account, repo_full_name)?;
+        let url = format!("{base}/merge_requests/{number}/notes/{comment_id}");
+        send_mutation_with_retry(|| {
+            self.request(http, Method::PUT, url.clone(), token)
+                .json(&json!({ "body": body }))
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    fn supports_reactions(&self) -> bool {
+        true
+    }
+
+    async fn issue_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let url = format!("{base}/{kind}/{number}/award_emoji?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GlAward> = response.json().await?;
+        let collected: Vec<(String, bool)> = raw
+            .into_iter()
+            .map(|award| {
+                (
+                    award.content().to_owned(),
+                    award.user.username.eq_ignore_ascii_case(&account.username),
+                )
+            })
+            .collect();
+        Ok(aggregate_reactions(collected.into_iter(), REACTION_ORDER))
+    }
+
+    async fn toggle_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let emoji = gitlab_emoji_name(content).unwrap_or(content);
+        if active {
+            let url = format!("{base}/{kind}/{number}/award_emoji?per_page=100");
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+            let raw: Vec<GlAward> = response.json().await?;
+            if let Some(mine) = raw.into_iter().find(|award| {
+                award.name == emoji && award.user.username.eq_ignore_ascii_case(&account.username)
+            }) {
+                let delete_url = format!("{base}/{kind}/{number}/award_emoji/{}", mine.id);
+                send_mutation_with_retry(|| {
+                    self.request(http, Method::DELETE, delete_url.clone(), token)
+                })
+                .await?;
+            }
+        } else {
+            let mut url = reqwest::Url::parse(&format!("{base}/{kind}/{number}/award_emoji"))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid award URL: {err}")))?;
+            url.query_pairs_mut().append_pair("name", emoji);
+            let url = url.to_string();
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn pull_request_review_threads(
         &self,
         http: &Client,
@@ -971,6 +1095,7 @@ impl ForgeAdapter for GitlabAdapter {
                     .iter()
                     .filter(|note| !note.system.unwrap_or(false))
                     .map(|note| ReviewThreadComment {
+                        id: note.id.to_string(),
                         author: note.author.username.clone(),
                         avatar_url: note.author.avatar_url.clone(),
                         body: note.body.clone(),
@@ -2099,6 +2224,74 @@ fn merge_release(release: GlRelease, project_base: &str, account: &Account) -> R
         source_tar: Some(format!(
             "{project_base}/repository/archive.tar.gz?sha={tag}"
         )),
+    }
+}
+
+const REACTION_ORDER: &[&str] = &[
+    "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
+];
+
+fn gitlab_emoji_name(content: &str) -> Option<&'static str> {
+    Some(match content {
+        "+1" => "thumbsup",
+        "-1" => "thumbsdown",
+        "laugh" => "laughing",
+        "hooray" => "tada",
+        "confused" => "confused",
+        "heart" => "heart",
+        "rocket" => "rocket",
+        "eyes" => "eyes",
+        _ => return None,
+    })
+}
+
+fn aggregate_reactions(
+    reactions: impl Iterator<Item = (String, bool)>,
+    order: &[&str],
+) -> Vec<Reaction> {
+    let mut counts: std::collections::BTreeMap<String, (u64, bool)> =
+        std::collections::BTreeMap::new();
+    for (content, mine) in reactions {
+        let entry = counts.entry(content).or_insert((0, false));
+        entry.0 += 1;
+        entry.1 |= mine;
+    }
+    let mut result = Vec::new();
+    for content in order {
+        if let Some((count, reacted)) = counts.remove(*content) {
+            result.push(Reaction {
+                content: (*content).to_owned(),
+                count,
+                reacted,
+            });
+        }
+    }
+    for (content, (count, reacted)) in counts {
+        result.push(Reaction {
+            content,
+            count,
+            reacted,
+        });
+    }
+    result
+}
+
+#[derive(Debug, Deserialize)]
+struct GlAward {
+    id: u64,
+    name: String,
+    user: GlUser,
+}
+
+impl GlAward {
+    fn content(&self) -> &str {
+        match self.name.as_str() {
+            "thumbsup" => "+1",
+            "thumbsdown" => "-1",
+            "laughing" => "laugh",
+            "tada" => "hooray",
+            other => other,
+        }
     }
 }
 

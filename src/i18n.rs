@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("React with {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Реакция {}" $(, $args)*)
+        } else {
+            format!("React with {}" $(, $args)*)
+        }
+    };
     ("{} notifications hidden by the current search." $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Скрыто текущим поиском: {} уведомлений." $(, $args)*)
@@ -1933,6 +1940,28 @@ fn russian(text: &str) -> Option<&'static str> {
         "Speed up during fast repeated wheel notches and touchpad flicks, like macOS/Firefox" => {
             "Ускоряет прокрутку при быстрых повторных щелчках колеса и резких свайпах тачпада, как в macOS/Firefox"
         }
+        "Edit comment" => "Редактировать комментарий",
+        "Save comment" => "Сохранить комментарий",
+        "Write a reply..." => "Напишите ответ...",
+        "Send reply" => "Отправить ответ",
+        "Reply" => "Ответить",
+        "Reply to this review thread" => "Ответить в ветке ревью",
+        "Comment text" => "Текст комментария",
+        "Write a reply first." => "Сначала напишите ответ.",
+        "Comment text cannot be empty." => "Текст комментария не может быть пустым.",
+        "Subscribed" => "Вы подписаны",
+        "Subscribe" => "Подписаться",
+        "Toggle notifications for this conversation" => {
+            "Включить или выключить уведомления по этому обсуждению"
+        }
+        "Subscribed to this conversation." => "Подписка на обсуждение включена.",
+        "Unsubscribed from this conversation." => "Подписка на обсуждение отключена.",
+        "Reply posted." => "Ответ отправлен.",
+        "Comment updated." => "Комментарий обновлён.",
+        "Demo: subscribed locally." => "Демо: подписка включена локально.",
+        "Demo: unsubscribed locally." => "Демо: подписка отключена локально.",
+        "Demo: reply added locally." => "Демо: ответ добавлен локально.",
+        "Demo: comment updated locally." => "Демо: комментарий обновлён локально.",
         _ => return None,
     })
 }

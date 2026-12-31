@@ -229,12 +229,22 @@ pub struct CheckStatus {
 /// One comment inside a pull request review thread.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewThreadComment {
+    #[serde(default)]
+    pub id: String,
     pub author: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
     pub body: String,
     #[serde(default)]
     pub created_at: Option<DateTime<Utc>>,
+}
+
+/// Aggregated reaction on an issue or pull request.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reaction {
+    pub content: String,
+    pub count: u64,
+    pub reacted: bool,
 }
 
 /// A positional review discussion (inline comment thread) on a pull request.

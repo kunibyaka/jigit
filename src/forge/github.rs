@@ -9,10 +9,10 @@ use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
     Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
     Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
-    Notification, OwnerProfile, PullRequest, ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry,
-    RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput,
-    ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent, UserOverview,
-    UserProfile,
+    Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo, RepoCommit,
+    RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
+    ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent,
+    UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -1222,6 +1222,200 @@ impl ForgeAdapter for GithubAdapter {
         Ok(())
     }
 
+    async fn reply_review_thread(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let query = r#"mutation($threadId:ID!,$body:String!){
+  addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){
+    comment{ id }
+  }
+}"#;
+        let raw = self
+            .graphql(
+                http,
+                account,
+                token,
+                query,
+                json!({ "threadId": thread_id, "body": body }),
+            )
+            .await?;
+        if raw
+            .pointer("/data/addPullRequestReviewThreadReply/comment/id")
+            .is_none()
+        {
+            return Err(ForgeError::Unsupported(
+                "GitHub did not confirm the review reply".into(),
+            ));
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn edit_review_comment(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let query = r#"mutation($commentId:ID!,$body:String!){
+  updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$commentId, body:$body}){
+    comment{ id }
+  }
+}"#;
+        let raw = self
+            .graphql(
+                http,
+                account,
+                token,
+                query,
+                json!({ "commentId": comment_id, "body": body }),
+            )
+            .await?;
+        if raw
+            .pointer("/data/updatePullRequestReviewComment/comment/id")
+            .is_none()
+        {
+            return Err(ForgeError::Unsupported(
+                "GitHub did not confirm the review comment edit".into(),
+            ));
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    fn supports_reactions(&self) -> bool {
+        true
+    }
+
+    async fn issue_reactions(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/issues/{number}/reactions?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<GhReaction> = response.json().await?;
+        Ok(aggregate_reactions(
+            raw.into_iter().map(|reaction| {
+                (
+                    reaction.content,
+                    reaction
+                        .user
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username)),
+                )
+            }),
+            &[],
+        ))
+    }
+
+    async fn toggle_reaction(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        content: &str,
+        active: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let list_url = format!("{repo_url}/issues/{number}/reactions?per_page=100");
+        if active {
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, list_url.clone(), token))
+                    .await?;
+            let raw: Vec<GhReaction> = response.json().await?;
+            let mine = raw.into_iter().find(|reaction| {
+                reaction.content == content
+                    && reaction
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user.login.eq_ignore_ascii_case(&account.username))
+            });
+            if let Some(reaction) = mine {
+                let url = format!("{repo_url}/reactions/{}", reaction.id);
+                send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                    .await?;
+            }
+        } else {
+            let url = format!("{repo_url}/issues/{number}/reactions");
+            let payload = json!({ "content": content });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Option<bool>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/issues/{number}/subscription");
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(response) => {
+                let raw: serde_json::Value = response.json().await.unwrap_or_default();
+                Ok(Some(
+                    raw.get("subscribed")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false),
+                ))
+            }
+            Err(ForgeError::Api { status: 404, .. }) => Ok(Some(false)),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        subscribed: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!("{repo_url}/issues/{number}/subscription");
+        if subscribed {
+            let payload = json!({ "subscribed": true, "ignored": false });
+            send_mutation_with_retry(|| {
+                self.request(http, Method::PUT, url.clone(), token)
+                    .json(&payload)
+            })
+            .await?;
+        } else {
+            send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn pull_request_review_threads(
         &self,
         http: &Client,
@@ -1244,6 +1438,7 @@ impl ForgeAdapter for GithubAdapter {
           originalLine
           comments(first:50){
             nodes{
+              id
               author{login avatarUrl}
               body
               createdAt
@@ -1279,6 +1474,11 @@ impl ForgeAdapter for GithubAdapter {
                         items
                             .iter()
                             .map(|comment| ReviewThreadComment {
+                                id: comment
+                                    .get("id")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default()
+                                    .to_owned(),
                                 author: comment
                                     .pointer("/author/login")
                                     .and_then(|value| value.as_str())
@@ -2105,6 +2305,37 @@ pub fn notification_html_url(
     repo_html_url.to_owned()
 }
 
+fn aggregate_reactions(
+    reactions: impl Iterator<Item = (String, bool)>,
+    order: &[&str],
+) -> Vec<Reaction> {
+    let mut counts: std::collections::BTreeMap<String, (u64, bool)> =
+        std::collections::BTreeMap::new();
+    for (content, mine) in reactions {
+        let entry = counts.entry(content).or_insert((0, false));
+        entry.0 += 1;
+        entry.1 |= mine;
+    }
+    let mut result: Vec<Reaction> = order
+        .iter()
+        .filter_map(|content| {
+            counts.remove(*content).map(|(count, reacted)| Reaction {
+                content: (*content).to_owned(),
+                count,
+                reacted,
+            })
+        })
+        .collect();
+    for (content, (count, reacted)) in counts {
+        result.push(Reaction {
+            content,
+            count,
+            reacted,
+        });
+    }
+    result
+}
+
 fn merge_commit(raw: GhCommitEntry) -> RepoCommit {
     RepoCommit {
         sha: raw.sha,
@@ -2602,6 +2833,15 @@ struct GhReadme {
     encoding: Option<String>,
     #[serde(default)]
     html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReaction {
+    #[serde(default)]
+    id: u64,
+    content: String,
+    #[serde(default)]
+    user: Option<GhUserShort>,
 }
 
 #[derive(Debug, Deserialize)]

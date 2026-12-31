@@ -9,9 +9,9 @@ use crate::demo;
 use crate::i18n::tr;
 use crate::model::{
     COMMITS_PER_PAGE, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
-    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, RepoCommit,
-    RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent,
-    ReviewThread, ReviewThreadComment, TimelineEvent,
+    ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, Reaction,
+    RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
+    ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
 };
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
@@ -289,6 +289,16 @@ pub struct RepositoryState {
     pub review_threads_loading: Vec<String>,
     pub review_threads_errors: HashMap<String, String>,
     pub review_thread_busy: bool,
+    pub thread_reply_form: Option<(String, String)>,
+    pub thread_comment_edit: Option<(String, String)>,
+    pub thread_action_busy: bool,
+    pub reactions: HashMap<String, Vec<Reaction>>,
+    pub reactions_loading: Vec<String>,
+    pub reactions_unavailable: std::collections::HashSet<String>,
+    pub reactions_errors: HashMap<String, String>,
+    pub reaction_busy: bool,
+    pub subscription: HashMap<String, Option<bool>>,
+    pub subscription_loading: Vec<String>,
     pub inline_review_form: Option<InlineReviewForm>,
     pub repo_flags: HashMap<String, RepoFlags>,
     pub repo_flags_loading: Vec<String>,
@@ -372,6 +382,16 @@ impl RepositoryState {
         self.review_threads_loading.clear();
         self.review_threads_errors.clear();
         self.review_thread_busy = false;
+        self.thread_reply_form = None;
+        self.thread_comment_edit = None;
+        self.thread_action_busy = false;
+        self.reactions.clear();
+        self.reactions_loading.clear();
+        self.reactions_unavailable.clear();
+        self.reactions_errors.clear();
+        self.reaction_busy = false;
+        self.subscription.clear();
+        self.subscription_loading.clear();
         self.inline_review_form = None;
         self.repo_flags.clear();
         self.repo_flags_loading.clear();
@@ -465,6 +485,8 @@ impl RepositoryState {
         self.merge_open = false;
         self.pull_detail_tab = PullDetailTab::Overview;
         self.inline_review_form = None;
+        self.thread_reply_form = None;
+        self.thread_comment_edit = None;
         self.reset_review_composer();
     }
 
@@ -1166,6 +1188,324 @@ impl JigitApp {
         }
     }
 
+    fn ensure_issue_meta(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        let demo = self.is_demo(&account.id);
+        let reactions_loaded = self.repository_view.reactions.contains_key(&key)
+            || self.repository_view.reactions_loading.contains(&key)
+            || self.repository_view.reactions_unavailable.contains(&key)
+            || self.repository_view.reactions_errors.contains_key(&key);
+        if !reactions_loaded {
+            if demo {
+                self.repository_view.reactions.insert(
+                    key.clone(),
+                    vec![
+                        Reaction {
+                            content: "+1".into(),
+                            count: 2,
+                            reacted: false,
+                        },
+                        Reaction {
+                            content: "heart".into(),
+                            count: 1,
+                            reacted: false,
+                        },
+                    ],
+                );
+            } else {
+                let supported = self
+                    .registry
+                    .get(&account.forge)
+                    .is_some_and(|adapter| adapter.supports_reactions());
+                if supported {
+                    self.repository_view.reactions_loading.push(key.clone());
+                    self.worker.send(Command::LoadReactions {
+                        account: account.clone(),
+                        repo: repo.to_owned(),
+                        number,
+                    });
+                } else {
+                    self.repository_view
+                        .reactions_unavailable
+                        .insert(key.clone());
+                }
+            }
+        }
+        if !self.repository_view.subscription.contains_key(&key)
+            && !self.repository_view.subscription_loading.contains(&key)
+        {
+            if demo {
+                self.repository_view.subscription.insert(key, Some(false));
+            } else {
+                self.repository_view.subscription_loading.push(key);
+                self.worker.send(Command::LoadSubscription {
+                    account,
+                    repo: repo.to_owned(),
+                    number,
+                });
+            }
+        }
+    }
+
+    pub fn apply_reactions_loaded(&mut self, key: String, result: Result<Vec<Reaction>, String>) {
+        self.repository_view
+            .reactions_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(reactions) => {
+                self.repository_view.reactions_errors.remove(&key);
+                self.repository_view.reactions.insert(key, reactions);
+            }
+            Err(err) => {
+                self.repository_view.reactions_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn apply_reaction_toggled(&mut self, key: String, result: Result<(), String>) {
+        self.repository_view.reaction_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.reactions.remove(&key);
+                self.repository_view.reactions_errors.remove(&key);
+                self.repository_view
+                    .reactions_loading
+                    .retain(|id| id != &key);
+            }
+            Err(err) => self.set_status(format!("Could not update reaction: {err}"), true),
+        }
+    }
+
+    pub fn apply_subscription_loaded(&mut self, key: String, result: Result<Option<bool>, String>) {
+        self.repository_view
+            .subscription_loading
+            .retain(|id| id != &key);
+        let value = result.unwrap_or(None);
+        self.repository_view.subscription.insert(key, value);
+    }
+
+    pub fn apply_subscription_updated(
+        &mut self,
+        key: String,
+        subscribed: bool,
+        result: Result<(), String>,
+    ) {
+        self.repository_view.reaction_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view
+                    .subscription
+                    .insert(key, Some(subscribed));
+                self.set_status(
+                    if subscribed {
+                        "Subscribed to this conversation."
+                    } else {
+                        "Unsubscribed from this conversation."
+                    },
+                    false,
+                );
+            }
+            Err(err) => self.set_status(format!("Could not update subscription: {err}"), true),
+        }
+    }
+
+    pub fn toggle_reaction(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        content: &str,
+        active: bool,
+    ) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(reactions) = self.repository_view.reactions.get_mut(&key)
+                && let Some(reaction) = reactions.iter_mut().find(|r| r.content == content)
+            {
+                reaction.reacted = active;
+                reaction.count = if active {
+                    reaction.count.saturating_add(1)
+                } else {
+                    reaction.count.saturating_sub(1)
+                };
+            }
+            return;
+        }
+        self.repository_view.reaction_busy = true;
+        self.worker.send(Command::ToggleReaction {
+            account,
+            repo: repo.to_owned(),
+            number,
+            content: content.to_owned(),
+            active,
+        });
+    }
+
+    pub fn toggle_subscription(
+        &mut self,
+        account_id: &str,
+        repo: &str,
+        number: u64,
+        subscribed: bool,
+    ) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view
+                .subscription
+                .insert(key, Some(subscribed));
+            self.set_status(
+                if subscribed {
+                    "Demo: subscribed locally."
+                } else {
+                    "Demo: unsubscribed locally."
+                },
+                false,
+            );
+            return;
+        }
+        self.repository_view.reaction_busy = true;
+        self.worker.send(Command::SetSubscription {
+            account,
+            repo: repo.to_owned(),
+            number,
+            subscribed,
+        });
+    }
+
+    pub fn submit_thread_reply(&mut self, account_id: &str, repo: &str, number: u64) {
+        let Some((thread_id, form_body)) = self.repository_view.thread_reply_form.clone() else {
+            return;
+        };
+        let body = form_body.trim().to_owned();
+        if body.is_empty() {
+            self.set_status(tr("Write a reply first."), true);
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(threads) = self.repository_view.review_threads.get_mut(&key)
+                && let Some(thread) = threads.iter_mut().find(|thread| thread.id == thread_id)
+            {
+                thread.comments.push(ReviewThreadComment {
+                    id: format!(
+                        "demo-comment:{}",
+                        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                    ),
+                    author: account.username.clone(),
+                    avatar_url: None,
+                    body,
+                    created_at: Some(Utc::now()),
+                });
+            }
+            self.repository_view.thread_reply_form = None;
+            self.set_status("Demo: reply added locally.", false);
+            return;
+        }
+        self.repository_view.thread_action_busy = true;
+        self.worker.send(Command::ReplyReviewThread {
+            account,
+            repo: repo.to_owned(),
+            number,
+            thread_id,
+            body,
+        });
+    }
+
+    pub fn submit_thread_comment_edit(&mut self, account_id: &str, repo: &str, number: u64) {
+        let Some((comment_id, form_body)) = self.repository_view.thread_comment_edit.clone() else {
+            return;
+        };
+        let body = form_body.trim().to_owned();
+        if body.is_empty() {
+            self.set_status(tr("Comment text cannot be empty."), true);
+            return;
+        }
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(threads) = self.repository_view.review_threads.get_mut(&key) {
+                for thread in threads.iter_mut() {
+                    for comment in thread.comments.iter_mut() {
+                        if comment.id == comment_id {
+                            comment.body = body.clone();
+                        }
+                    }
+                }
+            }
+            self.repository_view.thread_comment_edit = None;
+            self.set_status("Demo: comment updated locally.", false);
+            return;
+        }
+        self.repository_view.thread_action_busy = true;
+        self.worker.send(Command::EditReviewComment {
+            account,
+            repo: repo.to_owned(),
+            number,
+            comment_id,
+            body,
+        });
+    }
+
+    pub fn apply_thread_reply(&mut self, key: String, result: Result<(), String>) {
+        self.repository_view.thread_action_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.thread_reply_form = None;
+                self.repository_view.review_threads.remove(&key);
+                self.repository_view.review_threads_errors.remove(&key);
+                self.set_status("Reply posted.", false);
+            }
+            Err(err) => self.set_status(format!("Could not reply: {err}"), true),
+        }
+    }
+
+    pub fn apply_thread_comment_edit(&mut self, key: String, result: Result<(), String>) {
+        self.repository_view.thread_action_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.thread_comment_edit = None;
+                self.repository_view.review_threads.remove(&key);
+                self.repository_view.review_threads_errors.remove(&key);
+                self.set_status("Comment updated.", false);
+            }
+            Err(err) => self.set_status(format!("Could not edit comment: {err}"), true),
+        }
+    }
+
     fn ensure_review_threads(&mut self, account_id: &str, repo: &str, number: u64) {
         let key = comments_key(account_id, repo, number);
         if self.repository_view.review_threads.contains_key(&key)
@@ -1194,6 +1534,7 @@ impl JigitApp {
                     resolved: Some(false),
                     resolvable: true,
                     comments: vec![ReviewThreadComment {
+                        id: "demo-comment-1".into(),
                         author: "devon".into(),
                         avatar_url: None,
                         body: "Should this case handle errors too?".into(),
@@ -6825,6 +7166,7 @@ fn show_issues(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str, is
 }
 
 fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue) {
+    app.ensure_issue_meta(&issue.account_id, &issue.repo_full_name, issue.number);
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             link_button(ui, p, tr("Open on forge"), &issue.html_url);
@@ -6928,6 +7270,14 @@ fn show_issue_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: 
                 false,
             );
         }
+        reactions_section(
+            app,
+            ui,
+            p,
+            &issue.account_id,
+            &issue.repo_full_name,
+            issue.number,
+        );
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);
@@ -7210,6 +7560,7 @@ fn more_items_footer(
 }
 
 fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &PullRequest) {
+    app.ensure_issue_meta(&pull.account_id, &pull.repo_full_name, pull.number);
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             link_button(ui, p, tr("Open on forge"), &pull.html_url);
@@ -7383,6 +7734,14 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 app.repository_view.merge_open = true;
             }
         }
+        reactions_section(
+            app,
+            ui,
+            p,
+            &pull.account_id,
+            &pull.repo_full_name,
+            pull.number,
+        );
         let detail_tab = app.repository_view.pull_detail_tab;
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -7664,6 +8023,90 @@ fn timeline_section(
     }
 }
 
+fn reaction_emoji(content: &str) -> &str {
+    match content {
+        "+1" => "👍",
+        "-1" => "👎",
+        "laugh" => "😄",
+        "hooray" => "🎉",
+        "confused" => "😕",
+        "heart" => "❤️",
+        "rocket" => "🚀",
+        "eyes" => "👀",
+        other => other,
+    }
+}
+
+fn reactions_section(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    account_id: &str,
+    repo: &str,
+    number: u64,
+) {
+    let key = comments_key(account_id, repo, number);
+    let reactions = app.repository_view.reactions.get(&key).cloned();
+    let subscription = app
+        .repository_view
+        .subscription
+        .get(&key)
+        .copied()
+        .flatten();
+    if reactions.is_none() && subscription.is_none() {
+        return;
+    }
+    let busy = app.repository_view.reaction_busy;
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if let Some(reactions) = reactions {
+            for content in [
+                "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
+            ] {
+                let existing = reactions
+                    .iter()
+                    .find(|reaction| reaction.content == content);
+                let count = existing.map(|reaction| reaction.count).unwrap_or(0);
+                let reacted = existing.is_some_and(|reaction| reaction.reacted);
+                let emoji = reaction_emoji(content);
+                let label = if count > 0 {
+                    format!("{emoji} {count}")
+                } else {
+                    emoji.to_owned()
+                };
+                let mut button = subtle_button(
+                    p,
+                    RichText::new(label).color(if reacted { p.brand_strong } else { p.text }),
+                );
+                if reacted {
+                    button = button.fill(p.brand_soft);
+                }
+                if ui
+                    .add_enabled(!busy, button)
+                    .on_hover_text(tr_fmt!("React with {}", content))
+                    .clicked()
+                {
+                    app.toggle_reaction(account_id, repo, number, content, !reacted);
+                }
+            }
+        }
+        if let Some(subscribed) = subscription {
+            let label = if subscribed {
+                tr("Subscribed")
+            } else {
+                tr("Subscribe")
+            };
+            if ui
+                .add_enabled(!busy, subtle_button(p, label))
+                .on_hover_text(tr("Toggle notifications for this conversation"))
+                .clicked()
+            {
+                app.toggle_subscription(account_id, repo, number, !subscribed);
+            }
+        }
+    });
+}
+
 fn review_threads_section(
     app: &mut JigitApp,
     ui: &mut egui::Ui,
@@ -7720,7 +8163,13 @@ fn review_threads_section(
         .color(p.muted),
     );
     ui.add_space(4.0);
-    let busy = app.repository_view.review_thread_busy;
+    let busy = app.repository_view.review_thread_busy || app.repository_view.thread_action_busy;
+    let account_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == account_id)
+        .map(|account| account.username)
+        .unwrap_or_default();
     for thread in &threads {
         let resolved = thread.resolved == Some(true);
         card(ui, p, |ui| {
@@ -7770,8 +8219,107 @@ fn review_threads_section(
                                 .color(p.muted),
                         );
                     }
+                    let editing_this = app
+                        .repository_view
+                        .thread_comment_edit
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &comment.id);
+                    if !comment.id.is_empty()
+                        && comment.author.eq_ignore_ascii_case(&account_username)
+                        && !editing_this
+                        && ui
+                            .add_enabled(!busy, subtle_button(p, tr("Edit comment")))
+                            .clicked()
+                    {
+                        app.repository_view.thread_comment_edit =
+                            Some((comment.id.clone(), comment.body.clone()));
+                    }
                 });
-                super::markdown::render_markdown(app, ui, p, &comment.body);
+                let editing_this = app
+                    .repository_view
+                    .thread_comment_edit
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &comment.id);
+                if editing_this {
+                    let mut form = app
+                        .repository_view
+                        .thread_comment_edit
+                        .clone()
+                        .unwrap_or_default();
+                    let mut save = false;
+                    let mut cancel = false;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut form.1)
+                                .desired_width(420.0)
+                                .hint_text(tr("Comment text")),
+                        );
+                        if ui
+                            .add_enabled(!busy, subtle_button(p, tr("Save comment")))
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                        if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                            cancel = true;
+                        }
+                    });
+                    if cancel {
+                        app.repository_view.thread_comment_edit = None;
+                    } else if save {
+                        app.repository_view.thread_comment_edit = Some(form);
+                        app.submit_thread_comment_edit(account_id, repo, number);
+                    } else {
+                        app.repository_view.thread_comment_edit = Some(form);
+                    }
+                } else {
+                    super::markdown::render_markdown(app, ui, p, &comment.body);
+                }
+            }
+            let replying = app
+                .repository_view
+                .thread_reply_form
+                .as_ref()
+                .is_some_and(|(id, _)| id == &thread.id);
+            if replying {
+                let mut form = app
+                    .repository_view
+                    .thread_reply_form
+                    .clone()
+                    .unwrap_or_default();
+                let mut send = false;
+                let mut cancel = false;
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.1)
+                            .desired_width(420.0)
+                            .hint_text(tr("Write a reply...")),
+                    );
+                    if ui
+                        .add_enabled(!busy, subtle_button(p, tr("Send reply")))
+                        .clicked()
+                    {
+                        send = true;
+                    }
+                    if ui.add(subtle_button(p, tr("Cancel"))).clicked() {
+                        cancel = true;
+                    }
+                });
+                if cancel {
+                    app.repository_view.thread_reply_form = None;
+                } else if send {
+                    app.repository_view.thread_reply_form = Some(form);
+                    app.submit_thread_reply(account_id, repo, number);
+                } else {
+                    app.repository_view.thread_reply_form = Some(form);
+                }
+            } else if ui
+                .add_enabled(!busy, subtle_button(p, tr("Reply")))
+                .on_hover_text(tr("Reply to this review thread"))
+                .clicked()
+            {
+                app.repository_view.thread_reply_form = Some((thread.id.clone(), String::new()));
             }
         });
         ui.add_space(6.0);

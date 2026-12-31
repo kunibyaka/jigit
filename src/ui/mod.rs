@@ -1900,6 +1900,28 @@ impl JigitApp {
                 } => {
                     self.apply_review_thread_resolved(key, thread_id, resolved, result);
                 }
+                Event::ReviewThreadReplied { key, result } => {
+                    self.apply_thread_reply(key, result);
+                }
+                Event::ReviewCommentEdited { key, result } => {
+                    self.apply_thread_comment_edit(key, result);
+                }
+                Event::ReactionsLoaded { key, result } => {
+                    self.apply_reactions_loaded(key, result);
+                }
+                Event::ReactionToggled { key, result } => {
+                    self.apply_reaction_toggled(key, result);
+                }
+                Event::SubscriptionLoaded { key, result } => {
+                    self.apply_subscription_loaded(key, result);
+                }
+                Event::SubscriptionUpdated {
+                    key,
+                    subscribed,
+                    result,
+                } => {
+                    self.apply_subscription_updated(key, subscribed, result);
+                }
                 Event::TimelineLoaded {
                     key,
                     number,

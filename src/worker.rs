@@ -10,8 +10,8 @@ use crate::forge::{
 use crate::git::LocalRepoInfo;
 use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue, ItemPage,
-    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Repo,
-    RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
+    ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest, Reaction,
+    Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
     ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
@@ -299,6 +299,43 @@ pub enum Command {
         number: u64,
         thread_id: String,
         resolved: bool,
+    },
+    ReplyReviewThread {
+        account: Account,
+        repo: String,
+        number: u64,
+        thread_id: String,
+        body: String,
+    },
+    EditReviewComment {
+        account: Account,
+        repo: String,
+        number: u64,
+        comment_id: String,
+        body: String,
+    },
+    LoadReactions {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    ToggleReaction {
+        account: Account,
+        repo: String,
+        number: u64,
+        content: String,
+        active: bool,
+    },
+    LoadSubscription {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    SetSubscription {
+        account: Account,
+        repo: String,
+        number: u64,
+        subscribed: bool,
     },
     LoadDownloads,
     SaveDownloads {
@@ -609,6 +646,31 @@ pub enum Event {
         number: u64,
         thread_id: String,
         resolved: bool,
+        result: Result<(), String>,
+    },
+    ReviewThreadReplied {
+        key: String,
+        result: Result<(), String>,
+    },
+    ReviewCommentEdited {
+        key: String,
+        result: Result<(), String>,
+    },
+    ReactionsLoaded {
+        key: String,
+        result: Result<Vec<Reaction>, String>,
+    },
+    ReactionToggled {
+        key: String,
+        result: Result<(), String>,
+    },
+    SubscriptionLoaded {
+        key: String,
+        result: Result<Option<bool>, String>,
+    },
+    SubscriptionUpdated {
+        key: String,
+        subscribed: bool,
         result: Result<(), String>,
     },
     RepoFlagsLoaded {
@@ -2010,7 +2072,7 @@ async fn handle_command(
             repo,
             number,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2030,7 +2092,7 @@ async fn handle_command(
             repo,
             number,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2050,7 +2112,7 @@ async fn handle_command(
             repo,
             number,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2083,7 +2145,7 @@ async fn handle_command(
             repo,
             number,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2103,7 +2165,7 @@ async fn handle_command(
             repo,
             number,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2125,7 +2187,7 @@ async fn handle_command(
             thread_id,
             resolved,
         } => {
-            let key = repo_items_key(&account.id, &repo);
+            let key = comments_key(&account.id, &repo, number);
             let result = async {
                 let token = token_for(tokens, &account.id).await?;
                 let adapter = registry.adapter_for(&account.forge)?;
@@ -2141,6 +2203,128 @@ async fn handle_command(
                 number,
                 thread_id,
                 resolved,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::ReplyReviewThread {
+            account,
+            repo,
+            number,
+            thread_id,
+            body,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .reply_review_thread(http, &account, &token, &repo, number, &thread_id, &body)
+                    .await
+            }
+            .await;
+            Event::ReviewThreadReplied {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::EditReviewComment {
+            account,
+            repo,
+            number,
+            comment_id,
+            body,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .edit_review_comment(http, &account, &token, &repo, number, &comment_id, &body)
+                    .await
+            }
+            .await;
+            Event::ReviewCommentEdited {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadReactions {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .issue_reactions(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::ReactionsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::ToggleReaction {
+            account,
+            repo,
+            number,
+            content,
+            active,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .toggle_reaction(http, &account, &token, &repo, number, &content, active)
+                    .await
+            }
+            .await;
+            Event::ReactionToggled {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadSubscription {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .issue_subscription(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::SubscriptionLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::SetSubscription {
+            account,
+            repo,
+            number,
+            subscribed,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .set_issue_subscription(http, &account, &token, &repo, number, subscribed)
+                    .await
+            }
+            .await;
+            Event::SubscriptionUpdated {
+                key,
+                subscribed,
                 result: result.map_err(|e| e.to_string()),
             }
         }

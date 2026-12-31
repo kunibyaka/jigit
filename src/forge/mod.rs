@@ -12,9 +12,9 @@ pub mod gitlab;
 use crate::model::{
     Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind,
     Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone,
-    Notification, OwnerProfile, PullRequest, RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview,
-    RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent,
-    UserOverview,
+    Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo, RepoCommit, RepoFile,
+    RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -488,6 +488,101 @@ pub trait ForgeAdapter: Send + Sync {
     ) -> Result<Vec<CommitDiffFile>, ForgeError> {
         Err(ForgeError::Unsupported(
             "pull request files are not supported by this forge".into(),
+        ))
+    }
+
+    /// Reply to an inline review thread.
+    #[allow(clippy::too_many_arguments)]
+    async fn reply_review_thread(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _thread_id: &str,
+        _body: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "replying to review threads is not supported by this forge".into(),
+        ))
+    }
+
+    /// Edit an inline review comment.
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_review_comment(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _comment_id: &str,
+        _body: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "editing review comments is not supported by this forge".into(),
+        ))
+    }
+
+    /// Whether the forge supports reactions on issues and pull requests.
+    fn supports_reactions(&self) -> bool {
+        false
+    }
+
+    /// Reaction counts for an issue or pull request.
+    async fn issue_reactions(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<Reaction>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Add or remove the current user's reaction with `content`.
+    #[allow(clippy::too_many_arguments)]
+    async fn toggle_reaction(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _content: &str,
+        _active: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "reactions are not supported by this forge".into(),
+        ))
+    }
+
+    /// Current user's subscription state, or `None` when unsupported.
+    async fn issue_subscription(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Option<bool>, ForgeError> {
+        Ok(None)
+    }
+
+    /// Subscribe or unsubscribe from an issue or pull request.
+    async fn set_issue_subscription(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+        _subscribed: bool,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "subscriptions are not supported by this forge".into(),
         ))
     }
 
