@@ -7154,13 +7154,21 @@ fn action_buttons(
                 }
             }
         }
-        let edit_label = if app.repository_view.editing {
-            "Cancel edit"
-        } else {
-            "Edit"
-        };
-        if ui.add(subtle_button(p, edit_label)).clicked() {
-            if app.repository_view.editing {
+        let editing = app.repository_view.editing;
+        if icons::icon_toggle(
+            ui,
+            p,
+            icons::Icon::Edit,
+            editing,
+            if editing {
+                tr("Cancel edit")
+            } else {
+                tr("Edit")
+            },
+        )
+        .clicked()
+        {
+            if editing {
                 app.repository_view.editing = false;
             } else {
                 app.repository_view.editing = true;
@@ -7168,30 +7176,35 @@ fn action_buttons(
                 app.repository_view.edit_body = body.unwrap_or_default().to_owned();
             }
         }
-        let labels_label = if app.repository_view.editing_labels {
-            "Close labels"
-        } else {
-            "Labels"
-        };
-        if ui.add(subtle_button(p, labels_label)).clicked() {
-            app.toggle_label_editor(account_id, repo, labels);
-        }
-        let assignees_label = if app.repository_view.editing_assignees {
-            "Close assignees"
-        } else {
-            "Assignees"
-        };
-        if ui.add(subtle_button(p, assignees_label)).clicked() {
-            app.toggle_assignee_editor(account_id, repo, assignees);
-        }
-        let milestone_label = if app.repository_view.editing_milestone {
-            "Close milestone"
-        } else {
-            "Milestone"
-        };
-        if ui.add(subtle_button(p, milestone_label)).clicked() {
-            app.toggle_milestone_editor(account_id, repo, milestone);
-        }
+        icons::menu_button(ui, p, icons::Icon::More, tr("More actions"), |ui| {
+            let labels_label = if app.repository_view.editing_labels {
+                tr("Close labels")
+            } else {
+                tr("Labels")
+            };
+            if icons::menu_item(ui, p, icons::Icon::Filter, labels_label) {
+                app.toggle_label_editor(account_id, repo, labels);
+                ui.close();
+            }
+            let assignees_label = if app.repository_view.editing_assignees {
+                tr("Close assignees")
+            } else {
+                tr("Assignees")
+            };
+            if icons::menu_item(ui, p, icons::Icon::User, assignees_label) {
+                app.toggle_assignee_editor(account_id, repo, assignees);
+                ui.close();
+            }
+            let milestone_label = if app.repository_view.editing_milestone {
+                tr("Close milestone")
+            } else {
+                tr("Milestone")
+            };
+            if icons::menu_item(ui, p, icons::Icon::Pin, milestone_label) {
+                app.toggle_milestone_editor(account_id, repo, milestone);
+                ui.close();
+            }
+        });
     });
 }
 
@@ -7667,28 +7680,42 @@ fn comment_section(
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let confirming = app.repository_view.comment_delete_confirm.as_deref()
                                 == Some(comment.id.as_str());
-                            let label = if confirming {
-                                tr("Confirm delete")
-                            } else {
-                                tr("Delete")
-                            };
-                            if ui
-                                .add_enabled(
-                                    !delete_busy,
-                                    subtle_button(p, RichText::new(label).small().color(p.danger)),
-                                )
-                                .on_hover_text(tr("Delete this comment"))
+                            if confirming {
+                                if ui
+                                    .add_enabled_ui(!delete_busy, |ui| {
+                                        icons::icon_button_colored(
+                                            ui,
+                                            p,
+                                            icons::Icon::Trash,
+                                            tr("Confirm delete"),
+                                            p.danger,
+                                        )
+                                    })
+                                    .inner
+                                    .clicked()
+                                {
+                                    app.delete_comment(account_id, repo, number, &comment.id);
+                                }
+                                if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel"))
+                                    .clicked()
+                                {
+                                    app.repository_view.comment_delete_confirm = None;
+                                }
+                            } else if ui
+                                .add_enabled_ui(!delete_busy, |ui| {
+                                    icons::icon_button_colored(
+                                        ui,
+                                        p,
+                                        icons::Icon::Trash,
+                                        tr("Delete this comment"),
+                                        p.danger,
+                                    )
+                                })
+                                .inner
                                 .clicked()
                             {
-                                if confirming {
-                                    app.delete_comment(account_id, repo, number, &comment.id);
-                                } else {
-                                    app.repository_view.comment_delete_confirm =
-                                        Some(comment.id.clone());
-                                }
-                            }
-                            if confirming && ui.add(subtle_button(p, tr("Cancel"))).clicked() {
-                                app.repository_view.comment_delete_confirm = None;
+                                app.repository_view.comment_delete_confirm =
+                                    Some(comment.id.clone());
                             }
                         });
                     }
@@ -7765,37 +7792,73 @@ fn comment_reactions_section(
     if let Some(reactions) = reactions {
         let busy = app.repository_view.comment_reaction_busy;
         ui.horizontal_wrapped(|ui| {
-            for content in [
-                "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
-            ] {
-                let existing = reactions
-                    .iter()
-                    .find(|reaction| reaction.content == content);
-                let count = existing.map(|reaction| reaction.count).unwrap_or(0);
-                let reacted = existing.is_some_and(|reaction| reaction.reacted);
-                let label_text = reaction_label(content);
-                let label = if count > 0 {
-                    format!("{label_text} {count}")
-                } else {
-                    label_text.to_owned()
-                };
+            ui.add_space(2.0);
+            for reaction in reactions.iter().filter(|reaction| reaction.count > 0) {
+                let label = format!("{} {}", reaction_label(&reaction.content), reaction.count);
                 let mut button = subtle_button(
                     p,
-                    RichText::new(label).color(if reacted { p.brand_strong } else { p.text }),
+                    RichText::new(label).color(if reaction.reacted {
+                        p.brand_strong
+                    } else {
+                        p.text
+                    }),
                 );
-                if reacted {
+                if reaction.reacted {
                     button = button.fill(p.brand_soft);
                 }
                 if ui
                     .add_enabled(!busy, button)
-                    .on_hover_text(tr_fmt!("React with {}", content))
+                    .on_hover_text(tr_fmt!("React with {}", reaction.content))
                     .clicked()
                 {
                     app.toggle_comment_reaction(
-                        account_id, repo, number, comment_id, content, !reacted,
+                        account_id,
+                        repo,
+                        number,
+                        comment_id,
+                        &reaction.content,
+                        !reaction.reacted,
                     );
                 }
             }
+            icons::menu_button(ui, p, icons::Icon::Smile, tr("Add reaction"), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for content in REACTION_CONTENTS {
+                        let existing = reactions
+                            .iter()
+                            .find(|reaction| reaction.content == content);
+                        let count = existing.map(|reaction| reaction.count).unwrap_or(0);
+                        let reacted = existing.is_some_and(|reaction| reaction.reacted);
+                        let label_text = reaction_label(content);
+                        let label = if count > 0 {
+                            format!("{label_text} {count}")
+                        } else {
+                            label_text.to_owned()
+                        };
+                        let mut button = subtle_button(
+                            p,
+                            RichText::new(label).color(if reacted {
+                                p.brand_strong
+                            } else {
+                                p.text
+                            }),
+                        );
+                        if reacted {
+                            button = button.fill(p.brand_soft);
+                        }
+                        if ui
+                            .add_enabled(!busy, button)
+                            .on_hover_text(tr_fmt!("React with {}", content))
+                            .clicked()
+                        {
+                            app.toggle_comment_reaction(
+                                account_id, repo, number, comment_id, content, !reacted,
+                            );
+                            ui.close();
+                        }
+                    }
+                });
+            });
         });
     } else if app
         .repository_view
@@ -7823,15 +7886,11 @@ fn comment_reactions_section(
                     .small()
                     .color(p.danger),
             );
-            if ui.add(subtle_button(p, tr("Retry"))).clicked() {
+            if icons::icon_button(ui, p, icons::Icon::Refresh, tr("Retry")).clicked() {
                 app.load_comment_reactions(account_id, repo, number, comment_id);
             }
         });
-    } else if ui
-        .add(subtle_button(p, tr("React")))
-        .on_hover_text(tr("Load and add reactions for this comment"))
-        .clicked()
-    {
+    } else if icons::icon_button(ui, p, icons::Icon::Smile, tr("React")).clicked() {
         app.load_comment_reactions(account_id, repo, number, comment_id);
     }
 }
@@ -9072,11 +9131,16 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     for reviewer in &reviewers {
                         user_label(ui, p, reviewer);
                         if ui
-                            .add_enabled(
-                                !reviewers_busy,
-                                subtle_button(p, RichText::new("×").small().color(p.danger)),
-                            )
-                            .on_hover_text(tr_fmt!("Remove reviewer {}", reviewer))
+                            .add_enabled_ui(!reviewers_busy, |ui| {
+                                icons::icon_button_colored(
+                                    ui,
+                                    p,
+                                    icons::Icon::Close,
+                                    &tr_fmt!("Remove reviewer {}", reviewer),
+                                    p.danger,
+                                )
+                            })
+                            .inner
                             .clicked()
                         {
                             app.update_pull_reviewers(
@@ -9517,34 +9581,53 @@ fn pull_checks_section(
     }
     ui.add_space(6.0);
     let busy = app.repository_view.ci_action_busy || checks_loading || jobs_loading;
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         if ui
-            .add_enabled(!busy, subtle_button(p, tr("Refresh checks")))
+            .add_enabled_ui(!busy, |ui| {
+                icons::icon_button(ui, p, icons::Icon::Refresh, tr("Refresh checks"))
+            })
+            .inner
             .on_hover_text(tr("Reload checks and jobs for this pull request"))
             .clicked()
         {
             app.refresh_pull_checks(account_id, repo, number);
         }
-        if app.repository_view.check_logs.contains_key(&key) {
-            if ui.add(subtle_button(p, tr("Hide check logs"))).clicked() {
-                app.repository_view.check_logs.remove(&key);
-            }
-        } else if ui
-            .add(subtle_button(p, tr("Show check logs")))
-            .on_hover_text(tr("Load output for the pull request checks"))
-            .clicked()
+        let logs_shown = app.repository_view.check_logs.contains_key(&key);
+        if icons::icon_toggle(
+            ui,
+            p,
+            icons::Icon::Info,
+            logs_shown,
+            if logs_shown {
+                tr("Hide check logs")
+            } else {
+                tr("Show check logs")
+            },
+        )
+        .on_hover_text(tr("Load output for the pull request checks"))
+        .clicked()
         {
-            app.load_check_logs(account_id, repo, number);
+            if logs_shown {
+                app.repository_view.check_logs.remove(&key);
+            } else {
+                app.load_check_logs(account_id, repo, number);
+            }
         }
         if ui
-            .add_enabled(!busy, subtle_button(p, tr("Rerun failed checks")))
+            .add_enabled_ui(!busy, |ui| {
+                icons::icon_button(ui, p, icons::Icon::Play, tr("Rerun failed checks"))
+            })
+            .inner
             .on_hover_text(tr("Re-run failed workflow jobs or pipeline jobs"))
             .clicked()
         {
             app.rerun_checks(account_id, repo, number);
         }
         if ui
-            .add_enabled(!busy, subtle_button(p, tr("Cancel running checks")))
+            .add_enabled_ui(!busy, |ui| {
+                icons::icon_button(ui, p, icons::Icon::Stop, tr("Cancel running checks"))
+            })
+            .inner
             .on_hover_text(tr("Cancel in-progress workflow runs or pipelines"))
             .clicked()
         {
@@ -9699,6 +9782,10 @@ fn apply_local_reaction_toggle(reactions: &mut Vec<Reaction>, content: &str, act
     }
 }
 
+const REACTION_CONTENTS: [&str; 8] = [
+    "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
+];
+
 fn reaction_label(content: &str) -> &'static str {
     match content {
         "+1" => "+1",
@@ -9733,50 +9820,80 @@ fn reactions_section(
         return;
     }
     let busy = app.repository_view.reaction_busy;
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         if let Some(reactions) = reactions {
-            for content in [
-                "+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes",
-            ] {
-                let existing = reactions
-                    .iter()
-                    .find(|reaction| reaction.content == content);
-                let count = existing.map(|reaction| reaction.count).unwrap_or(0);
-                let reacted = existing.is_some_and(|reaction| reaction.reacted);
-                let label_text = reaction_label(content);
-                let label = if count > 0 {
-                    format!("{label_text} {count}")
-                } else {
-                    label_text.to_owned()
-                };
+            for reaction in reactions.iter().filter(|reaction| reaction.count > 0) {
+                let label = format!("{} {}", reaction_label(&reaction.content), reaction.count);
                 let mut button = subtle_button(
                     p,
-                    RichText::new(label).color(if reacted { p.brand_strong } else { p.text }),
+                    RichText::new(label).color(if reaction.reacted {
+                        p.brand_strong
+                    } else {
+                        p.text
+                    }),
                 );
-                if reacted {
+                if reaction.reacted {
                     button = button.fill(p.brand_soft);
                 }
                 if ui
                     .add_enabled(!busy, button)
-                    .on_hover_text(tr_fmt!("React with {}", content))
+                    .on_hover_text(tr_fmt!("React with {}", reaction.content))
                     .clicked()
                 {
-                    app.toggle_reaction(account_id, repo, number, content, !reacted);
+                    app.toggle_reaction(
+                        account_id,
+                        repo,
+                        number,
+                        &reaction.content,
+                        !reaction.reacted,
+                    );
                 }
             }
+            icons::menu_button(ui, p, icons::Icon::Smile, tr("Add reaction"), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for content in REACTION_CONTENTS {
+                        let existing = reactions
+                            .iter()
+                            .find(|reaction| reaction.content == content);
+                        let count = existing.map(|reaction| reaction.count).unwrap_or(0);
+                        let reacted = existing.is_some_and(|reaction| reaction.reacted);
+                        let label_text = reaction_label(content);
+                        let label = if count > 0 {
+                            format!("{label_text} {count}")
+                        } else {
+                            label_text.to_owned()
+                        };
+                        let mut button = subtle_button(
+                            p,
+                            RichText::new(label).color(if reacted {
+                                p.brand_strong
+                            } else {
+                                p.text
+                            }),
+                        );
+                        if reacted {
+                            button = button.fill(p.brand_soft);
+                        }
+                        if ui
+                            .add_enabled(!busy, button)
+                            .on_hover_text(tr_fmt!("React with {}", content))
+                            .clicked()
+                        {
+                            app.toggle_reaction(account_id, repo, number, content, !reacted);
+                            ui.close();
+                        }
+                    }
+                });
+            });
         }
         if let Some(subscribed) = subscription {
-            let label = if subscribed {
-                tr("Subscribed")
+            let tooltip = if subscribed {
+                tr("Subscribed — click to unsubscribe")
             } else {
-                tr("Subscribe")
+                tr("Subscribe to notifications")
             };
-            if ui
-                .add_enabled(!busy, subtle_button(p, label))
-                .on_hover_text(tr("Toggle notifications for this conversation"))
-                .clicked()
-            {
+            if icons::icon_toggle(ui, p, icons::Icon::Bell, subscribed, tooltip).clicked() {
                 app.toggle_subscription(account_id, repo, number, !subscribed);
             }
         }

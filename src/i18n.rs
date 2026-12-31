@@ -2443,6 +2443,14 @@ fn russian(text: &str) -> Option<&'static str> {
         "Toggle local working copy panel" => "Показать или скрыть панель локальной копии",
         "{} · {} changed · {} conflict(s)" => "{} · изменено файлов: {} · конфликтов: {}",
         "{} · {} changed file(s)" => "{} · изменено файлов: {}",
+        "Add reaction" => "Добавить реакцию",
+        "Subscribed — click to unsubscribe" => "Вы подписаны — нажмите, чтобы отписаться",
+        "Subscribe to notifications" => "Подписаться на уведомления",
+        "Labels" => "Метки",
+        "Close labels" => "Закрыть метки",
+        "Close assignees" => "Закрыть исполнителей",
+        "Close milestone" => "Закрыть веху",
+        "Cancel edit" => "Отменить редактирование",
         _ => return None,
     })
 }
