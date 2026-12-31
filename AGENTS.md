@@ -358,7 +358,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   The Search view groups unified hits by kind: Repositories (from
   `search_repositories`, mapped by `repo_search_hit` in `worker.rs`), Issues,
   Pull requests, Code, and Users. `open_search_hit` opens repository hits
-  directly. `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
+  directly. Search result cards show the originating account's forge name and host
+  (`forge_dot` + `GitHub · github.com` / `Codeberg · codeberg.org`, falling back
+  to the URL host) so multi-forge/multi-instance results are distinguishable.
+  `src/search_query.rs` parses `is:pr`, `is:issue`, `author:` and `repo:`
   qualifiers; a bare single-token `owner/repo` (without a dot in the repo
   segment) is treated as the `repo:` shorthand. Repo-scoped searches call
   `search_repo_items` instead of forge-wide code/user search (GitHub adds a
