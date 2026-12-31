@@ -1001,10 +1001,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         app.worker.send(Command::LocalGitDiff { path, staged });
                     }
                 }
-                if ui
-                    .add(subtle_button(p, tr("Open")))
-                    .on_hover_text(tr("Open file in the default editor"))
-                    .clicked()
+                if icons::icon_button(
+                    ui,
+                    p,
+                    icons::Icon::External,
+                    tr("Open file in the default editor"),
+                )
+                .clicked()
                 {
                     let repo_path = app.local_git.path.trim();
                     if !repo_path.is_empty() {

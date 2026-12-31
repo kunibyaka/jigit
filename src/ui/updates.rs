@@ -1,7 +1,8 @@
 //! Last updates: tracked repositories sorted by their latest forge update.
 
 use super::JigitApp;
-use super::widgets::{badge, card, clickable_name, clickable_name_sized, forge_dot, link_button};
+use super::icons;
+use super::widgets::{badge, card, clickable_name, clickable_name_sized, forge_dot};
 use crate::i18n::tr;
 use crate::model::{ForgeKind, RepoCommit, RepoUpstream};
 use crate::theme::{Palette, subtle_button};
@@ -377,8 +378,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(url) = &row.html_url {
-                            link_button(ui, p, tr("Open"), url);
+                        if let Some(url) = &row.html_url
+                            && icons::icon_button(ui, p, icons::Icon::External, tr("Open"))
+                                .clicked()
+                        {
+                            let _ = open::that(url);
                         }
                     });
                     ui.end_row();

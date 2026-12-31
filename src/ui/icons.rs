@@ -515,7 +515,7 @@ pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: b
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text);
     let width = 38.0 + galley.size().x + 14.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     let fill = if selected {
         p.brand

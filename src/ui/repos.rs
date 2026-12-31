@@ -1,8 +1,9 @@
 //! Unified repository browser and search.
 
 use super::JigitApp;
+use super::icons;
 use super::repository::RepositoryTab;
-use super::widgets::{badge, card, clickable_name, forge_dot, link_button};
+use super::widgets::{badge, card, clickable_name, forge_dot};
 use crate::i18n::tr;
 use crate::model::{CreateRepoRequest, ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -346,7 +347,9 @@ fn repo_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, repo: &Repo) {
                 .color(p.muted),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            link_button(ui, p, tr("Open"), &repo.html_url);
+            if icons::icon_button(ui, p, icons::Icon::External, tr("Open on forge")).clicked() {
+                let _ = open::that(&repo.html_url);
+            }
             if ui
                 .button(
                     RichText::new(tr("Issues & PRs"))
