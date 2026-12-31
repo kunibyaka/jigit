@@ -37,6 +37,21 @@ pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
     tr_fmt!("{}::{}", account_id, full_name)
 }
 
+/// Scale smooth touchpad scroll deltas; line-based wheel events are already
+/// scaled by egui through `InputOptions::line_scroll_speed`.
+pub fn scale_touchpad_scroll(events: &mut [egui::Event], factor: f32) {
+    for event in events {
+        if let egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            ..
+        } = event
+        {
+            *delta *= factor;
+        }
+    }
+}
+
 /// Best-effort desktop notification using the system `notify-send` helper.
 fn notify_desktop(body: &str) {
     let _ = std::process::Command::new("notify-send")
@@ -2032,6 +2047,16 @@ impl eframe::App for JigitApp {
         palette::show(self, ui.ctx());
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // egui only applies `line_scroll_speed` to Line wheel events. Scale
+        // touchpad Point deltas by the same user setting relative to default.
+        let factor =
+            (self.config.scroll_speed / crate::storage::DEFAULT_SCROLL_SPEED).clamp(0.25, 3.0);
+        if (factor - 1.0).abs() > 0.001 {
+            scale_touchpad_scroll(&mut raw_input.events, factor);
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.tray.shutdown();
         self.persist_ui_prefs();
@@ -2609,5 +2634,40 @@ pub fn relative_time(dt: DateTime<Utc>) -> String {
         tr_fmt!("{}h ago", elapsed.num_hours())
     } else {
         tr_fmt!("{}d ago", elapsed.num_days())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touchpad_point_scroll_scales_but_line_wheel_does_not() {
+        use egui::{Event, MouseWheelUnit, TouchPhase, Vec2};
+        let mut events = vec![
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: Vec2::new(2.0, -10.0),
+                phase: TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: egui::Modifiers::NONE,
+            },
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, 1.0),
+                phase: TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        scale_touchpad_scroll(&mut events, 1.5);
+        match &events[0] {
+            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(3.0, -15.0)),
+            _ => panic!("expected wheel event"),
+        }
+        match &events[1] {
+            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(0.0, 1.0)),
+            _ => panic!("expected wheel event"),
+        }
     }
 }

@@ -133,8 +133,12 @@ fn default_image_cache_mb() -> usize {
     16
 }
 
+/// Default wheel notch scroll distance in points. Touchpad Point events are
+/// multiplied by `scroll_speed / DEFAULT_SCROLL_SPEED`, so 64 means 1×.
+pub const DEFAULT_SCROLL_SPEED: f32 = 64.0;
+
 fn default_scroll_speed() -> f32 {
-    64.0
+    DEFAULT_SCROLL_SPEED
 }
 
 fn default_ui_zoom() -> f32 {

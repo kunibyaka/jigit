@@ -1771,7 +1771,10 @@ fn russian(text: &str) -> Option<&'static str> {
             "Ограничение скорости одной загрузки; 0 — без лимита"
         }
         "Interface scale" => "Масштаб интерфейса",
-        "Wheel scroll speed" => "Скорость прокрутки колесом",
+        "Wheel scroll speed" => "Скорость прокрутки (колесо/тачпад)",
+        "Points scrolled per mouse wheel notch; touchpad scrolling scales proportionally" => {
+            "Сколько пунктов прокручивается за щелчок колеса; скорость прокрутки тачпадом масштабируется пропорционально"
+        }
         "Follow system light/dark theme" => "Следовать системной теме (светлая/тёмная)",
         "Zoom the whole interface; native pixel density is preserved" => {
             "Масштабирует весь интерфейс, сохраняя плотность пикселей"
