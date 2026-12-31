@@ -58,6 +58,34 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not open link: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось открыть ссылку: {}" $(, $args)*)
+        } else {
+            format!("Could not open link: {}" $(, $args)*)
+        }
+    };
+    ("Unmuted notifications from {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Уведомления от {} снова включены." $(, $args)*)
+        } else {
+            format!("Unmuted notifications from {}." $(, $args)*)
+        }
+    };
+    ("Muted notifications from {}." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Уведомления от {} отключены." $(, $args)*)
+        } else {
+            format!("Muted notifications from {}." $(, $args)*)
+        }
+    };
+    ("{} muted or snoozed notifications hidden." $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Скрыто уведомлений (отключённые или отложенные): {}." $(, $args)*)
+        } else {
+            format!("{} muted or snoozed notifications hidden." $(, $args)*)
+        }
+    };
     ("Jobs ({})" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Задачи ({})" $(, $args)*)
@@ -2117,6 +2145,42 @@ fn russian(text: &str) -> Option<&'static str> {
         "Cancelling running checks..." => "Отмена выполняющихся проверок...",
         "CI action triggered." => "Действие с CI выполнено.",
         "CI action failed: {}" => "Ошибка действия с CI: {}",
+        "Could not open link: {}" => "Не удалось открыть ссылку: {}",
+        "Unmuted notifications from {}." => "Уведомления от {} снова включены.",
+        "Muted notifications from {}." => "Уведомления от {} отключены.",
+        "Unmuted this notification thread." => "Уведомления в этом обсуждении снова включены.",
+        "Muted this notification thread." => "Уведомления в этом обсуждении отключены.",
+        "Snoozed for 1 hour." => "Отложено на 1 час.",
+        "Snoozed for 1 day." => "Отложено на 1 день.",
+        "Snoozed for 1 week." => "Отложено на 1 неделю.",
+        "Notification snoozed." => "Уведомление отложено.",
+        "Notification unsnoozed." => "Уведомление возвращено.",
+        "j/k select · Enter open · m mark read · s snooze · x mute repository" => {
+            "j/k выбор · Enter открыть · m прочитано · s отложить · x отключить репозиторий"
+        }
+        "Showing muted and snoozed notifications." => {
+            "Показаны отключённые и отложенные уведомления."
+        }
+        "Hide hidden" => "Скрыть скрытые",
+        "Hide muted and snoozed notifications again" => {
+            "Снова скрыть отключённые и отложенные уведомления"
+        }
+        "{} muted or snoozed notifications hidden." => {
+            "Скрыто уведомлений (отключённые или отложенные): {}."
+        }
+        "Show hidden" => "Показать скрытые",
+        "Show muted and snoozed notifications" => "Показать отключённые и отложенные уведомления",
+        "muted repo" => "репозиторий отключён",
+        "muted thread" => "обсуждение отключено",
+        "snoozed" => "отложено",
+        "Unmute repository" => "Включить репозиторий",
+        "Mute repository" => "Отключить репозиторий",
+        "Unmute this thread" => "Включить это обсуждение",
+        "Mute this thread" => "Отключить это обсуждение",
+        "Snooze 1 hour" => "Отложить на 1 час",
+        "Snooze 1 day" => "Отложить на 1 день",
+        "Snooze 1 week" => "Отложить на 1 неделю",
+        "Unsnooze" => "Вернуть из отложенных",
         _ => return None,
     })
 }

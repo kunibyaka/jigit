@@ -1,13 +1,24 @@
 //! Unified notification inbox.
 
 use super::JigitApp;
-use super::widgets::{badge, card, forge_dot, link_button, subject_badge};
+use super::widgets::{badge, card, forge_dot, subject_badge};
 use crate::i18n::tr;
 use crate::model::{ForgeKind, Notification, SubjectType};
+use crate::storage::{SnoozedNotification, UiPrefs};
 use crate::theme::{Palette, subtle_button};
 use crate::tr_fmt;
 use egui::RichText;
 use std::collections::BTreeMap;
+
+const SNOOZE_HOUR: i64 = 3600;
+const SNOOZE_DAY: i64 = 86_400;
+const SNOOZE_WEEK: i64 = 604_800;
+
+#[derive(Default)]
+pub struct NotificationUiState {
+    pub selected: usize,
+    pub show_hidden: bool,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NotificationFilter {
@@ -55,9 +66,245 @@ fn is_mention(note: &Notification) -> bool {
     note.reason.to_ascii_lowercase().contains("mention")
 }
 
-pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+fn thread_key(account_id: &str, notification_id: &str) -> String {
+    format!("{account_id}:{notification_id}")
+}
+
+fn repo_muted(prefs: &UiPrefs, repo: &str) -> bool {
+    prefs
+        .muted_notification_repos
+        .iter()
+        .any(|muted| muted == repo)
+}
+
+fn thread_muted(prefs: &UiPrefs, account_id: &str, notification_id: &str) -> bool {
+    let key = thread_key(account_id, notification_id);
+    prefs
+        .muted_notification_threads
+        .iter()
+        .any(|muted| muted == &key)
+}
+
+fn snoozed_until(
+    prefs: &UiPrefs,
+    account_id: &str,
+    notification_id: &str,
+    now: i64,
+) -> Option<i64> {
+    let key = thread_key(account_id, notification_id);
+    prefs
+        .snoozed_notifications
+        .iter()
+        .find(|entry| entry.key == key && entry.until > now)
+        .map(|entry| entry.until)
+}
+
+fn notification_hidden(prefs: &UiPrefs, note: &Notification, now: i64) -> bool {
+    repo_muted(prefs, &note.repo_full_name)
+        || thread_muted(prefs, &note.account_id, &note.id)
+        || snoozed_until(prefs, &note.account_id, &note.id, now).is_some()
+}
+
+/// Visible notifications in display order plus the number hidden by mute/snooze.
+fn compute_notes(app: &mut JigitApp) -> (Vec<Notification>, usize) {
     let all_notes = app.combined_notifications_shared();
-    let unread = all_notes.iter().filter(|n| n.unread).count();
+    let query = app.search.trim().to_ascii_lowercase();
+    let mut notes: Vec<Notification> = all_notes
+        .iter()
+        .filter(|n| match app.notification_filter {
+            NotificationFilter::All => true,
+            NotificationFilter::Unread => n.unread,
+            NotificationFilter::Mentions => is_mention(n),
+            NotificationFilter::Issues => n.subject_type == SubjectType::Issue,
+            NotificationFilter::Pulls => n.subject_type == SubjectType::PullRequest,
+        })
+        .filter(|n| {
+            app.notification_forge
+                .as_ref()
+                .is_none_or(|kind| &app.forge_for(&n.account_id) == kind)
+        })
+        .filter(|n| {
+            query.is_empty()
+                || n.subject_title.to_ascii_lowercase().contains(&query)
+                || n.repo_full_name.to_ascii_lowercase().contains(&query)
+                || n.reason.to_ascii_lowercase().contains(&query)
+        })
+        .cloned()
+        .collect();
+    let now = chrono::Utc::now().timestamp();
+    let hidden = notes
+        .iter()
+        .filter(|note| notification_hidden(&app.config.ui, note, now))
+        .count();
+    if !app.notification_ui.show_hidden {
+        notes.retain(|note| !notification_hidden(&app.config.ui, note, now));
+    }
+    if app.notification_grouped {
+        notes.sort_by(|a, b| {
+            a.repo_full_name
+                .to_ascii_lowercase()
+                .cmp(&b.repo_full_name.to_ascii_lowercase())
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+    } else {
+        notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    }
+    (notes, hidden)
+}
+
+fn open_notification(app: &mut JigitApp, note: &Notification) {
+    if note.unread {
+        app.mark_notification_read(&note.account_id, &note.id);
+    }
+    if let Err(err) = open::that(&note.html_url) {
+        app.set_status(tr_fmt!("Could not open link: {}", err), true);
+    }
+}
+
+impl JigitApp {
+    pub fn prune_expired_snoozes(&mut self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        let before = self.config.ui.snoozed_notifications.len();
+        self.config
+            .ui
+            .snoozed_notifications
+            .retain(|entry| entry.until > now);
+        self.config.ui.snoozed_notifications.len() != before
+    }
+
+    pub fn toggle_mute_notification_repo(&mut self, repo: &str) {
+        if let Some(index) = self
+            .config
+            .ui
+            .muted_notification_repos
+            .iter()
+            .position(|entry| entry == repo)
+        {
+            self.config.ui.muted_notification_repos.remove(index);
+            self.set_status(tr_fmt!("Unmuted notifications from {}.", repo), false);
+        } else {
+            self.config
+                .ui
+                .muted_notification_repos
+                .push(repo.to_owned());
+            self.set_status(tr_fmt!("Muted notifications from {}.", repo), false);
+        }
+        self.persist_ui_prefs();
+    }
+
+    pub fn toggle_mute_notification_thread(&mut self, account_id: &str, notification_id: &str) {
+        let key = thread_key(account_id, notification_id);
+        if let Some(index) = self
+            .config
+            .ui
+            .muted_notification_threads
+            .iter()
+            .position(|entry| entry == &key)
+        {
+            self.config.ui.muted_notification_threads.remove(index);
+            self.set_status(tr("Unmuted this notification thread."), false);
+        } else {
+            self.config.ui.muted_notification_threads.push(key);
+            self.set_status(tr("Muted this notification thread."), false);
+        }
+        self.persist_ui_prefs();
+    }
+
+    pub fn snooze_notification(&mut self, account_id: &str, notification_id: &str, seconds: i64) {
+        let key = thread_key(account_id, notification_id);
+        let until = chrono::Utc::now().timestamp() + seconds;
+        self.config
+            .ui
+            .snoozed_notifications
+            .retain(|entry| entry.key != key);
+        self.config
+            .ui
+            .snoozed_notifications
+            .push(SnoozedNotification { key, until });
+        let message = match seconds {
+            SNOOZE_HOUR => tr("Snoozed for 1 hour."),
+            SNOOZE_DAY => tr("Snoozed for 1 day."),
+            SNOOZE_WEEK => tr("Snoozed for 1 week."),
+            _ => tr("Notification snoozed."),
+        };
+        self.set_status(message, false);
+        self.persist_ui_prefs();
+    }
+
+    pub fn unsnooze_notification(&mut self, account_id: &str, notification_id: &str) {
+        let key = thread_key(account_id, notification_id);
+        self.config
+            .ui
+            .snoozed_notifications
+            .retain(|entry| entry.key != key);
+        self.set_status(tr("Notification unsnoozed."), false);
+        self.persist_ui_prefs();
+    }
+}
+
+/// Keyboard shortcuts for the notification inbox. Called before Vim scrolling
+/// so `j`/`k` navigate notifications instead of scrolling this view.
+pub fn handle_keys(app: &mut JigitApp, ctx: &egui::Context) {
+    if app.settings.capturing.is_some() || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    let (notes, _) = compute_notes(app);
+    if notes.is_empty() {
+        app.notification_ui.selected = 0;
+        return;
+    }
+    if app.notification_ui.selected >= notes.len() {
+        app.notification_ui.selected = notes.len() - 1;
+    }
+    let down = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::J)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+    });
+    let up = ctx.input_mut(|input| {
+        input.consume_key(egui::Modifiers::NONE, egui::Key::K)
+            || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+    });
+    if down {
+        app.notification_ui.selected = (app.notification_ui.selected + 1).min(notes.len() - 1);
+    }
+    if up {
+        app.notification_ui.selected = app.notification_ui.selected.saturating_sub(1);
+    }
+    let open = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let mark_read = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::M));
+    let snooze_day = ctx.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::S));
+    let snooze_hour = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::S));
+    let toggle_mute = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::X));
+    let Some(note) = notes.get(app.notification_ui.selected).cloned() else {
+        return;
+    };
+    if open {
+        open_notification(app, &note);
+    }
+    if mark_read {
+        app.mark_notification_read(&note.account_id, &note.id);
+    }
+    if snooze_hour {
+        app.snooze_notification(&note.account_id, &note.id, SNOOZE_HOUR);
+    }
+    if snooze_day {
+        app.snooze_notification(&note.account_id, &note.id, SNOOZE_DAY);
+    }
+    if toggle_mute {
+        let repo = note.repo_full_name.to_string();
+        app.toggle_mute_notification_repo(&repo);
+    }
+}
+
+pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
+    if app.prune_expired_snoozes() {
+        app.persist_ui_prefs();
+    }
+    let unread = app
+        .combined_notifications_shared()
+        .iter()
+        .filter(|n| n.unread)
+        .count();
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr("Notifications")).heading().color(p.text));
         if unread > 0 {
@@ -108,6 +355,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 && !selected
             {
                 app.notification_filter = filter;
+                app.notification_ui.selected = 0;
                 app.persist_ui_prefs();
             }
         }
@@ -128,6 +376,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             && !all
         {
             app.notification_forge = None;
+            app.notification_ui.selected = 0;
             app.persist_ui_prefs();
         }
         let mut kinds: Vec<ForgeKind> = app.all_accounts().into_iter().map(|a| a.forge).collect();
@@ -152,37 +401,70 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 && !selected
             {
                 app.notification_forge = Some(kind);
+                app.notification_ui.selected = 0;
                 app.persist_ui_prefs();
             }
         }
     });
-    ui.add_space(10.0);
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(tr(
+            "j/k select · Enter open · m mark read · s snooze · x mute repository",
+        ))
+        .small()
+        .color(p.muted),
+    );
+    ui.add_space(8.0);
 
     let query = app.search.trim().to_ascii_lowercase();
     let has_custom_filter = app.notification_filter != NotificationFilter::All
         || app.notification_forge.is_some()
         || !query.is_empty();
-    let mut notes: Vec<&Notification> = all_notes.iter().collect();
-    match app.notification_filter {
-        NotificationFilter::All => {}
-        NotificationFilter::Unread => notes.retain(|n| n.unread),
-        NotificationFilter::Mentions => notes.retain(|n| is_mention(n)),
-        NotificationFilter::Issues => notes.retain(|n| n.subject_type == SubjectType::Issue),
-        NotificationFilter::Pulls => notes.retain(|n| n.subject_type == SubjectType::PullRequest),
-    }
-    if let Some(kind) = &app.notification_forge {
-        notes.retain(|n| &app.forge_for(&n.account_id) == kind);
-    }
-    let before_search = notes.len();
-    if !query.is_empty() {
-        notes.retain(|n| {
-            n.subject_title.to_ascii_lowercase().contains(&query)
+    let all_notes = app.combined_notifications_shared();
+    let before_search = all_notes
+        .iter()
+        .filter(|n| match app.notification_filter {
+            NotificationFilter::All => true,
+            NotificationFilter::Unread => n.unread,
+            NotificationFilter::Mentions => is_mention(n),
+            NotificationFilter::Issues => n.subject_type == SubjectType::Issue,
+            NotificationFilter::Pulls => n.subject_type == SubjectType::PullRequest,
+        })
+        .filter(|n| {
+            app.notification_forge
+                .as_ref()
+                .is_none_or(|kind| &app.forge_for(&n.account_id) == kind)
+        })
+        .count();
+    let matching = all_notes
+        .iter()
+        .filter(|n| match app.notification_filter {
+            NotificationFilter::All => true,
+            NotificationFilter::Unread => n.unread,
+            NotificationFilter::Mentions => is_mention(n),
+            NotificationFilter::Issues => n.subject_type == SubjectType::Issue,
+            NotificationFilter::Pulls => n.subject_type == SubjectType::PullRequest,
+        })
+        .filter(|n| {
+            app.notification_forge
+                .as_ref()
+                .is_none_or(|kind| &app.forge_for(&n.account_id) == kind)
+        })
+        .filter(|n| {
+            query.is_empty()
+                || n.subject_title.to_ascii_lowercase().contains(&query)
                 || n.repo_full_name.to_ascii_lowercase().contains(&query)
                 || n.reason.to_ascii_lowercase().contains(&query)
-        });
+        })
+        .count();
+    let hidden_by_search = before_search.saturating_sub(matching);
+    let (notes, hidden_by_mute) = compute_notes(app);
+    if notes.is_empty() {
+        app.notification_ui.selected = 0;
+    } else if app.notification_ui.selected >= notes.len() {
+        app.notification_ui.selected = notes.len() - 1;
     }
-    let hidden_by_search = before_search.saturating_sub(notes.len());
-    notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    let now = chrono::Utc::now().timestamp();
 
     if hidden_by_search > 0 && !query.is_empty() {
         card(ui, p, |ui| {
@@ -208,7 +490,46 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(6.0);
     }
 
-    if notes.iter().any(|n| n.unread) {
+    if hidden_by_mute > 0 || app.notification_ui.show_hidden {
+        card(ui, p, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if app.notification_ui.show_hidden {
+                    ui.label(
+                        RichText::new(tr("Showing muted and snoozed notifications."))
+                            .small()
+                            .color(p.muted),
+                    );
+                    if ui
+                        .add(subtle_button(p, tr("Hide hidden")))
+                        .on_hover_text(tr("Hide muted and snoozed notifications again"))
+                        .clicked()
+                    {
+                        app.notification_ui.show_hidden = false;
+                    }
+                } else {
+                    ui.label(
+                        RichText::new(tr_fmt!(
+                            "{} muted or snoozed notifications hidden.",
+                            hidden_by_mute
+                        ))
+                        .small()
+                        .color(p.muted),
+                    );
+                    if ui
+                        .add(subtle_button(p, tr("Show hidden")))
+                        .on_hover_text(tr("Show muted and snoozed notifications"))
+                        .clicked()
+                    {
+                        app.notification_ui.show_hidden = true;
+                    }
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
+
+    let unread_visible = notes.iter().filter(|n| n.unread).count();
+    if unread_visible > 0 {
         // Right-to-left layouts must live inside a horizontal row; placing one
         // directly in the vertical page would stretch it to all remaining height.
         ui.horizontal(|ui| {
@@ -255,20 +576,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     if app.notification_grouped {
-        let mut groups: BTreeMap<String, Vec<&Notification>> = BTreeMap::new();
-        for note in &notes {
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, note) in notes.iter().enumerate() {
             let repo = if note.repo_full_name.trim().is_empty() {
                 tr("Unknown repository").to_owned()
             } else {
                 note.repo_full_name.to_string()
             };
-            groups.entry(repo).or_default().push(note);
+            groups.entry(repo).or_default().push(index);
         }
-        for (repo, group) in groups {
-            let unread_in_group = group.iter().filter(|note| note.unread).count();
+        for (repo, indices) in groups {
+            let unread_in_group = indices.iter().filter(|idx| notes[**idx].unread).count();
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&repo).strong().color(p.text));
-                badge(ui, p, &group.len().to_string(), p.canvas, p.muted);
+                badge(ui, p, &indices.len().to_string(), p.canvas, p.muted);
                 if unread_in_group > 0 {
                     ui.label(
                         RichText::new(tr_fmt!("{} unread", unread_in_group))
@@ -283,10 +604,13 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             .on_hover_text(tr("Mark every notification in this repository as read"))
                             .clicked()
                     {
-                        let ids: Vec<(std::sync::Arc<str>, String)> = group
+                        let ids: Vec<(std::sync::Arc<str>, String)> = indices
                             .iter()
-                            .filter(|note| note.unread)
-                            .map(|note| (note.account_id.clone(), note.id.clone()))
+                            .filter(|idx| notes[**idx].unread)
+                            .map(|idx| {
+                                let note = &notes[*idx];
+                                (note.account_id.clone(), note.id.clone())
+                            })
                             .collect();
                         for (account_id, id) in ids {
                             app.mark_notification_read(&account_id, &id);
@@ -296,82 +620,204 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             });
             ui.add_space(4.0);
             card(ui, p, |ui| {
-                for (idx, note) in group.iter().enumerate() {
-                    if idx > 0 {
+                for (row, index) in indices.iter().enumerate() {
+                    if row > 0 {
                         ui.separator();
                     }
-                    note_row(app, ui, p, note);
+                    let selected = app.notification_ui.selected == *index;
+                    note_row(app, ui, p, &notes[*index], selected, now);
                 }
             });
             ui.add_space(10.0);
         }
     } else {
         card(ui, p, |ui| {
-            for (idx, note) in notes.iter().enumerate() {
-                if idx > 0 {
+            for (index, note) in notes.iter().enumerate() {
+                if index > 0 {
                     ui.separator();
                 }
-                note_row(app, ui, p, note);
+                let selected = app.notification_ui.selected == index;
+                note_row(app, ui, p, note, selected, now);
             }
         });
     }
 }
 
-fn note_row(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, note: &Notification) {
-    ui.horizontal(|ui| {
-        if note.unread {
-            let pos = ui.cursor().left_top();
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(pos + egui::vec2(0.0, 2.0), egui::vec2(3.0, 32.0)),
-                1.0,
-                p.gold,
-            );
-            ui.add_space(7.0);
-        } else {
-            ui.add_space(10.0);
-        }
-        forge_dot(ui, p, &app.forge_for(&note.account_id));
-        ui.vertical(|ui| {
+fn note_row(
+    app: &mut JigitApp,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    note: &Notification,
+    selected: bool,
+    now: i64,
+) {
+    let prefs = &app.config.ui;
+    let is_repo_muted = repo_muted(prefs, &note.repo_full_name);
+    let is_thread_muted = thread_muted(prefs, &note.account_id, &note.id);
+    let snooze_until = snoozed_until(prefs, &note.account_id, &note.id, now);
+    egui::Frame::default()
+        .fill(if selected { p.brand_soft } else { p.panel })
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(6, 6))
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&note.subject_title)
-                        .strong()
-                        .color(if note.unread { p.text } else { p.muted }),
-                );
-                subject_badge(ui, p, note.subject_type);
-                if is_mention(note) {
-                    badge(ui, p, tr("mention"), p.gold_soft, p.warning);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(note.repo_full_name.as_ref())
-                        .small()
-                        .color(p.muted),
-                );
-                ui.label(
-                    RichText::new(tr(note.reason.as_str()))
-                        .small()
-                        .color(p.muted),
-                );
-                if let Some(dt) = note.updated_at {
-                    ui.label(
-                        RichText::new(super::relative_time(dt))
-                            .small()
-                            .color(p.muted),
+                if note.unread {
+                    let pos = ui.cursor().left_top();
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            pos + egui::vec2(0.0, 2.0),
+                            egui::vec2(3.0, 32.0),
+                        ),
+                        1.0,
+                        p.gold,
                     );
+                    ui.add_space(7.0);
+                } else {
+                    ui.add_space(10.0);
                 }
+                forge_dot(ui, p, &app.forge_for(&note.account_id));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(&note.subject_title)
+                                .strong()
+                                .color(if note.unread { p.text } else { p.muted }),
+                        );
+                        subject_badge(ui, p, note.subject_type);
+                        if is_mention(note) {
+                            badge(ui, p, tr("mention"), p.gold_soft, p.warning);
+                        }
+                        if is_repo_muted {
+                            badge(ui, p, tr("muted repo"), p.canvas, p.muted);
+                        }
+                        if is_thread_muted {
+                            badge(ui, p, tr("muted thread"), p.canvas, p.muted);
+                        }
+                        if snooze_until.is_some() {
+                            badge(ui, p, tr("snoozed"), p.gold_soft, p.warning);
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(note.repo_full_name.as_ref())
+                                .small()
+                                .color(p.muted),
+                        );
+                        ui.label(
+                            RichText::new(tr(note.reason.as_str()))
+                                .small()
+                                .color(p.muted),
+                        );
+                        if let Some(dt) = note.updated_at {
+                            ui.label(
+                                RichText::new(super::relative_time(dt))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(RichText::new(tr("Open")).small().color(p.brand_strong))
+                        .on_hover_text(&note.html_url)
+                        .clicked()
+                    {
+                        open_notification(app, note);
+                    }
+                    if note.unread
+                        && ui
+                            .button(RichText::new(tr("Mark read")).small().color(p.brand_strong))
+                            .clicked()
+                    {
+                        app.mark_notification_read(&note.account_id, &note.id);
+                    }
+                    ui.menu_button(RichText::new(tr("More")).small().color(p.text), |ui| {
+                        if is_repo_muted {
+                            if ui.button(tr("Unmute repository")).clicked() {
+                                app.toggle_mute_notification_repo(&note.repo_full_name);
+                                ui.close();
+                            }
+                        } else if ui.button(tr("Mute repository")).clicked() {
+                            app.toggle_mute_notification_repo(&note.repo_full_name);
+                            ui.close();
+                        }
+                        if is_thread_muted {
+                            if ui.button(tr("Unmute this thread")).clicked() {
+                                app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                                ui.close();
+                            }
+                        } else if ui.button(tr("Mute this thread")).clicked() {
+                            app.toggle_mute_notification_thread(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button(tr("Snooze 1 hour")).clicked() {
+                            app.snooze_notification(&note.account_id, &note.id, SNOOZE_HOUR);
+                            ui.close();
+                        }
+                        if ui.button(tr("Snooze 1 day")).clicked() {
+                            app.snooze_notification(&note.account_id, &note.id, SNOOZE_DAY);
+                            ui.close();
+                        }
+                        if ui.button(tr("Snooze 1 week")).clicked() {
+                            app.snooze_notification(&note.account_id, &note.id, SNOOZE_WEEK);
+                            ui.close();
+                        }
+                        if snooze_until.is_some() && ui.button(tr("Unsnooze")).clicked() {
+                            app.unsnooze_notification(&note.account_id, &note.id);
+                            ui.close();
+                        }
+                    });
+                });
             });
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if note.unread
-                && ui
-                    .button(RichText::new(tr("Mark read")).small().color(p.brand_strong))
-                    .clicked()
-            {
-                app.mark_notification_read(&note.account_id, &note.id);
-            }
-            link_button(ui, p, tr("Open"), &note.html_url);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Notification;
+
+    fn note(account: &str, id: &str, repo: &str) -> Notification {
+        Notification {
+            id: id.into(),
+            account_id: account.into(),
+            repo_full_name: repo.into(),
+            subject_title: "Title".into(),
+            subject_type: SubjectType::Issue,
+            reason: "subscribed".into(),
+            unread: true,
+            html_url: format!("https://example.test/{repo}/issues/1"),
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn repo_thread_and_snooze_mute_rules() {
+        let mut prefs = UiPrefs::default();
+        let target = note("github:alice", "42", "acme/demo");
+        let other = note("github:alice", "43", "acme/other");
+        let now = 1_000;
+        assert!(!notification_hidden(&prefs, &target, now));
+
+        prefs.muted_notification_repos.push("acme/demo".into());
+        assert!(notification_hidden(&prefs, &target, now));
+        assert!(!notification_hidden(&prefs, &other, now));
+        prefs.muted_notification_repos.clear();
+
+        prefs
+            .muted_notification_threads
+            .push(thread_key("github:alice", "42"));
+        assert!(notification_hidden(&prefs, &target, now));
+        assert!(!notification_hidden(&prefs, &other, now));
+        prefs.muted_notification_threads.clear();
+
+        prefs.snoozed_notifications.push(SnoozedNotification {
+            key: thread_key("github:alice", "42"),
+            until: now + 60,
         });
-    });
+        assert!(notification_hidden(&prefs, &target, now));
+        assert!(!notification_hidden(&prefs, &target, now + 61));
+    }
 }

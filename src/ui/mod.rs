@@ -188,6 +188,7 @@ pub struct JigitApp {
     pub notification_filter: notifications::NotificationFilter,
     pub notification_grouped: bool,
     pub notification_forge: Option<ForgeKind>,
+    pub notification_ui: notifications::NotificationUiState,
     pub repository_view: repository::RepositoryState,
     pub tracked_repo_cache: HashMap<String, Repo>,
     pub tracked_repo_loading: Vec<String>,
@@ -281,6 +282,7 @@ impl JigitApp {
             notification_filter,
             notification_grouped,
             notification_forge,
+            notification_ui: notifications::NotificationUiState::default(),
             repository_view: repository::RepositoryState::default(),
             tracked_repo_cache: HashMap::new(),
             tracked_repo_loading: Vec::new(),
@@ -2110,6 +2112,9 @@ impl eframe::App for JigitApp {
 
         if self.view != View::Dashboard && !self.dashboard_overviews.is_empty() {
             self.dashboard_overviews.clear();
+        }
+        if self.view == View::Notifications {
+            notifications::handle_keys(self, ui.ctx());
         }
         self.handle_vim_mode(ui.ctx());
         self.handle_shortcuts(ui.ctx());

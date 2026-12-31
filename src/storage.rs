@@ -168,6 +168,13 @@ pub struct TrackedRepo {
     pub full_name: String,
 }
 
+/// A notification hidden locally until a timestamp (seconds since epoch).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnoozedNotification {
+    pub key: String,
+    pub until: i64,
+}
+
 /// Non-secret interface preferences persisted between launches.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UiPrefs {
@@ -194,6 +201,15 @@ pub struct UiPrefs {
     /// Last local repository path used by the Local working copy panel.
     #[serde(default)]
     pub local_git_path: String,
+    /// Repository full names whose notifications are muted locally.
+    #[serde(default)]
+    pub muted_notification_repos: Vec<String>,
+    /// `account_id:notification_id` keys of muted notification threads.
+    #[serde(default)]
+    pub muted_notification_threads: Vec<String>,
+    /// Locally snoozed notification threads with their expiry.
+    #[serde(default)]
+    pub snoozed_notifications: Vec<SnoozedNotification>,
 }
 
 impl Default for UiPrefs {
@@ -210,6 +226,9 @@ impl Default for UiPrefs {
             notification_grouped: default_notification_grouped(),
             saved_searches: Vec::new(),
             local_git_path: String::new(),
+            muted_notification_repos: Vec::new(),
+            muted_notification_threads: Vec::new(),
+            snoozed_notifications: Vec::new(),
         }
     }
 }
