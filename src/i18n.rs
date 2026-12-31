@@ -1929,6 +1929,10 @@ fn russian(text: &str) -> Option<&'static str> {
         "Clear search" => "Сбросить поиск",
         "Show all notifications again" => "Снова показать все уведомления",
         "No notifications match the current search." => "Нет уведомлений под текущий поиск.",
+        "Accelerated scrolling" => "Ускоренная прокрутка",
+        "Speed up during fast repeated wheel notches and touchpad flicks, like macOS/Firefox" => {
+            "Ускоряет прокрутку при быстрых повторных щелчках колеса и резких свайпах тачпада, как в macOS/Firefox"
+        }
         _ => return None,
     })
 }

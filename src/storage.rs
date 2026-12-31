@@ -66,9 +66,12 @@ pub struct AppConfig {
     /// Interface language.
     #[serde(default)]
     pub language: Language,
-    /// Mouse wheel scrolling speed in points per notch.
+    /// Mouse wheel scrolling speed in points per notch (30–200).
     #[serde(default = "default_scroll_speed")]
     pub scroll_speed: f32,
+    /// Accelerate scrolling during fast repeated wheel notches / touchpad flicks.
+    #[serde(default = "default_scroll_acceleration")]
+    pub scroll_acceleration: bool,
     /// Interface zoom factor (1.0 = 100%).
     #[serde(default = "default_ui_zoom")]
     pub ui_zoom: f32,
@@ -104,6 +107,7 @@ impl Default for AppConfig {
             proxy: String::new(),
             language: Language::English,
             scroll_speed: default_scroll_speed(),
+            scroll_acceleration: default_scroll_acceleration(),
             ui_zoom: default_ui_zoom(),
             follow_system_theme: false,
             max_parallel_downloads: default_parallel_downloads(),
@@ -139,6 +143,10 @@ pub const DEFAULT_SCROLL_SPEED: f32 = 64.0;
 
 fn default_scroll_speed() -> f32 {
     DEFAULT_SCROLL_SPEED
+}
+
+fn default_scroll_acceleration() -> bool {
+    true
 }
 
 fn default_ui_zoom() -> f32 {

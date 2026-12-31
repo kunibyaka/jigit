@@ -250,14 +250,31 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             ui.label(RichText::new(tr("Wheel scroll speed")).color(p.text));
             let mut speed = app.config.scroll_speed;
             if ui
-                .add(egui::Slider::new(&mut speed, 30.0..=120.0).step_by(2.0))
-                .on_hover_text(tr("Points scrolled per mouse wheel notch"))
+                .add(egui::Slider::new(&mut speed, 30.0..=200.0).step_by(2.0))
+                .on_hover_text(tr(
+                    "Points scrolled per mouse wheel notch; touchpad scrolling scales proportionally",
+                ))
                 .changed()
             {
-                app.config.scroll_speed = speed.clamp(30.0, 120.0);
+                app.config.scroll_speed = speed.clamp(30.0, 200.0);
                 changed = true;
             }
         });
+        ui.add_space(4.0);
+        let mut scroll_acceleration = app.config.scroll_acceleration;
+        if ui
+            .checkbox(
+                &mut scroll_acceleration,
+                RichText::new(tr("Accelerated scrolling")).color(p.text),
+            )
+            .on_hover_text(tr(
+                "Speed up during fast repeated wheel notches and touchpad flicks, like macOS/Firefox",
+            ))
+            .changed()
+        {
+            app.config.scroll_acceleration = scroll_acceleration;
+            changed = true;
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Parallel downloads")).color(p.text));

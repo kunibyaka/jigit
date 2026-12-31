@@ -262,10 +262,15 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   pages. Demo mode mutates local state instead of network. Successful
   workspaces are saved to `cache/<account>.json` and loaded on the next launch
   before the background refresh finishes.
-- **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64 pt per
-  wheel notch), `ui_zoom` (0.8–1.4 via `Context::set_zoom_factor`) and
+- **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64, range
+  30–200 pt per wheel notch), `scroll_acceleration` (default on; accelerates
+  repeated wheel notches up to 2.5× and touchpad flick velocity up to 2×),
+  `ui_zoom` (0.8–1.4 via `Context::set_zoom_factor`) and
   `follow_system_theme` (uses `Context::system_theme`) are applied in
-  `JigitApp::ui`. Settings exposes sliders/checkbox for all three.
+  `JigitApp::ui` / `raw_input_hook`. `raw_input_hook` scales touchpad
+  `MouseWheelUnit::Point` events by `scroll_speed / 64`, while egui scales
+  `Line` events via `InputOptions::line_scroll_speed`; both receive the
+  acceleration multiplier. Settings exposes sliders/checkboxes for all of them.
 - **Localization:** every static UI literal is wrapped in `i18n::tr`;
   `tr_fmt!` (defined in `src/i18n.rs`) provides generated arms for translated
   `format!` templates and falls back to plain `format!`. Named captures in

@@ -37,17 +37,17 @@ pub fn tracked_repo_key(account_id: &str, full_name: &str) -> String {
     tr_fmt!("{}::{}", account_id, full_name)
 }
 
-/// Scale smooth touchpad scroll deltas; line-based wheel events are already
-/// scaled by egui through `InputOptions::line_scroll_speed`.
-pub fn scale_touchpad_scroll(events: &mut [egui::Event], factor: f32) {
+/// Scale smooth touchpad scroll deltas by the user speed setting and apply
+/// scroll acceleration to both touchpad Point and discrete wheel Line events
+/// (egui also scales Line deltas by `InputOptions::line_scroll_speed`).
+pub fn scale_wheel_scroll(events: &mut [egui::Event], point_factor: f32, line_accel: f32) {
     for event in events {
-        if let egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta,
-            ..
-        } = event
-        {
-            *delta *= factor;
+        if let egui::Event::MouseWheel { unit, delta, .. } = event {
+            match unit {
+                egui::MouseWheelUnit::Point => *delta *= point_factor,
+                egui::MouseWheelUnit::Line => *delta *= line_accel,
+                _ => {}
+            }
         }
     }
 }
@@ -161,6 +161,9 @@ pub struct JigitApp {
     pub applied_theme: ThemeMode,
     applied_zoom: f32,
     applied_scroll_speed: f32,
+    last_scroll_time: Option<Instant>,
+    scroll_velocity: f32,
+    wheel_streak: u32,
     pub search: String,
     pub focus_search: bool,
     pub status: Option<(String, bool)>,
@@ -248,6 +251,9 @@ impl JigitApp {
             applied_theme: ThemeMode::Light,
             applied_zoom: 0.0,
             applied_scroll_speed: 0.0,
+            last_scroll_time: None,
+            scroll_velocity: 0.0,
+            wheel_streak: 0,
             search,
             focus_search: false,
             status: None,
@@ -2008,7 +2014,7 @@ impl eframe::App for JigitApp {
             ui.ctx().set_zoom_factor(zoom);
             self.applied_zoom = zoom;
         }
-        let scroll_speed = self.config.scroll_speed.clamp(25.0, 160.0);
+        let scroll_speed = self.config.scroll_speed.clamp(25.0, 200.0);
         if (self.applied_scroll_speed - scroll_speed).abs() > 0.01 {
             ui.ctx().options_mut(|options| {
                 options.input_options.line_scroll_speed = scroll_speed;
@@ -2048,13 +2054,53 @@ impl eframe::App for JigitApp {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        // egui only applies `line_scroll_speed` to Line wheel events. Scale
-        // touchpad Point deltas by the same user setting relative to default.
-        let factor =
-            (self.config.scroll_speed / crate::storage::DEFAULT_SCROLL_SPEED).clamp(0.25, 3.0);
-        if (factor - 1.0).abs() > 0.001 {
-            scale_touchpad_scroll(&mut raw_input.events, factor);
+        let now = Instant::now();
+        let mut line_events = 0u32;
+        let mut point_delta = 0.0f32;
+        for event in &raw_input.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                match unit {
+                    egui::MouseWheelUnit::Line => line_events += 1,
+                    egui::MouseWheelUnit::Point => point_delta += delta.x.abs() + delta.y.abs(),
+                    _ => {}
+                }
+            }
         }
+        let gap = self.last_scroll_time.map(|time| now.duration_since(time));
+        if line_events == 0 && point_delta == 0.0 {
+            if gap.is_some_and(|gap| gap > Duration::from_millis(220)) {
+                self.scroll_velocity = 0.0;
+                self.wheel_streak = 0;
+                self.last_scroll_time = None;
+            }
+            return;
+        }
+        let dt = gap
+            .map(|gap| gap.as_secs_f32().clamp(0.004, 0.1))
+            .unwrap_or(0.016);
+        if gap.is_some_and(|gap| gap > Duration::from_millis(180)) {
+            self.scroll_velocity = 0.0;
+            self.wheel_streak = 0;
+        }
+        let mut acceleration = 1.0f32;
+        if self.config.scroll_acceleration {
+            if line_events > 0 {
+                self.wheel_streak = self.wheel_streak.saturating_add(line_events);
+                let extra = self.wheel_streak.saturating_sub(1) as f32;
+                acceleration = (1.0 + extra * 0.18).min(2.5);
+            }
+            if point_delta > 0.0 {
+                let instantaneous = point_delta / dt;
+                self.scroll_velocity = self.scroll_velocity * 0.6 + instantaneous * 0.4;
+                let boost = (self.scroll_velocity / 2200.0).clamp(0.0, 1.0);
+                acceleration = acceleration.max(1.0 + boost);
+            }
+        }
+        self.last_scroll_time = Some(now);
+        let point_factor = (self.config.scroll_speed / crate::storage::DEFAULT_SCROLL_SPEED)
+            .clamp(0.25, 4.0)
+            * acceleration;
+        scale_wheel_scroll(&mut raw_input.events, point_factor, acceleration);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -2642,7 +2688,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn touchpad_point_scroll_scales_but_line_wheel_does_not() {
+    fn touchpad_point_scroll_scales_and_wheel_accelerates() {
         use egui::{Event, MouseWheelUnit, TouchPhase, Vec2};
         let mut events = vec![
             Event::MouseWheel {
@@ -2660,13 +2706,13 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ];
-        scale_touchpad_scroll(&mut events, 1.5);
+        scale_wheel_scroll(&mut events, 1.5 * 1.6, 1.6);
         match &events[0] {
-            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(3.0, -15.0)),
+            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(4.8, -24.0)),
             _ => panic!("expected wheel event"),
         }
         match &events[1] {
-            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(0.0, 1.0)),
+            Event::MouseWheel { delta, .. } => assert_eq!(*delta, Vec2::new(0.0, 1.6)),
             _ => panic!("expected wheel event"),
         }
     }
