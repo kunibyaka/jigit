@@ -241,6 +241,7 @@ pub struct JigitApp {
     wheel_streak: u32,
     pub search: String,
     pub focus_search: bool,
+    pub search_open: bool,
     pub status: Option<(String, bool)>,
     pub workspaces: HashMap<String, Workspace>,
     combined_repos_cache: Arc<Vec<Repo>>,
@@ -347,6 +348,7 @@ impl JigitApp {
             last_scroll_time: None,
             scroll_velocity: 0.0,
             wheel_streak: 0,
+            search_open: !search.is_empty(),
             search,
             focus_search: false,
             status: None,
@@ -1139,7 +1141,10 @@ impl JigitApp {
             ShortcutAction::Downloads => self.set_view(View::Downloads),
             ShortcutAction::Settings => self.set_view(View::Settings),
             ShortcutAction::Refresh => self.refresh_all(),
-            ShortcutAction::Search => self.focus_search = true,
+            ShortcutAction::Search => {
+                self.search_open = true;
+                self.focus_search = true;
+            }
             ShortcutAction::CopyRepoLink => self.copy_repository_link(ctx),
             ShortcutAction::CommandPalette => self.open_palette(),
             ShortcutAction::Back => {
@@ -2992,59 +2997,101 @@ impl JigitApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let search = ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut self.search)
-                                                .hint_text(tr("Search…"))
-                                                .desired_width(240.0),
-                                        )
-                                        .accessible_name("Search repositories and notifications")
-                                        .on_hover_text(
-                                            "Search repositories and notifications (Ctrl+F)",
-                                        );
                                     if self.focus_search {
-                                        search.request_focus();
-                                        self.focus_search = false;
+                                        self.search_open = true;
                                     }
-                                    let submitted = search.lost_focus()
-                                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                                    if search.changed() {
-                                        if self.repo_search.query != self.search.trim() {
-                                            self.repo_search.reset();
-                                        }
-                                        let query = self.search.trim().to_owned();
-                                        if !self.try_open_repo_url(&query)
-                                            && !self.search.is_empty()
-                                            && self.view != View::Notifications
-                                        {
-                                            self.set_view(View::Repositories);
-                                        }
-                                    }
-                                    if submitted && self.repo_search.loading.is_empty() {
-                                        if self.search.trim().is_empty() {
-                                        } else if crate::ui::repos::parse_repo_url(
-                                            self.search.trim(),
-                                        )
-                                        .is_some()
-                                        {
-                                            self.start_repo_search();
-                                        } else {
-                                            self.start_global_search();
-                                            self.set_view(View::Search);
-                                        }
-                                    }
-                                    if search.lost_focus() {
-                                        self.persist_ui_prefs();
-                                    }
-                                    if icons::icon_button(
+                                    let target = if self.search_open || !self.search.is_empty() {
+                                        1.0
+                                    } else {
+                                        0.0
+                                    };
+                                    let anim = ui.ctx().animate_value_with_time(
+                                        ui.make_persistent_id("top_search_expand"),
+                                        target,
+                                        0.18,
+                                    );
+                                    let eased = 1.0 - (1.0 - anim.clamp(0.0, 1.0)).powi(3);
+                                    let search_button = icons::icon_toggle(
                                         ui,
                                         p,
                                         icons::Icon::Search,
-                                        tr("Focus search (Ctrl+F)"),
+                                        self.search_open,
+                                        tr("Search (Ctrl+F)"),
                                     )
-                                    .clicked()
-                                    {
-                                        self.focus_search = true;
+                                    .on_hover_text(tr(
+                                        "Search repositories and notifications (Ctrl+F)",
+                                    ));
+                                    if search_button.clicked() {
+                                        if self.search_open && self.search.trim().is_empty() {
+                                            self.search_open = false;
+                                            self.focus_search = false;
+                                        } else {
+                                            self.search_open = true;
+                                            self.focus_search = true;
+                                        }
+                                    }
+                                    if anim > 0.01 {
+                                        let width = (280.0 * eased).max(1.0);
+                                        let search = ui
+                                            .add_sized(
+                                                [width, 28.0],
+                                                egui::TextEdit::singleline(&mut self.search)
+                                                    .hint_text(tr("Search…"))
+                                                    .clip_text(true),
+                                            )
+                                            .accessible_name(
+                                                "Search repositories and notifications",
+                                            )
+                                            .on_hover_text(
+                                                "Search repositories and notifications (Ctrl+F)",
+                                            );
+                                        if self.focus_search {
+                                            search.request_focus();
+                                            self.focus_search = false;
+                                        }
+                                        if search.has_focus()
+                                            && ui
+                                                .input(|input| input.key_pressed(egui::Key::Escape))
+                                        {
+                                            search.surrender_focus();
+                                            if self.search.trim().is_empty() {
+                                                self.search_open = false;
+                                            }
+                                        }
+                                        let submitted = search.lost_focus()
+                                            && ui
+                                                .input(|input| input.key_pressed(egui::Key::Enter));
+                                        if search.changed() {
+                                            if self.repo_search.query != self.search.trim() {
+                                                self.repo_search.reset();
+                                            }
+                                            let query = self.search.trim().to_owned();
+                                            if !self.try_open_repo_url(&query)
+                                                && !self.search.is_empty()
+                                                && self.view != View::Notifications
+                                            {
+                                                self.set_view(View::Repositories);
+                                            }
+                                        }
+                                        if submitted && self.repo_search.loading.is_empty() {
+                                            if self.search.trim().is_empty() {
+                                            } else if crate::ui::repos::parse_repo_url(
+                                                self.search.trim(),
+                                            )
+                                            .is_some()
+                                            {
+                                                self.start_repo_search();
+                                            } else {
+                                                self.start_global_search();
+                                                self.set_view(View::Search);
+                                            }
+                                        }
+                                        if search.lost_focus() {
+                                            self.persist_ui_prefs();
+                                            if self.search.trim().is_empty() {
+                                                self.search_open = false;
+                                            }
+                                        }
                                     }
                                     if icons::icon_button(
                                         ui,

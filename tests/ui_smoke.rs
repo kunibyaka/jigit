@@ -231,6 +231,16 @@ fn all_views_render_with_demo_data() {
     );
     maybe_save(&img, "dashboard-all.png");
 
+    // Animated top-bar search expanded with focus.
+    h.state_mut().search_open = true;
+    h.state_mut().focus_search = true;
+    h.run();
+    h.run();
+    let search_img = h.render().expect("render expanded top search");
+    maybe_save(&search_img, "dashboard-search.png");
+    h.state_mut().search_open = false;
+    h.run();
+
     let account_id = {
         let accounts = h.state_mut().all_accounts();
         accounts[0].id.clone()
