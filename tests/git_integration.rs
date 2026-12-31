@@ -200,6 +200,16 @@ async fn branches_fetch_pull_and_discard_workflow() {
 
     let work_path = work.to_str().unwrap().to_owned();
     let other_path = other.to_str().unwrap().to_owned();
+    run_ok(
+        &root,
+        &[
+            "--git-dir",
+            remote.to_str().unwrap(),
+            "symbolic-ref",
+            "HEAD",
+            "refs/heads/main",
+        ],
+    );
     jigit::git::clone(remote.to_str().unwrap(), &other_path)
         .await
         .unwrap();
