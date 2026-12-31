@@ -445,6 +445,29 @@ pub struct RepoUpstream {
     pub html_url: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct RepoPermissions {
+    #[serde(default)]
+    pub push: bool,
+    #[serde(default)]
+    pub triage: bool,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+impl RepoPermissions {
+    pub const NONE: Self = Self {
+        push: false,
+        triage: false,
+        admin: false,
+    };
+    pub const OWNER: Self = Self {
+        push: true,
+        triage: true,
+        admin: true,
+    };
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Repo {
     pub id: String,
@@ -463,6 +486,8 @@ pub struct Repo {
     pub open_issues: u64,
     pub updated_at: Option<DateTime<Utc>>,
     pub html_url: String,
+    #[serde(default)]
+    pub permissions: RepoPermissions,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

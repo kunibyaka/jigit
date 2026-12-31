@@ -10,8 +10,8 @@ use crate::model::{
     Account, ActivityDay, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile,
     ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
     LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
-    ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme,
-    RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
+    RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
     ReviewThreadComment, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
@@ -3333,6 +3333,31 @@ fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
         full_name: parent.full_name,
         html_url: parent.html_url,
     });
+    let owner_is_me = raw
+        .full_name
+        .split('/')
+        .next()
+        .is_some_and(|owner| owner.eq_ignore_ascii_case(&account.username));
+    let admin = owner_is_me
+        || raw
+            .permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.admin);
+    let push = admin
+        || raw
+            .permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.push || permissions.maintain);
+    let triage = push
+        || raw
+            .permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.triage);
+    let permissions = RepoPermissions {
+        push,
+        triage,
+        admin,
+    };
     Repo {
         id: format!("{}:{}", account.id, raw.full_name),
         account_id: account.id.clone(),
@@ -3351,6 +3376,7 @@ fn merge_repo(raw: GhRepo, account: &Account) -> Repo {
         // `pushed_at` so Last updates shows the most recent actual code push.
         updated_at: raw.pushed_at.or(raw.updated_at),
         html_url: raw.html_url,
+        permissions,
     }
 }
 
@@ -3470,8 +3496,22 @@ struct GhRepoRef {
     html_url: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct GhRepoPermissions {
+    #[serde(default)]
+    admin: bool,
+    #[serde(default)]
+    maintain: bool,
+    #[serde(default)]
+    push: bool,
+    #[serde(default)]
+    triage: bool,
+}
+
 #[derive(Debug, Deserialize)]
 struct GhRepo {
+    #[serde(default)]
+    permissions: Option<GhRepoPermissions>,
     full_name: String,
     description: Option<String>,
     #[serde(default)]

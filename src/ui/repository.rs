@@ -4883,7 +4883,9 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         ui.close();
                     }
                 }
-                if app.repository_view.repo_flags.contains_key(&key) {
+                if app.repository_view.repo_flags.contains_key(&key)
+                    && app.current_repo_permissions().admin
+                {
                     ui.separator();
                     if icons::menu_item(ui, p, icons::Icon::Trash, tr("Delete repository")) {
                         app.repository_view.delete_repo_confirm = true;
@@ -4956,7 +4958,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     app.toggle_star(&key);
                 }
             }
-            if app.repository_view.delete_repo_confirm {
+            if app.repository_view.delete_repo_confirm && app.current_repo_permissions().admin {
                 if icons::icon_button(ui, p, icons::Icon::Close, tr("Cancel")).clicked() {
                     app.repository_view.delete_repo_confirm = false;
                 }
@@ -5414,6 +5416,7 @@ fn show_file_viewer(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, file_pat
         }
         if file.content.is_some()
             && app.repository_view.file_edit.is_none()
+            && app.current_repo_permissions().push
             && ui
                 .add(subtle_button(p, tr("Edit")))
                 .on_hover_text(tr("Edit this file and commit the change"))
@@ -6060,8 +6063,10 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
 fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     app.ensure_repo_releases();
     let busy = app.repository_view.release_busy;
+    let can_push = app.current_repo_permissions().push;
     ui.horizontal(|ui| {
-        if app.repository_view.release_form.is_none()
+        if can_push
+            && app.repository_view.release_form.is_none()
             && !busy
             && icons::labeled_button(
                 ui,
@@ -6083,7 +6088,7 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             );
         }
     });
-    if app.repository_view.release_form.is_some() {
+    if can_push && app.repository_view.release_form.is_some() {
         ui.add_space(8.0);
         release_form_card(app, ui, p, key);
     }
@@ -6127,9 +6132,11 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     if releases_len == 0 {
         card(ui, p, |ui| {
             ui.label(
-                RichText::new(tr(
-                    "No releases published yet. Use \"New release\" to publish one.",
-                ))
+                RichText::new(if can_push {
+                    tr("No releases published yet. Use \"New release\" to publish one.")
+                } else {
+                    tr("No releases published yet.")
+                })
                 .color(p.muted),
             );
         });
@@ -6177,6 +6184,9 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                     .color(p.muted),
                             )
                             .on_hover_text(date.format("%Y-%m-%d %H:%M UTC").to_string());
+                        }
+                        if !can_push {
+                            return;
                         }
                         let confirming = app.repository_view.release_delete_confirm.as_deref()
                             == Some(release.id.as_str());
@@ -6318,7 +6328,8 @@ fn releases_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                 ui.add_space(4.0);
                 let attaching = app.repository_view.release_asset_target.as_deref()
                     == Some(release.id.as_str());
-                if attaching {
+                if !can_push {
+                } else if attaching {
                     ui.horizontal(|ui| {
                         let label = ui.label(
                             RichText::new(tr("File path"))
@@ -7274,12 +7285,26 @@ fn action_buttons(
     number: u64,
     state: ItemState,
     is_pull: bool,
+    author: &str,
     title: &str,
     body: Option<&str>,
     labels: &[String],
     assignees: &[String],
     milestone: Option<&Milestone>,
 ) {
+    let permissions = app.repo_permissions(account_id, repo);
+    let own_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == account_id)
+        .map(|account| account.username);
+    let can_manage = permissions.triage
+        || own_username
+            .as_deref()
+            .is_some_and(|username| username.eq_ignore_ascii_case(author));
+    if !can_manage {
+        return;
+    }
     ui.horizontal(|ui| {
         match state {
             ItemState::Closed => {
@@ -7328,35 +7353,37 @@ fn action_buttons(
                 app.repository_view.edit_body = body.unwrap_or_default().to_owned();
             }
         }
-        icons::menu_button(ui, p, icons::Icon::More, tr("More actions"), |ui| {
-            let labels_label = if app.repository_view.editing_labels {
-                tr("Close labels")
-            } else {
-                tr("Labels")
-            };
-            if icons::menu_item(ui, p, icons::Icon::Filter, labels_label) {
-                app.toggle_label_editor(account_id, repo, labels);
-                ui.close();
-            }
-            let assignees_label = if app.repository_view.editing_assignees {
-                tr("Close assignees")
-            } else {
-                tr("Assignees")
-            };
-            if icons::menu_item(ui, p, icons::Icon::User, assignees_label) {
-                app.toggle_assignee_editor(account_id, repo, assignees);
-                ui.close();
-            }
-            let milestone_label = if app.repository_view.editing_milestone {
-                tr("Close milestone")
-            } else {
-                tr("Milestone")
-            };
-            if icons::menu_item(ui, p, icons::Icon::Pin, milestone_label) {
-                app.toggle_milestone_editor(account_id, repo, milestone);
-                ui.close();
-            }
-        });
+        if permissions.triage {
+            icons::menu_button(ui, p, icons::Icon::More, tr("More actions"), |ui| {
+                let labels_label = if app.repository_view.editing_labels {
+                    tr("Close labels")
+                } else {
+                    tr("Labels")
+                };
+                if icons::menu_item(ui, p, icons::Icon::Filter, labels_label) {
+                    app.toggle_label_editor(account_id, repo, labels);
+                    ui.close();
+                }
+                let assignees_label = if app.repository_view.editing_assignees {
+                    tr("Close assignees")
+                } else {
+                    tr("Assignees")
+                };
+                if icons::menu_item(ui, p, icons::Icon::User, assignees_label) {
+                    app.toggle_assignee_editor(account_id, repo, assignees);
+                    ui.close();
+                }
+                let milestone_label = if app.repository_view.editing_milestone {
+                    tr("Close milestone")
+                } else {
+                    tr("Milestone")
+                };
+                if icons::menu_item(ui, p, icons::Icon::Pin, milestone_label) {
+                    app.toggle_milestone_editor(account_id, repo, milestone);
+                    ui.close();
+                }
+            });
+        }
     });
 }
 
@@ -8133,6 +8160,7 @@ fn review_section(
         }
     }
     ui.add_space(8.0);
+    let can_approve = app.repo_permissions(account_id, repo).push;
     if app.repository_view.review_open {
         ui.label(RichText::new(tr("Verdict")).small().strong().color(p.muted));
         ui.horizontal(|ui| {
@@ -8141,6 +8169,9 @@ fn review_section(
                 ReviewEvent::Approve,
                 ReviewEvent::RequestChanges,
             ] {
+                if !can_approve && event != ReviewEvent::Comment {
+                    continue;
+                }
                 let selected = app.repository_view.review_event == event;
                 if ui
                     .add(
@@ -9306,6 +9337,16 @@ fn issue_comment_card(
 fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Issue, key: &str) {
     let account_id = issue.account_id.as_ref();
     let repo = issue.repo_full_name.as_ref();
+    let permissions = app.repo_permissions(account_id, repo);
+    let own_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == account_id)
+        .map(|account| account.username);
+    let is_author = own_username
+        .as_deref()
+        .is_some_and(|username| username.eq_ignore_ascii_case(&issue.author));
+    let can_manage = permissions.triage || is_author;
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
 
@@ -9313,14 +9354,15 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Labels")).small().strong().color(p.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::icon_toggle(
-                    ui,
-                    p,
-                    icons::Icon::Edit,
-                    app.repository_view.editing_labels,
-                    tr("Edit labels"),
-                )
-                .clicked()
+                if permissions.triage
+                    && icons::icon_toggle(
+                        ui,
+                        p,
+                        icons::Icon::Edit,
+                        app.repository_view.editing_labels,
+                        tr("Edit labels"),
+                    )
+                    .clicked()
                 {
                     app.toggle_label_editor(account_id, repo, &issue.labels);
                 }
@@ -9335,7 +9377,7 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             });
         }
-        if app.repository_view.editing_labels {
+        if permissions.triage && app.repository_view.editing_labels {
             label_editor(app, ui, p, account_id, repo, issue.number, false);
         }
         ui.add_space(8.0);
@@ -9351,14 +9393,15 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                     .color(p.muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::icon_toggle(
-                    ui,
-                    p,
-                    icons::Icon::Edit,
-                    app.repository_view.editing_assignees,
-                    tr("Edit assignees"),
-                )
-                .clicked()
+                if permissions.triage
+                    && icons::icon_toggle(
+                        ui,
+                        p,
+                        icons::Icon::Edit,
+                        app.repository_view.editing_assignees,
+                        tr("Edit assignees"),
+                    )
+                    .clicked()
                 {
                     app.toggle_assignee_editor(account_id, repo, &issue.assignees);
                 }
@@ -9373,7 +9416,7 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             });
         }
-        if app.repository_view.editing_assignees {
+        if permissions.triage && app.repository_view.editing_assignees {
             assignee_editor(app, ui, p, account_id, repo, issue.number, false);
         }
         ui.add_space(8.0);
@@ -9389,14 +9432,15 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                     .color(p.muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::icon_toggle(
-                    ui,
-                    p,
-                    icons::Icon::Edit,
-                    app.repository_view.editing_milestone,
-                    tr("Edit milestone"),
-                )
-                .clicked()
+                if permissions.triage
+                    && icons::icon_toggle(
+                        ui,
+                        p,
+                        icons::Icon::Edit,
+                        app.repository_view.editing_milestone,
+                        tr("Edit milestone"),
+                    )
+                    .clicked()
                 {
                     app.toggle_milestone_editor(account_id, repo, issue.milestone.as_ref());
                 }
@@ -9407,7 +9451,7 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
         } else {
             ui.label(RichText::new(tr("No milestone")).small().color(p.muted));
         }
-        if app.repository_view.editing_milestone {
+        if permissions.triage && app.repository_view.editing_milestone {
             milestone_editor(app, ui, p, account_id, repo, issue.number, false);
         }
         ui.add_space(8.0);
@@ -9505,61 +9549,63 @@ fn issue_sidebar(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, issue: &Iss
                 }
             });
         });
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(8.0);
+        if can_manage {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
 
-        // Actions
-        ui.label(RichText::new(tr("Actions")).small().strong().color(p.muted));
-        ui.horizontal_wrapped(|ui| {
-            let editing = app.repository_view.editing;
-            if icons::labeled_button(
-                ui,
-                p,
-                icons::Icon::Edit,
-                if editing {
-                    tr("Cancel edit")
-                } else {
-                    tr("Edit")
-                },
-                tr("Edit title and description"),
-            )
-            .clicked()
-            {
-                if editing {
-                    app.repository_view.editing = false;
-                } else {
-                    app.repository_view.editing = true;
-                    app.repository_view.edit_title = issue.title.clone();
-                    app.repository_view.edit_body = issue.body.clone().unwrap_or_default();
-                }
-            }
-            let state_label = if issue.state == ItemState::Closed {
-                tr("Reopen")
-            } else {
-                tr("Close")
-            };
-            let state_icon = if issue.state == ItemState::Closed {
-                icons::Icon::Check
-            } else {
-                icons::Icon::Close
-            };
-            if icons::labeled_button(ui, p, state_icon, state_label, tr("Change issue state"))
-                .clicked()
-            {
-                app.set_item_state(
-                    account_id,
-                    repo,
-                    issue.number,
-                    false,
-                    if issue.state == ItemState::Closed {
-                        ItemState::Open
+            // Actions
+            ui.label(RichText::new(tr("Actions")).small().strong().color(p.muted));
+            ui.horizontal_wrapped(|ui| {
+                let editing = app.repository_view.editing;
+                if icons::labeled_button(
+                    ui,
+                    p,
+                    icons::Icon::Edit,
+                    if editing {
+                        tr("Cancel edit")
                     } else {
-                        ItemState::Closed
+                        tr("Edit")
                     },
-                );
-            }
-        });
+                    tr("Edit title and description"),
+                )
+                .clicked()
+                {
+                    if editing {
+                        app.repository_view.editing = false;
+                    } else {
+                        app.repository_view.editing = true;
+                        app.repository_view.edit_title = issue.title.clone();
+                        app.repository_view.edit_body = issue.body.clone().unwrap_or_default();
+                    }
+                }
+                let state_label = if issue.state == ItemState::Closed {
+                    tr("Reopen")
+                } else {
+                    tr("Close")
+                };
+                let state_icon = if issue.state == ItemState::Closed {
+                    icons::Icon::Check
+                } else {
+                    icons::Icon::Close
+                };
+                if icons::labeled_button(ui, p, state_icon, state_label, tr("Change issue state"))
+                    .clicked()
+                {
+                    app.set_item_state(
+                        account_id,
+                        repo,
+                        issue.number,
+                        false,
+                        if issue.state == ItemState::Closed {
+                            ItemState::Open
+                        } else {
+                            ItemState::Closed
+                        },
+                    );
+                }
+            });
+        }
     });
 }
 
@@ -9825,6 +9871,15 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
     });
     ui.add_space(4.0);
     let forge = app.forge_for(&pull.account_id);
+    let permissions = app.repo_permissions(&pull.account_id, &pull.repo_full_name);
+    let own_username = app
+        .all_accounts()
+        .into_iter()
+        .find(|account| account.id == pull.account_id.as_ref())
+        .map(|account| account.username);
+    let is_pull_author = own_username
+        .as_deref()
+        .is_some_and(|username| username.eq_ignore_ascii_case(&pull.author));
     card(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -9926,20 +9981,22 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     if reviewers.is_empty() {
                         ui.label(RichText::new(tr("None")).small().color(p.muted));
                     }
+                    let can_assign_reviewers = permissions.triage || permissions.push;
                     for reviewer in &reviewers {
                         user_label(ui, p, reviewer);
-                        if ui
-                            .add_enabled_ui(!reviewers_busy, |ui| {
-                                icons::icon_button_colored(
-                                    ui,
-                                    p,
-                                    icons::Icon::Close,
-                                    &tr_fmt!("Remove reviewer {}", reviewer),
-                                    p.danger,
-                                )
-                            })
-                            .inner
-                            .clicked()
+                        if can_assign_reviewers
+                            && ui
+                                .add_enabled_ui(!reviewers_busy, |ui| {
+                                    icons::icon_button_colored(
+                                        ui,
+                                        p,
+                                        icons::Icon::Close,
+                                        &tr_fmt!("Remove reviewer {}", reviewer),
+                                        p.danger,
+                                    )
+                                })
+                                .inner
+                                .clicked()
                         {
                             app.update_pull_reviewers(
                                 &pull.account_id,
@@ -9950,34 +10007,37 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                             );
                         }
                     }
-                }
-                let label = ui.label(RichText::new(tr("Add reviewer")).small().color(p.muted));
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.repository_view.reviewer_draft)
-                        .hint_text(tr("username"))
-                        .desired_width(140.0),
-                )
-                .labelled_by(label.id);
-                let can_add =
-                    !reviewers_busy && !app.repository_view.reviewer_draft.trim().is_empty();
-                if ui
-                    .add_enabled(can_add, subtle_button(p, tr("Request")))
-                    .clicked()
-                {
-                    let name = app
-                        .repository_view
-                        .reviewer_draft
-                        .trim()
-                        .trim_start_matches('@')
-                        .to_owned();
-                    if !name.is_empty() {
-                        app.update_pull_reviewers(
-                            &pull.account_id,
-                            &pull.repo_full_name,
-                            pull.number,
-                            vec![name],
-                            Vec::new(),
-                        );
+                    if can_assign_reviewers {
+                        let label =
+                            ui.label(RichText::new(tr("Add reviewer")).small().color(p.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.repository_view.reviewer_draft)
+                                .hint_text(tr("username"))
+                                .desired_width(140.0),
+                        )
+                        .labelled_by(label.id);
+                        let can_add = !reviewers_busy
+                            && !app.repository_view.reviewer_draft.trim().is_empty();
+                        if ui
+                            .add_enabled(can_add, subtle_button(p, tr("Request")))
+                            .clicked()
+                        {
+                            let name = app
+                                .repository_view
+                                .reviewer_draft
+                                .trim()
+                                .trim_start_matches('@')
+                                .to_owned();
+                            if !name.is_empty() {
+                                app.update_pull_reviewers(
+                                    &pull.account_id,
+                                    &pull.repo_full_name,
+                                    pull.number,
+                                    vec![name],
+                                    Vec::new(),
+                                );
+                            }
+                        }
                     }
                 }
                 if reviewers_busy {
@@ -9995,13 +10055,14 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
             pull.number,
             pull.state,
             true,
+            &pull.author,
             &pull.title,
             pull.body.as_deref(),
             &pull.labels,
             &pull.assignees,
             pull.milestone.as_ref(),
         );
-        if app.repository_view.editing_labels {
+        if permissions.triage && app.repository_view.editing_labels {
             label_editor(
                 app,
                 ui,
@@ -10012,7 +10073,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 true,
             );
         }
-        if app.repository_view.editing_assignees {
+        if permissions.triage && app.repository_view.editing_assignees {
             assignee_editor(
                 app,
                 ui,
@@ -10023,7 +10084,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 true,
             );
         }
-        if app.repository_view.editing_milestone {
+        if permissions.triage && app.repository_view.editing_milestone {
             milestone_editor(
                 app,
                 ui,
@@ -10041,7 +10102,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     .registry
                     .get(&app.forge_for(&pull.account_id))
                     .is_some_and(|adapter| adapter.supports_draft_toggle());
-            if draft_supported {
+            if draft_supported && (permissions.push || is_pull_author) {
                 let is_draft = pull.state == ItemState::Draft;
                 let label = if is_draft {
                     tr("Mark ready for review")
@@ -10062,7 +10123,8 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                 }
                 ui.add_space(4.0);
             }
-            if app.repository_view.merge_open {
+            if !permissions.push {
+            } else if app.repository_view.merge_open {
                 ui.label(
                     RichText::new(tr("Merge method"))
                         .small()
@@ -10224,6 +10286,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     &pull.account_id,
                     &pull.repo_full_name,
                     pull.number,
+                    &pull.author,
                 );
                 pull_files_section(
                     app,
@@ -10380,6 +10443,7 @@ fn pull_checks_section(
     }
     ui.add_space(6.0);
     let busy = app.repository_view.ci_action_busy || checks_loading || jobs_loading;
+    let can_push = app.repo_permissions(account_id, repo).push;
     ui.horizontal(|ui| {
         if ui
             .add_enabled_ui(!busy, |ui| {
@@ -10412,25 +10476,27 @@ fn pull_checks_section(
                 app.load_check_logs(account_id, repo, number);
             }
         }
-        if ui
-            .add_enabled_ui(!busy, |ui| {
-                icons::icon_button(ui, p, icons::Icon::Play, tr("Rerun failed checks"))
-            })
-            .inner
-            .on_hover_text(tr("Re-run failed workflow jobs or pipeline jobs"))
-            .clicked()
-        {
-            app.rerun_checks(account_id, repo, number);
-        }
-        if ui
-            .add_enabled_ui(!busy, |ui| {
-                icons::icon_button(ui, p, icons::Icon::Stop, tr("Cancel running checks"))
-            })
-            .inner
-            .on_hover_text(tr("Cancel in-progress workflow runs or pipelines"))
-            .clicked()
-        {
-            app.cancel_checks(account_id, repo, number);
+        if can_push {
+            if ui
+                .add_enabled_ui(!busy, |ui| {
+                    icons::icon_button(ui, p, icons::Icon::Play, tr("Rerun failed checks"))
+                })
+                .inner
+                .on_hover_text(tr("Re-run failed workflow jobs or pipeline jobs"))
+                .clicked()
+            {
+                app.rerun_checks(account_id, repo, number);
+            }
+            if ui
+                .add_enabled_ui(!busy, |ui| {
+                    icons::icon_button(ui, p, icons::Icon::Stop, tr("Cancel running checks"))
+                })
+                .inner
+                .on_hover_text(tr("Cancel in-progress workflow runs or pipelines"))
+                .clicked()
+            {
+                app.cancel_checks(account_id, repo, number);
+            }
         }
     });
     if app
@@ -10712,6 +10778,7 @@ fn review_threads_section(
     account_id: &str,
     repo: &str,
     number: u64,
+    pull_author: &str,
 ) {
     let key = comments_key(account_id, repo, number);
     if app
@@ -10768,6 +10835,10 @@ fn review_threads_section(
         .find(|account| account.id == account_id)
         .map(|account| account.username)
         .unwrap_or_default();
+    let permissions = app.repo_permissions(account_id, repo);
+    let can_resolve = permissions.push
+        || account_username.eq_ignore_ascii_case(pull_author)
+        || permissions.triage;
     for thread in &threads {
         let resolved = thread.resolved == Some(true);
         card(ui, p, |ui| {
@@ -10785,7 +10856,7 @@ fn review_threads_section(
                     };
                     ui.label(RichText::new(location).monospace().small().color(p.muted));
                 }
-                if thread.resolvable {
+                if thread.resolvable && can_resolve {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if resolved {
                             tr("Unresolve")
@@ -10912,10 +10983,11 @@ fn review_threads_section(
                 } else {
                     app.repository_view.thread_reply_form = Some(form);
                 }
-            } else if ui
-                .add_enabled(!busy, subtle_button(p, tr("Reply")))
-                .on_hover_text(tr("Reply to this review thread"))
-                .clicked()
+            } else if can_resolve
+                && ui
+                    .add_enabled(!busy, subtle_button(p, tr("Reply")))
+                    .on_hover_text(tr("Reply to this review thread"))
+                    .clicked()
             {
                 app.repository_view.thread_reply_form = Some((thread.id.clone(), String::new()));
             }

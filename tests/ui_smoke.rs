@@ -441,6 +441,7 @@ fn all_views_render_with_demo_data() {
         open_issues: 2,
         updated_at: None,
         html_url: "https://github.com/someone/remote-player".into(),
+        permissions: jigit::model::RepoPermissions::NONE,
     });
     h.run();
     let repos_search_img = h.render().expect("render repository search results");

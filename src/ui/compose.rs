@@ -138,10 +138,17 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         });
         ui.add_space(8.0);
 
-        let repos = app
-            .workspace_for(&app.compose.account_id)
+        let account_id = app.compose.account_id.clone();
+        let repos: Vec<_> = app
+            .workspace_for(&account_id)
             .map(|w| w.repos.clone())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|repo| {
+                app.compose.mode != ComposeMode::PullRequest
+                    || app.repo_permissions(&account_id, &repo.full_name).push
+            })
+            .collect();
         if !repos.is_empty() {
             let selected = if app.compose.repo.is_empty() {
                 "Choose or type a repository".to_owned()

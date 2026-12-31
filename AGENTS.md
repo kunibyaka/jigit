@@ -324,6 +324,19 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   status line and by desktop notification. **Refresh checks** triggers the same
   reload manually, preserving prior states in `check_previous` for completion
   detection.
+- **Permissions:** `Repo.permissions: RepoPermissions { push, triage, admin }`
+  is filled by adapters from GitHub `permissions` (plus owner fallback),
+  GitLab `permissions.project_access/group_access` access levels (Developer+
+  push/triage, Owner/admin, plus namespace-owner fallback), Forgejo
+  `permissions.push/admin` (plus owner fallback), and `OWNER` in the demo.
+  `JigitApp::repo_permissions` / `current_repo_permissions` expose effective
+  flags with ownership/demo fallbacks. UI gates: release create/edit/delete and
+  asset attach, file edit, repository deletion (admin), issue/PR edit/close
+  (author or triage), labels/assignees/milestone/reviewers (triage), draft
+  toggle (author or push), merge/CI rerun-cancel/Approve+Request-changes
+  (push), review-thread resolve/reply (push, triage or PR author), and bulk
+  close/reopen in tracked lists (author or triage per row). PR compose filters
+  repositories to pushable ones.
 - **Review actions & forge parity:** `delete_comment`, `comment_reactions`,
   `toggle_comment_reaction`, `pull_request_reviewers` /
   `update_pull_request_reviewers` and `set_pull_request_draft` are implemented

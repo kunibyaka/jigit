@@ -14,9 +14,9 @@ use crate::model::{
     Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
     GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
     Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
-    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
-    ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
-    UserOverview, UserProfile,
+    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions, RepoReadme, RepoRelease,
+    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment,
+    TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -2859,6 +2859,33 @@ fn merge_repo(raw: GlProject, account: &Account) -> Repo {
         full_name: parent.path_with_namespace,
         html_url: parent.web_url,
     });
+    let owner_is_me = raw
+        .path_with_namespace
+        .split('/')
+        .next()
+        .is_some_and(|owner| owner.eq_ignore_ascii_case(&account.username));
+    let access_level = raw.permissions.as_ref().and_then(|permissions| {
+        [
+            permissions
+                .project_access
+                .as_ref()
+                .and_then(|access| access.access_level),
+            permissions
+                .group_access
+                .as_ref()
+                .and_then(|access| access.access_level),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+    });
+    let admin = owner_is_me || access_level.is_some_and(|level| level >= 50);
+    let push = admin || access_level.is_some_and(|level| level >= 30);
+    let permissions = RepoPermissions {
+        push,
+        triage: push,
+        admin,
+    };
     Repo {
         id: format!("{}:{}", account.id, raw.path_with_namespace),
         account_id: account.id.clone(),
@@ -2878,6 +2905,7 @@ fn merge_repo(raw: GlProject, account: &Account) -> Repo {
         open_issues: raw.open_issues_count.unwrap_or_default(),
         updated_at: raw.last_activity_at,
         html_url: raw.web_url,
+        permissions,
     }
 }
 
@@ -3162,7 +3190,23 @@ struct GlForkParent {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct GlAccessLevel {
+    #[serde(default)]
+    access_level: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GlProjectPermissions {
+    #[serde(default)]
+    project_access: Option<GlAccessLevel>,
+    #[serde(default)]
+    group_access: Option<GlAccessLevel>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct GlProject {
+    #[serde(default)]
+    permissions: Option<GlProjectPermissions>,
     #[serde(default)]
     #[allow(dead_code)]
     id: u64,

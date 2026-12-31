@@ -272,6 +272,17 @@ pub fn handle_keys(app: &mut JigitApp, ctx: &egui::Context, is_pull: bool) {
     }
 }
 
+fn row_can_manage(app: &JigitApp, row: &Row) -> bool {
+    let permissions = app.repo_permissions(&row.account_id, &row.repo);
+    if permissions.triage {
+        return true;
+    }
+    app.all_accounts()
+        .into_iter()
+        .find(|account| account.id == row.account_id)
+        .is_some_and(|account| account.username.eq_ignore_ascii_case(&row.author))
+}
+
 fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool) {
     if is_pull {
         tracked_header(
@@ -437,7 +448,10 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                 );
                 let closable = selected_rows
                     .iter()
-                    .filter(|row| matches!(row.state, ItemState::Open | ItemState::Draft))
+                    .filter(|row| {
+                        matches!(row.state, ItemState::Open | ItemState::Draft)
+                            && row_can_manage(app, row)
+                    })
                     .count();
                 if closable > 0
                     && ui
@@ -446,7 +460,9 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                         .clicked()
                 {
                     for row in &selected_rows {
-                        if matches!(row.state, ItemState::Open | ItemState::Draft) {
+                        if matches!(row.state, ItemState::Open | ItemState::Draft)
+                            && row_can_manage(app, row)
+                        {
                             app.set_item_state(
                                 &row.account_id,
                                 &row.repo,
@@ -459,7 +475,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                 }
                 let reopenable = selected_rows
                     .iter()
-                    .filter(|row| row.state == ItemState::Closed)
+                    .filter(|row| row.state == ItemState::Closed && row_can_manage(app, row))
                     .count();
                 if reopenable > 0
                     && ui
@@ -468,7 +484,7 @@ fn show_items(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, is_pull: bool)
                         .clicked()
                 {
                     for row in &selected_rows {
-                        if row.state == ItemState::Closed {
+                        if row.state == ItemState::Closed && row_can_manage(app, row) {
                             app.set_item_state(
                                 &row.account_id,
                                 &row.repo,

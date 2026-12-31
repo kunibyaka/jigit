@@ -223,6 +223,7 @@ fn repo(
         open_issues,
         updated_at: Some(updated_at),
         html_url: format!("{base}/{full_name}"),
+        permissions: crate::model::RepoPermissions::OWNER,
     }
 }
 

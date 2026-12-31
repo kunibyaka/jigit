@@ -541,6 +541,46 @@ impl JigitApp {
         result
     }
 
+    /// Effective permissions for a repository, with an ownership fallback for
+    /// responses that omit explicit permission blocks.
+    pub fn repo_permissions(
+        &self,
+        account_id: &str,
+        full_name: &str,
+    ) -> crate::model::RepoPermissions {
+        let mut permissions = self
+            .find_repo(account_id, full_name)
+            .map(|repo| repo.permissions)
+            .unwrap_or_default();
+        if let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        {
+            let owner = full_name.split('/').next().unwrap_or_default();
+            if owner.eq_ignore_ascii_case(&account.username) {
+                permissions = crate::model::RepoPermissions::OWNER;
+            }
+        }
+        if self.is_demo(account_id) {
+            permissions = crate::model::RepoPermissions::OWNER;
+        }
+        if permissions.admin {
+            permissions.push = true;
+        }
+        if permissions.push {
+            permissions.triage = true;
+        }
+        permissions
+    }
+
+    pub fn current_repo_permissions(&self) -> crate::model::RepoPermissions {
+        let Some(selection) = self.repository_view.selection.as_ref() else {
+            return crate::model::RepoPermissions::NONE;
+        };
+        self.repo_permissions(&selection.account_id, &selection.full_name)
+    }
+
     pub fn find_repo(&self, account_id: &str, full_name: &str) -> Option<crate::model::Repo> {
         if let Some(workspace) = self.workspaces.get(account_id)
             && let Some(repo) = workspace
