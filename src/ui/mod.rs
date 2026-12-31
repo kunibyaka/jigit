@@ -429,6 +429,15 @@ impl JigitApp {
         if app.config.demo_enabled {
             app.load_demo_workspaces();
         }
+        if app.config.ui.check_updates
+            && !crate::updater::auto_check_disabled()
+            && crate::updater::check_due(
+                app.config.ui.last_update_check,
+                chrono::Utc::now().timestamp(),
+            )
+        {
+            app.check_for_updates();
+        }
         app.worker.send(Command::LoadDownloads);
         let accounts = app.config.accounts.clone();
         for account in &accounts {
@@ -2372,6 +2381,12 @@ impl JigitApp {
                     result,
                 } => {
                     self.apply_repo_settings_updated(account_id, repo, result);
+                }
+                Event::UpdateChecked { result } => {
+                    self.apply_update_checked(result);
+                }
+                Event::UpdateInstalled { result } => {
+                    self.apply_update_installed(result);
                 }
                 Event::RepoDeleted {
                     account_id,

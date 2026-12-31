@@ -7,6 +7,8 @@ use crate::i18n::{self, Language, tr};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Accent, Density, Palette, ThemeMode, primary_button, subtle_button};
 use crate::tr_fmt;
+use crate::updater::{InstalledUpdate, UpdateInfo};
+use crate::worker::Command;
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,9 +24,75 @@ pub struct SettingsState {
     pub capturing: Option<ShortcutAction>,
     pub error: Option<String>,
     pub tab: SettingsTab,
+    pub update_checking: bool,
+    pub update_installing: bool,
+    pub update_result: Option<Result<UpdateInfo, String>>,
+    pub update_install_result: Option<Result<InstalledUpdate, String>>,
 }
 
 impl JigitApp {
+    pub fn check_for_updates(&mut self) {
+        if self.settings.update_checking || self.settings.update_installing {
+            return;
+        }
+        self.settings.update_checking = true;
+        self.worker.send(Command::CheckForUpdates);
+    }
+
+    pub fn install_update(&mut self, info: UpdateInfo) {
+        if self.settings.update_installing {
+            return;
+        }
+        self.settings.update_installing = true;
+        self.settings.update_install_result = None;
+        self.worker.send(Command::InstallUpdate { info });
+        self.set_status(tr("Downloading update..."), false);
+    }
+
+    pub fn apply_update_checked(&mut self, result: Result<UpdateInfo, String>) {
+        self.settings.update_checking = false;
+        self.config.ui.last_update_check = chrono::Utc::now().timestamp();
+        self.save_config();
+        match &result {
+            Ok(info) if info.available => self.set_status(
+                tr_fmt!(
+                    "Update {} is available (current {}).",
+                    info.latest_version,
+                    info.current_version
+                ),
+                false,
+            ),
+            Ok(info) => self.set_status(
+                tr_fmt!("Jigit is up to date (v{}).", info.current_version),
+                false,
+            ),
+            Err(err) => self.set_status(tr_fmt!("Update check failed: {}", err), true),
+        }
+        self.settings.update_result = Some(result);
+    }
+
+    pub fn apply_update_installed(&mut self, result: Result<InstalledUpdate, String>) {
+        self.settings.update_installing = false;
+        match &result {
+            Ok(installed) => self.set_status(
+                tr_fmt!("Update {} installed; restart Jigit.", installed.version),
+                false,
+            ),
+            Err(err) => self.set_status(tr_fmt!("Update installation failed: {}", err), true),
+        }
+        self.settings.update_install_result = Some(result);
+    }
+
+    pub fn relaunch_after_update(&mut self, ctx: &egui::Context, path: &str) {
+        match std::process::Command::new(path).spawn() {
+            Ok(_) => {
+                self.quitting_via_tray = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(err) => self.set_status(tr_fmt!("Could not restart Jigit: {}", err), true),
+        }
+    }
+
     pub fn set_theme(&mut self, theme: ThemeMode) {
         if self.config.theme == theme {
             return;
@@ -251,6 +319,162 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     if app.settings.tab == SettingsTab::Behaviour {
+        section_title(
+            ui,
+            p,
+            tr("Updates"),
+            Some(tr("check GitHub Releases for a new Linux AppImage")),
+        );
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut check_updates = app.config.ui.check_updates;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr_fmt!(
+                        "Current version: {}",
+                        crate::updater::current_version()
+                    ))
+                    .color(p.text),
+                );
+                if ui
+                    .add_enabled(
+                        !app.settings.update_checking && !app.settings.update_installing,
+                        subtle_button(p, tr("Check for updates")),
+                    )
+                    .on_hover_text(tr("Query GitHub Releases for the latest Jigit AppImage"))
+                    .clicked()
+                {
+                    app.check_for_updates();
+                }
+                if ui
+                    .checkbox(
+                        &mut check_updates,
+                        RichText::new(tr("Check automatically on startup")).color(p.text),
+                    )
+                    .changed()
+                {
+                    app.config.ui.check_updates = check_updates;
+                    app.save_config();
+                }
+                if app.settings.update_checking {
+                    ui.spinner();
+                    ui.label(RichText::new(tr("Checking...")).small().color(p.muted));
+                }
+                if app.settings.update_installing {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(tr("Downloading and verifying AppImage..."))
+                            .small()
+                            .color(p.muted),
+                    );
+                }
+            });
+            if let Some(result) = app.settings.update_result.clone() {
+                ui.add_space(8.0);
+                match result {
+                    Ok(info) if info.available => {
+                        ui.label(
+                            RichText::new(tr_fmt!(
+                                "Version {} is available (current {}).",
+                                info.latest_version,
+                                info.current_version
+                            ))
+                            .strong()
+                            .color(p.brand_strong),
+                        );
+                        if let Some(asset) = &info.asset {
+                            ui.label(
+                                RichText::new(tr_fmt!("Asset: {}", asset.name))
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if info.can_self_update {
+                                if ui
+                                    .add_enabled(
+                                        !app.settings.update_installing,
+                                        primary_button(p, tr("Install update")),
+                                    )
+                                    .on_hover_text(tr(
+                                        "Download the new AppImage, verify its SHA-256 and replace this file",
+                                    ))
+                                    .clicked()
+                                {
+                                    app.install_update(info.clone());
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new(tr(
+                                        "Automatic replacement is available when running the AppImage.",
+                                    ))
+                                    .small()
+                                    .color(p.muted),
+                                );
+                            }
+                            if ui.add(subtle_button(p, tr("Open release page"))).clicked()
+                                && let Err(err) = open::that(&info.release_url)
+                            {
+                                app.set_status(tr_fmt!("Could not open page: {}", err), true);
+                            }
+                        });
+                        if !info.notes.trim().is_empty() {
+                            ui.add_space(6.0);
+                            egui::CollapsingHeader::new(tr("Release notes"))
+                                .default_open(false)
+                                .show(ui, |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("settings_update_notes")
+                                        .max_height(180.0)
+                                        .show(ui, |ui| {
+                                            let notes = info.notes.clone();
+                                            super::markdown::render_markdown(app, ui, p, &notes);
+                                        });
+                                });
+                        }
+                    }
+                    Ok(info) => {
+                        ui.label(
+                            RichText::new(tr_fmt!(
+                                "Jigit is up to date (v{}).",
+                                info.current_version
+                            ))
+                            .small()
+                            .color(p.success),
+                        );
+                    }
+                    Err(err) => {
+                        status_line(ui, p, &tr_fmt!("Update check failed: {}", err), true);
+                    }
+                }
+            }
+            if let Some(result) = app.settings.update_install_result.clone() {
+                ui.add_space(8.0);
+                match result {
+                    Ok(installed) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(tr_fmt!(
+                                    "Update {} installed. Restart Jigit to use it.",
+                                    installed.version
+                                ))
+                                .small()
+                                .color(p.success),
+                            );
+                            if ui.add(primary_button(p, tr("Restart Jigit"))).clicked() {
+                                app.relaunch_after_update(ui.ctx(), &installed.path);
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        status_line(ui, p, &tr_fmt!("Update installation failed: {}", err), true);
+                    }
+                }
+            }
+        });
+        ui.add_space(18.0);
+
         section_title(
             ui,
             p,

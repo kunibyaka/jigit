@@ -275,10 +275,20 @@ pub struct UiPrefs {
     /// Persisted unfinished issue/pull request composer draft.
     #[serde(default)]
     pub compose_draft: Option<ComposeDraft>,
+    /// Check GitHub Releases for a newer Jigit on startup.
+    #[serde(default = "default_check_updates")]
+    pub check_updates: bool,
+    /// Unix timestamp of the last update check.
+    #[serde(default)]
+    pub last_update_check: i64,
 }
 
 fn default_sidebar_width() -> f32 {
     64.0
+}
+
+fn default_check_updates() -> bool {
+    true
 }
 
 impl Default for UiPrefs {
@@ -306,6 +316,8 @@ impl Default for UiPrefs {
             comment_drafts: HashMap::new(),
             sidebar_color: None,
             compose_draft: None,
+            check_updates: default_check_updates(),
+            last_update_check: 0,
         }
     }
 }

@@ -16,6 +16,7 @@ use crate::model::{
     ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
+use crate::updater::{InstalledUpdate, UpdateInfo};
 use reqwest::Client;
 use sha2::Digest as _;
 use std::collections::HashMap;
@@ -562,6 +563,10 @@ pub enum Command {
         repo: String,
         update: RepoSettingsUpdate,
     },
+    CheckForUpdates,
+    InstallUpdate {
+        info: UpdateInfo,
+    },
     DeleteRepo {
         account: Account,
         repo: String,
@@ -987,6 +992,12 @@ pub enum Event {
         account_id: String,
         repo: String,
         result: Result<Repo, String>,
+    },
+    UpdateChecked {
+        result: Result<UpdateInfo, String>,
+    },
+    UpdateInstalled {
+        result: Result<InstalledUpdate, String>,
     },
     RepoDeleted {
         account_id: String,
@@ -3412,6 +3423,20 @@ async fn handle_command(
                 account_id: account.id,
                 result,
             }
+        }
+        Command::CheckForUpdates => {
+            let result = crate::updater::check_for_update(
+                http,
+                crate::updater::DEFAULT_RELEASE_API,
+                crate::updater::current_version(),
+                crate::updater::appimage_path(),
+            )
+            .await;
+            Event::UpdateChecked { result }
+        }
+        Command::InstallUpdate { info } => {
+            let result = crate::updater::install_update(download_http, &info).await;
+            Event::UpdateInstalled { result }
         }
         Command::UpdateRepoSettings {
             account,
