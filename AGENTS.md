@@ -235,8 +235,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   the item; the selected row is highlighted and selection positions live in
   `JigitApp.list_selection`. Diff views support unified and side-by-side modes
   (`UiPrefs.side_by_side_diff`, toggled in Settings, view headers or the
-  command palette). The command palette also exposes Mark all notifications read
-  and Show keyboard shortcuts.
+  command palette). The command palette also exposes Mark all notifications read,
+  Show keyboard shortcuts, track/untrack, star/unstar, fork and copy-link
+  actions for the currently open repository.
 - **Vim mode:** opt-in in Settings; only when no text field is focused.
   `j`/`k` scroll down/up (negative/positive egui `smooth_scroll_delta.y`),
   `h`/`l` left/right, `gg` top, `G` bottom, `Ctrl+D`/`Ctrl+U` half-page,
@@ -256,15 +257,16 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   repository images with the account token so private README images work.
 - **Local git & file editing:** `src/ui/local_git.rs` renders a working copy
   panel in the repository Code tab backed by `git.rs` (`changed_files`, `diff`,
-  `stage`, `unstage`, `discard`, `branches`, `fetch`, `pull_with_mode`,
-  `create_branch`, `clone`, `checkout`, commit via `add -A`, `push`) and worker
-  `LocalGit*` commands. Clones are linked per repository in
+  `stage`, `unstage`, `discard`, `branches`, `delete_branch`, `log`, `fetch`,
+  `pull_with_mode`, `create_branch`, `clone`, `checkout`, commit via `add -A`,
+  `push`) and worker `LocalGit*` commands. Clones are linked per repository in
   `UiPrefs.local_repo_links`; the panel auto-binds to the linked path, prefills
   clone URL/destination from the current repository, shows conflict markers
   (porcelain `UU` etc. and `LocalRepoInfo.conflicts`), lists branches in a
   picker, supports ff-only/merge/rebase pulls, and offers two-click discard for
-  tracked and untracked files. `UiPrefs.local_git_path` remains the last-used
-  path. The file viewer has an inline editor that commits through
+  tracked and untracked files, branch deletion (`git branch -d` with a two-click
+  confirmation), a recent-commits list (`git log` via `LocalGitLog`), and an
+  **Open folder** action. `UiPrefs.local_git_path` remains the last-used path. The file viewer has an inline editor that commits through
   `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents, GitLab PUT
   repository file) using `RepoFile.sha` when available.
 - **Global search, CI logs & jobs:** Enter in the top search box opens
@@ -282,7 +284,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   logs, GitLab failed job traces) into a scrollable monospace panel. **Rerun
   failed checks** and **Cancel running checks** call `rerun_failed_checks` /
   `cancel_checks` (GitHub Actions rerun/cancel, GitLab job retry/pipeline
-  cancel); unsupported forges return an error status.
+  cancel); unsupported forges return an error status. While checks or jobs are
+  pending and the PR Overview is open, `auto_refresh_pull_checks` reloads them
+  every 30 s (and requests a repaint while pending); when a previously pending
+  check set completes, `apply_pull_checks` reports pass/fail counts in the
+  status line and by desktop notification. **Refresh checks** triggers the same
+  reload manually, preserving prior states in `check_previous` for completion
+  detection.
 - **Review actions & forge parity:** `delete_comment`, `comment_reactions`,
   `toggle_comment_reaction`, `pull_request_reviewers` /
   `update_pull_request_reviewers` and `set_pull_request_draft` are implemented
@@ -350,10 +358,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   hour/day/week. Mute lists and snooze expiries persist in `UiPrefs`
   (`muted_notification_repos`, `muted_notification_threads`,
   `snoozed_notifications`); hidden items are excluded from unread counts and
-  lists until **Show hidden** is toggled. The tray menu has a Notifications
-  entry, and desktop notifications use `notify-send --wait -A` actions
-  (Open / Mark read) whose results are polled on the GUI thread through an
-  mpsc channel.
+  lists until **Show hidden** is toggled. Issue/PR notifications open directly
+  in Jigit (`open_repository_at` with the notification URL as the selected
+  item) via Enter, the **More → Open in Jigit** action, and the desktop Open
+  action; other notifications and the row **Open** button use the external
+  browser. The tray menu has a Notifications entry, and desktop notifications
+  use `notify-send --wait -A` actions (Open / Mark read) whose results are
+  polled on the GUI thread through an mpsc channel.
   Tracked Issues/Pull requests have pin-able **saved searches**
   (`UiPrefs.saved_searches`) and checkbox selection with bulk close/reopen
   actions (`JigitApp::item_selection`).
