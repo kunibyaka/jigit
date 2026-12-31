@@ -182,6 +182,17 @@ pub struct RepoBrowserState {
     pub file_history_loading: bool,
     pub file_history_error: Option<String>,
     pub show_file_history: bool,
+    pub entry_commits_loading: bool,
+    pub entry_commits_error: Option<String>,
+    pub entry_commits_key: Option<String>,
+}
+
+impl RepoBrowserState {
+    fn clear_entry_commits(&mut self) {
+        self.entry_commits_loading = false;
+        self.entry_commits_error = None;
+        self.entry_commits_key = None;
+    }
 }
 
 #[derive(Default)]
@@ -637,6 +648,7 @@ impl JigitApp {
     pub fn retry_repo_browser(&mut self) {
         self.repository_view.browser.error = None;
         self.repository_view.browser.overview = None;
+        self.repository_view.browser.clear_entry_commits();
         self.repository_view.browser.loading = false;
     }
 
@@ -650,6 +662,7 @@ impl JigitApp {
         self.repository_view.browser.branch = branch;
         self.repository_view.browser.path.clear();
         self.repository_view.browser.overview = None;
+        self.repository_view.browser.clear_entry_commits();
         self.repository_view.browser.error = None;
         self.repository_view.browser.loading = false;
         self.clear_repo_file();
@@ -663,6 +676,7 @@ impl JigitApp {
         }
         self.repository_view.browser.path = path;
         self.repository_view.browser.overview = None;
+        self.repository_view.browser.clear_entry_commits();
         self.repository_view.browser.error = None;
         self.repository_view.browser.loading = false;
         self.clear_repo_file();
@@ -759,6 +773,7 @@ impl JigitApp {
             self.repository_view.browser.branch = branch.to_owned();
             self.repository_view.browser.path.clear();
             self.repository_view.browser.overview = None;
+            self.repository_view.browser.clear_entry_commits();
             self.repository_view.browser.error = None;
             self.repository_view.browser.loading = false;
             self.clear_repo_file();
@@ -781,6 +796,7 @@ impl JigitApp {
         if self.repository_view.browser.path != parent || branch_changed {
             self.repository_view.browser.path = parent.to_owned();
             self.repository_view.browser.overview = None;
+            self.repository_view.browser.clear_entry_commits();
             self.repository_view.browser.error = None;
             self.repository_view.browser.loading = false;
         }
@@ -922,6 +938,7 @@ impl JigitApp {
                         browser.file_history_error = None;
                     }
                     browser.overview = None;
+                    browser.clear_entry_commits();
                     browser.loading = false;
                 }
                 self.repository_view.file_edit = None;
@@ -2661,6 +2678,7 @@ impl JigitApp {
             self.repository_view.browser.branch = default_branch;
             self.repository_view.browser.path.clear();
             self.repository_view.browser.overview = None;
+            self.repository_view.browser.clear_entry_commits();
             self.repository_view.browser.error = None;
             self.repository_view.browser.loading = false;
             self.repository_view.browser.file_path = None;
@@ -2688,6 +2706,7 @@ impl JigitApp {
         self.repository_view.browser.error = None;
         if self.is_demo(&account.id) {
             self.repository_view.browser.loading = false;
+            self.repository_view.browser.clear_entry_commits();
             self.repository_view.browser.overview = Some(std::sync::Arc::new(demo::repo_overview(
                 &account,
                 &selection.full_name,
@@ -2729,6 +2748,9 @@ impl JigitApp {
                 browser.branch = overview.branch.clone();
                 browser.error = None;
                 let upstream = overview.upstream.clone();
+                browser.entry_commits_loading = false;
+                browser.entry_commits_error = None;
+                browser.entry_commits_key = None;
                 browser.overview = Some(std::sync::Arc::new(overview));
                 let mut changed = false;
                 if let Some(workspace) = self.workspaces.get_mut(&selection.account_id)
@@ -2748,6 +2770,92 @@ impl JigitApp {
             Err(err) => {
                 browser.error = Some(err);
                 browser.overview = None;
+                browser.clear_entry_commits();
+            }
+        }
+    }
+
+    fn ensure_repo_entry_commits(&mut self) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        let Some(overview) = self.repository_view.browser.overview.clone() else {
+            return;
+        };
+        if overview.entries.is_empty() || self.repository_view.browser.entry_commits_loading {
+            return;
+        }
+        let repo_key = repo_items_key(&selection.account_id, &selection.full_name);
+        let branch = self.repository_view.browser.branch.clone();
+        let path = self.repository_view.browser.path.clone();
+        let request_key = format!("{repo_key}|{branch}|{path}");
+        if self.repository_view.browser.entry_commits_key.as_deref() == Some(request_key.as_str()) {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == selection.account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.browser.entry_commits_key = Some(request_key);
+            return;
+        }
+        let paths: Vec<String> = overview
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        self.repository_view.browser.entry_commits_loading = true;
+        self.repository_view.browser.entry_commits_error = None;
+        self.repository_view.browser.entry_commits_key = Some(request_key);
+        self.worker.send(Command::LoadRepoEntryCommits {
+            account,
+            repo: selection.full_name,
+            branch,
+            path,
+            paths,
+        });
+    }
+
+    pub fn apply_repo_entry_commits(
+        &mut self,
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<Vec<(String, Option<RepoCommit>)>, String>,
+    ) {
+        let Some(selection) = self.repository_view.selection.clone() else {
+            return;
+        };
+        if repo_items_key(&selection.account_id, &selection.full_name) != key {
+            return;
+        }
+        let browser = &mut self.repository_view.browser;
+        if browser.path != path || (!browser.branch.is_empty() && browser.branch != branch) {
+            return;
+        }
+        browser.entry_commits_loading = false;
+        match result {
+            Ok(commits) => {
+                browser.entry_commits_error = None;
+                if let Some(overview) = browser.overview.as_mut() {
+                    let overview = std::sync::Arc::make_mut(overview);
+                    for (entry_path, commit) in commits {
+                        if let Some(entry) = overview
+                            .entries
+                            .iter_mut()
+                            .find(|entry| entry.path == entry_path)
+                        {
+                            entry.last_commit = commit;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                browser.entry_commits_error = Some(err);
             }
         }
     }
@@ -4924,14 +5032,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         return;
     }
 
-    app.ensure_repo_languages();
-    if let Some(languages) = app.repository_view.languages.get(&key).cloned()
-        && !languages.is_empty()
-    {
-        language_bar(ui, p, &languages);
-        ui.add_space(6.0);
-    }
-
     // Codeberg-style repository tabs.
     let issue_count = app.repository_view.issues.get(&key).map(Vec::len);
     let pull_count = app.repository_view.pulls.get(&key).map(Vec::len);
@@ -5654,6 +5754,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
     let Some(overview) = browser_overview(app, ui, p, key) else {
         return;
     };
+    let account_id = app
+        .repository_view
+        .selection
+        .as_ref()
+        .map(|selection| selection.account_id.clone())
+        .unwrap_or_default();
     let forge = app
         .repository_view
         .selection
@@ -5711,6 +5817,18 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         return;
     }
 
+    app.ensure_repo_languages();
+    let languages = app
+        .repository_view
+        .languages
+        .get(key)
+        .cloned()
+        .unwrap_or_default();
+    if !languages.is_empty() {
+        language_bar(ui, p, &languages);
+        ui.add_space(6.0);
+    }
+
     if let Some(commit) = overview.commits.first() {
         egui::Frame::default()
             .fill(p.panel)
@@ -5729,7 +5847,12 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                         24.0,
                     );
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&commit.author).strong().color(p.text));
+                    if clickable_name(ui, p, &commit.author, true)
+                        .on_hover_text(tr_fmt!("View {}'s profile", commit.author))
+                        .clicked()
+                    {
+                        app.open_owner_profile(&account_id, &commit.author);
+                    }
                     let short: String = commit.sha.chars().take(7).collect();
                     badge(ui, p, &short, p.canvas, p.muted);
                     let clicked = clickable_name_colored(ui, p, &commit.message, p.text, false)
@@ -5752,6 +5875,9 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
         ui.add_space(8.0);
     }
 
+    app.ensure_repo_entry_commits();
+    let commits_loading = app.repository_view.browser.entry_commits_loading;
+    let commits_error = app.repository_view.browser.entry_commits_error.clone();
     card(ui, p, |ui| {
         if overview.entries.is_empty() {
             ui.label(
@@ -5760,8 +5886,8 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
             );
         }
         let row_width = ui.available_width();
-        let name_width = (row_width * 0.22).clamp(120.0, 260.0);
-        let commit_width = (row_width - name_width - 360.0).clamp(80.0, 420.0);
+        let name_width = (row_width * 0.25).clamp(120.0, 280.0);
+        let commit_width = (row_width - name_width - 200.0).clamp(80.0, 520.0);
         if !overview.entries.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(34.0);
@@ -5785,9 +5911,19 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                                 .strong()
                                 .color(p.muted),
                         );
+                        if commits_loading {
+                            ui.spinner();
+                        }
                     },
                 );
             });
+            if let Some(error) = &commits_error {
+                ui.label(
+                    RichText::new(tr_fmt!("Could not load file commits: {}", error))
+                        .small()
+                        .color(p.danger),
+                );
+            }
             ui.separator();
         }
         for (index, entry) in overview.entries.iter().enumerate() {
@@ -5858,25 +5994,6 @@ fn code_tab(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, key: &str) {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if entry.is_dir {
-                        if let Some(url) = &entry.html_url {
-                            if ui
-                                .add_sized([68.0, 26.0], subtle_button(p, tr("Open")))
-                                .on_hover_text(url)
-                                .clicked()
-                            {
-                                let _ = open::that(url);
-                            }
-                        } else {
-                            ui.add_space(68.0);
-                        }
-                    } else if ui
-                        .add_sized([68.0, 26.0], subtle_button(p, tr("View")))
-                        .on_hover_text(tr("Read this file in Jigit"))
-                        .clicked()
-                    {
-                        app.open_repo_file(entry.path.clone());
-                    }
                     let size_text = entry
                         .size
                         .map(format_size)
@@ -7007,7 +7124,7 @@ fn language_bar(ui: &mut egui::Ui, p: &Palette, languages: &[LanguageStat]) {
     if total == 0 {
         return;
     }
-    let width = ui.available_width().clamp(120.0, 680.0);
+    let width = ui.available_width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 5.0, p.border);

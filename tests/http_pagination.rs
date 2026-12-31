@@ -1358,10 +1358,19 @@ async fn github_repo_overview_loads_code_page_data() {
         overview.commits[0].avatar_url.as_deref(),
         Some("https://avatars.githubusercontent.com/u/1?v=4")
     );
-    let entry_commit = overview.entries[0]
-        .last_commit
-        .as_ref()
-        .expect("GitHub entry last commit");
+    assert!(overview.entries[0].last_commit.is_none());
+    let commits = adapter
+        .repo_entry_commits(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            "main",
+            &["src".into()],
+        )
+        .await
+        .unwrap();
+    let entry_commit = commits[0].1.as_ref().expect("GitHub entry last commit");
     assert_eq!(entry_commit.sha, "abcdef1234567890");
     assert_eq!(entry_commit.message, "Initial commit");
     let releases = adapter
@@ -1446,10 +1455,19 @@ async fn forgejo_repo_overview_loads_code_page_data() {
         overview.commits[0].avatar_url.as_deref(),
         Some("https://codeberg.org/avatars/1")
     );
-    let entry_commit = overview.entries[0]
-        .last_commit
-        .as_ref()
-        .expect("Forgejo entry last commit");
+    assert!(overview.entries[0].last_commit.is_none());
+    let commits = adapter
+        .repo_entry_commits(
+            &http,
+            &account,
+            "token",
+            "alice/demo",
+            "main",
+            &["src".into()],
+        )
+        .await
+        .unwrap();
+    let entry_commit = commits[0].1.as_ref().expect("Forgejo entry last commit");
     assert_eq!(entry_commit.sha, "abcdef1234567890");
     assert_eq!(entry_commit.message, "Initial commit");
     let releases = adapter

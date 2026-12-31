@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Could not load file commits: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Не удалось загрузить коммиты файлов: {}" $(, $args)*)
+        } else {
+            format!("Could not load file commits: {}" $(, $args)*)
+        }
+    };
     ("Open upstream: {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Открыть upstream: {}" $(, $args)*)
@@ -2457,6 +2464,9 @@ fn russian(text: &str) -> Option<&'static str> {
         "Filters" => "Фильтры",
         "Search all connected forges" => "Искать по всем подключённым forge",
         "Recent searches" => "Недавние запросы",
+        "Expand sidebar" => "Развернуть панель",
+        "Collapse sidebar" => "Свернуть панель",
+        "Could not load file commits: {}" => "Не удалось загрузить коммиты файлов: {}",
         _ => return None,
     })
 }

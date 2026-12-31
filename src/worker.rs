@@ -215,6 +215,13 @@ pub enum Command {
         branch: String,
         path: String,
     },
+    LoadRepoEntryCommits {
+        account: Account,
+        repo: String,
+        branch: String,
+        path: String,
+        paths: Vec<String>,
+    },
     LoadRepoDetails {
         account: Account,
         repo: String,
@@ -681,6 +688,12 @@ pub enum Event {
         branch: String,
         path: String,
         result: Result<RepoOverview, String>,
+    },
+    RepoEntryCommitsLoaded {
+        key: String,
+        branch: String,
+        path: String,
+        result: Result<Vec<(String, Option<crate::model::RepoCommit>)>, String>,
     },
     RepoFileLoaded {
         key: String,
@@ -2176,6 +2189,29 @@ async fn handle_command(
             .await;
             Event::ReleasesLoaded {
                 key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadRepoEntryCommits {
+            account,
+            repo,
+            branch,
+            path,
+            paths,
+        } => {
+            let key = repo_items_key(&account.id, &repo);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .repo_entry_commits(http, &account, &token, &repo, &branch, &paths)
+                    .await
+            }
+            .await;
+            Event::RepoEntryCommitsLoaded {
+                key,
+                branch,
+                path,
                 result: result.map_err(|e| e.to_string()),
             }
         }

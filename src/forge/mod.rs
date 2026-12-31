@@ -501,6 +501,20 @@ pub trait ForgeAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Last commit touching each entry in a repository directory. Loaded after
+    /// the base directory listing so slow per-file history does not block it.
+    async fn repo_entry_commits(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _branch: &str,
+        _paths: &[String],
+    ) -> Result<Vec<(String, Option<RepoCommit>)>, ForgeError> {
+        Ok(Vec::new())
+    }
+
     /// Raw bytes of a repository file, used for image previews.
     async fn repo_file_raw(
         &self,

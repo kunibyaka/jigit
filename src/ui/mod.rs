@@ -1908,6 +1908,14 @@ impl JigitApp {
                 } => {
                     self.apply_repo_overview(key, branch, path, result);
                 }
+                Event::RepoEntryCommitsLoaded {
+                    key,
+                    branch,
+                    path,
+                    result,
+                } => {
+                    self.apply_repo_entry_commits(key, branch, path, result);
+                }
                 Event::RepoFileLoaded {
                     key,
                     branch,

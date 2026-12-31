@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
+use futures_util::stream::{self, StreamExt};
 use reqwest::{Client, Method, header};
 use serde::Deserialize;
 use serde_json::json;
@@ -816,6 +817,51 @@ impl ForgeAdapter for GitlabAdapter {
             });
         }
         Ok(hits)
+    }
+
+    async fn repo_entry_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        paths: &[String],
+    ) -> Result<Vec<(String, Option<RepoCommit>)>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let branch_owned = branch.trim().to_owned();
+        let commits = stream::iter(paths.to_vec())
+            .map(|path| {
+                let base = base.clone();
+                let branch = branch_owned.clone();
+                async move {
+                    let commit = async {
+                        let mut url =
+                            reqwest::Url::parse(&format!("{base}/repository/commits")).ok()?;
+                        {
+                            let mut pairs = url.query_pairs_mut();
+                            if !branch.is_empty() {
+                                pairs.append_pair("ref_name", &branch);
+                            }
+                            pairs.append_pair("path", path.trim_matches('/'));
+                            pairs.append_pair("per_page", "1");
+                        }
+                        let response = send_with_retry(|| {
+                            self.request(http, Method::GET, url.to_string(), token)
+                        })
+                        .await
+                        .ok()?;
+                        let raw: Vec<GlCommit> = response.json().await.ok()?;
+                        raw.into_iter().next().map(merge_commit)
+                    }
+                    .await;
+                    (path, commit)
+                }
+            })
+            .buffered(6)
+            .collect()
+            .await;
+        Ok(commits)
     }
 
     async fn repo_file_raw(

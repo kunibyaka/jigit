@@ -433,7 +433,7 @@ impl ForgeAdapter for GithubAdapter {
             }
         }
         contents_url.query_pairs_mut().append_pair("ref", branch);
-        let mut entries = match send_with_retry(|| {
+        let entries = match send_with_retry(|| {
             self.request(http, Method::GET, contents_url.to_string(), token)
         })
         .await
@@ -454,30 +454,6 @@ impl ForgeAdapter for GithubAdapter {
             Err(ForgeError::Api { status: 404, .. }) => Vec::new(),
             Err(err) => return Err(err),
         };
-
-        if !entries.is_empty() {
-            let jobs: Vec<(usize, String)> = entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| (index, entry.path.clone()))
-                .collect();
-            let repo_url_ref = repo_url.as_str();
-            let last_commits: Vec<(usize, Option<RepoCommit>)> = stream::iter(jobs)
-                .map(|(index, entry_path)| async move {
-                    let commit = self
-                        .last_commit_for_path(http, token, repo_url_ref, branch, &entry_path)
-                        .await;
-                    (index, commit)
-                })
-                .buffer_unordered(6)
-                .collect()
-                .await;
-            for (index, commit) in last_commits {
-                if let Some(entry) = entries.get_mut(index) {
-                    entry.last_commit = commit;
-                }
-            }
-        }
 
         let mut commits_url = reqwest::Url::parse(&format!("{repo_url}/commits"))
             .map_err(|err| ForgeError::Unsupported(format!("invalid commits URL: {err}")))?;
@@ -1047,6 +1023,32 @@ impl ForgeAdapter for GithubAdapter {
                 })
             })
             .collect())
+    }
+
+    async fn repo_entry_commits(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        branch: &str,
+        paths: &[String],
+    ) -> Result<Vec<(String, Option<RepoCommit>)>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let commits = stream::iter(paths.to_vec())
+            .map(|path| {
+                let repo_url = repo_url.as_str();
+                async move {
+                    let commit = self
+                        .last_commit_for_path(http, token, repo_url, branch, &path)
+                        .await;
+                    (path, commit)
+                }
+            })
+            .buffered(6)
+            .collect()
+            .await;
+        Ok(commits)
     }
 
     async fn repo_file_raw(
