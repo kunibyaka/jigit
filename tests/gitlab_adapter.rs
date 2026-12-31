@@ -390,3 +390,242 @@ async fn github_loads_and_resolves_review_threads_via_graphql() {
         .await
         .unwrap();
 }
+
+fn plain_response(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[tokio::test]
+async fn gitlab_global_search_ci_jobs_logs_and_actions() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(first.clone());
+        if method == "POST" && target.contains("/jobs/1001/retry") {
+            return json_response(r#"{"id":1001}"#);
+        }
+        if method == "POST" && target.contains("/pipelines/88/cancel") {
+            return json_response(r#"{"id":88,"status":"canceled"}"#);
+        }
+        if target.starts_with("/api/v4/search?") && target.contains("scope=issues") {
+            return json_response(
+                r#"[{"id":1,"iid":4,"title":"Broken build","state":"opened","project_id":7,"web_url":"http://gitlab.test/group/project/-/issues/4"}]"#,
+            );
+        }
+        if target.starts_with("/api/v4/search?") && target.contains("scope=merge_requests") {
+            return json_response(
+                r#"[{"id":2,"iid":5,"title":"Add tests","state":"opened","project_id":7,"web_url":"http://gitlab.test/group/project/-/merge_requests/5"}]"#,
+            );
+        }
+        if target.starts_with("/api/v4/users?search=") {
+            return json_response(
+                r#"[{"id":1,"username":"alice","name":"Alice","web_url":"http://gitlab.test/alice"}]"#,
+            );
+        }
+        if target.starts_with("/api/v4/projects/group%2Fproject/merge_requests/5") {
+            return json_response(r#"{"iid":5,"source_branch":"feature"}"#);
+        }
+        if target.starts_with("/api/v4/projects/group%2Fproject/pipelines?")
+            && target.contains("per_page=5")
+        {
+            return json_response(r#"[{"id":88,"status":"running"}]"#);
+        }
+        if target.starts_with("/api/v4/projects/group%2Fproject/pipelines?") {
+            return json_response(r#"[{"id":77,"status":"failed"}]"#);
+        }
+        if target.contains("/pipelines/77/jobs") && target.contains("scope%5B%5D=failed") {
+            return json_response(
+                r#"[{"id":1001,"name":"test","status":"failed","web_url":"http://gitlab.test/job/1001"}]"#,
+            );
+        }
+        if target.starts_with("/api/v4/projects/group%2Fproject/pipelines/77/jobs") {
+            return json_response(
+                r#"[{"id":1001,"name":"test","status":"failed","web_url":"http://gitlab.test/job/1001"},{"id":1002,"name":"build","status":"success","web_url":"http://gitlab.test/job/1002"}]"#,
+            );
+        }
+        if target.ends_with("/jobs/1001/trace") {
+            return plain_response("line one\nfailure detail\n");
+        }
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+    })
+    .await;
+    let adapter = GitlabAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+
+    let issues = adapter
+        .search_issues(&http, &account, "test-token", "broken", 20)
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 2);
+    assert_eq!(issues[0].kind, "issue");
+    assert_eq!(issues[0].title, "Broken build");
+    assert_eq!(issues[1].kind, "pull");
+    let users = adapter
+        .search_users(&http, &account, "test-token", "ali", 10)
+        .await
+        .unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].title, "alice");
+    assert_eq!(users[0].subtitle, "Alice");
+
+    let jobs = adapter
+        .pull_request_jobs(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].id, "1001");
+    assert_eq!(jobs[0].state, "failure");
+    assert_eq!(jobs[1].state, "success");
+
+    let logs = adapter
+        .pull_request_check_logs(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    assert!(logs.contains("== test (#1001) =="));
+    assert!(logs.contains("line one"));
+
+    adapter
+        .rerun_failed_checks(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    adapter
+        .cancel_checks(&http, &account, "test-token", "group/project", 5)
+        .await
+        .unwrap();
+    let requests = requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|line| line.starts_with("POST /api/v4/projects/group%2Fproject/jobs/1001/retry"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|line| line
+                .starts_with("POST /api/v4/projects/group%2Fproject/pipelines/88/cancel"))
+    );
+}
+
+#[tokio::test]
+async fn github_global_search_ci_jobs_logs_and_actions() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(first.clone());
+        if method == "POST" && target.contains("/actions/runs/500/rerun-failed-jobs") {
+            return json_response("{}");
+        }
+        if method == "POST" && target.contains("/actions/runs/501/cancel") {
+            return json_response("{}");
+        }
+        if target.starts_with("/api/v3/search/issues?") {
+            return json_response(
+                r#"{"items":[{"html_url":"https://github.com/acme/demo/issues/1","number":1,"title":"Bug report","state":"open","repository_url":"https://api.github.com/repos/acme/demo"},{"html_url":"https://github.com/acme/demo/pull/2","number":2,"title":"Fix bug","state":"open","pull_request":{},"repository_url":"https://api.github.com/repos/acme/demo"}]}"#,
+            );
+        }
+        if target.starts_with("/api/v3/search/users?") {
+            return json_response(
+                r#"{"items":[{"login":"alice","html_url":"https://github.com/alice"}]}"#,
+            );
+        }
+        if target.ends_with("/api/v3/repos/acme/demo/pulls/3") {
+            return json_response(r#"{"head":{"sha":"abc123","ref":"feature"}}"#);
+        }
+        if target.starts_with("/api/v3/repos/acme/demo/commits/feature/check-runs") {
+            return json_response(
+                r#"{"check_runs":[{"name":"lint","status":"completed","conclusion":"failure","output":{"title":"Clippy failed","summary":"one warning","text":"warning: unused"}}]}"#,
+            );
+        }
+        if target.starts_with("/api/v3/repos/acme/demo/commits/feature/status") {
+            return json_response(r#"{"statuses":[]}"#);
+        }
+        if target.starts_with("/api/v3/repos/acme/demo/actions/runs?")
+            && target.contains("per_page=10")
+            && target.contains("head_sha=abc123")
+        {
+            return json_response(
+                r#"{"workflow_runs":[{"id":500,"name":"CI","status":"completed","conclusion":"failure"},{"id":501,"name":"Deploy","status":"in_progress","conclusion":null}]}"#,
+            );
+        }
+        if target.starts_with("/api/v3/repos/acme/demo/actions/runs?") {
+            return json_response(
+                r#"{"workflow_runs":[{"id":500,"name":"CI","status":"completed","conclusion":"failure"}]}"#,
+            );
+        }
+        if target.starts_with("/api/v3/repos/acme/demo/actions/runs/500/jobs") {
+            return json_response(
+                r#"{"jobs":[{"id":9001,"name":"test","status":"completed","conclusion":"failure","html_url":"https://github.com/acme/demo/actions/runs/500/job/9001"},{"id":9002,"name":"build","status":"completed","conclusion":"success","html_url":"https://github.com/acme/demo/actions/runs/500/job/9002"}]}"#,
+            );
+        }
+        if target.ends_with("/api/v3/repos/acme/demo/actions/jobs/9001/logs") {
+            return plain_response("job output\npanic: boom\n");
+        }
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+    })
+    .await;
+    let adapter = GithubAdapter::new();
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "github");
+
+    let hits = adapter
+        .search_issues(&http, &account, "test-token", "bug", 20)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].kind, "issue");
+    assert_eq!(hits[1].kind, "pull");
+    assert_eq!(hits[1].subtitle, "#2 · acme/demo · open");
+    let users = adapter
+        .search_users(&http, &account, "test-token", "ali", 10)
+        .await
+        .unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].title, "alice");
+
+    let jobs = adapter
+        .pull_request_jobs(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].id, "9001");
+    assert_eq!(jobs[0].state, "failure");
+    assert_eq!(jobs[1].state, "success");
+    assert!(jobs[0].description.contains("CI"));
+
+    let logs = adapter
+        .pull_request_check_logs(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert!(logs.contains("== lint [completed failure] =="));
+    assert!(logs.contains("Clippy failed"));
+    assert!(logs.contains("== test [failure] =="));
+    assert!(logs.contains("panic: boom"));
+
+    adapter
+        .rerun_failed_checks(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    adapter
+        .cancel_checks(&http, &account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|line| {
+        line.starts_with("POST /api/v3/repos/acme/demo/actions/runs/500/rerun-failed-jobs")
+    }));
+    assert!(
+        requests
+            .iter()
+            .any(|line| line.starts_with("POST /api/v3/repos/acme/demo/actions/runs/501/cancel"))
+    );
+}
