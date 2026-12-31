@@ -7,7 +7,7 @@
 
 use crate::forge::{
     ForgeAdapter, ForgeError, ResponseCache, collect_linked_pages_cached, commit_summary,
-    normalize_host, send_mutation_with_retry, send_with_retry, split_repo, with_auth,
+    normalize_host, send_mutation_with_retry, send_with_retry, with_auth,
 };
 use crate::intern::{intern, intern_opt_string};
 use crate::model::{
@@ -78,11 +78,11 @@ impl GitlabAdapter {
     }
 
     fn project_url(&self, account: &Account, repo_full_name: &str) -> Result<String, ForgeError> {
-        let (owner, repo) = split_repo(repo_full_name)?;
+        let full_path = validate_project_path(repo_full_name)?;
         Ok(format!(
             "{}/projects/{}",
             self.api_base(&account.host),
-            encode_component(&format!("{owner}/{repo}"))
+            encode_component(full_path)
         ))
     }
 
@@ -2915,7 +2915,7 @@ impl ForgeAdapter for GitlabAdapter {
         repo_full_name: &str,
         update: &RepoSettingsUpdate,
     ) -> Result<Repo, ForgeError> {
-        let (current_owner, current_name) = split_repo(repo_full_name)?;
+        let (current_owner, current_name) = split_project_path(repo_full_name)?;
         let new_name = update
             .new_name
             .as_deref()
@@ -3719,6 +3719,29 @@ struct GlRelease {
     web_url: Option<String>,
 }
 
+/// Validate and return a normalized GitLab project path (`group[/subgroup]/repo`).
+fn validate_project_path(full_name: &str) -> Result<&str, ForgeError> {
+    let full_name = full_name.trim().trim_matches('/');
+    let segments: Vec<&str> = full_name.split('/').collect();
+    if segments.len() < 2 || segments.iter().any(|segment| segment.is_empty()) {
+        return Err(ForgeError::Api {
+            status: 400,
+            message: format!("invalid repository name '{full_name}', expected group/project"),
+        });
+    }
+    Ok(full_name)
+}
+
+/// Split a GitLab project path at the final slash; the namespace may be nested.
+fn split_project_path(full_name: &str) -> Result<(&str, &str), ForgeError> {
+    let full_path = validate_project_path(full_name)?;
+    let (namespace, project) = full_path.rsplit_once('/').ok_or_else(|| ForgeError::Api {
+        status: 400,
+        message: format!("invalid repository name '{full_path}', expected group/project"),
+    })?;
+    Ok((namespace, project))
+}
+
 fn slugify_project_path(name: &str) -> String {
     let mut slug = String::new();
     let mut last_separator = false;
@@ -3737,6 +3760,20 @@ fn slugify_project_path(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supports_nested_group_project_paths() {
+        assert_eq!(
+            validate_project_path("group/sub/project").unwrap(),
+            "group/sub/project"
+        );
+        assert_eq!(
+            split_project_path("group/sub/project").unwrap(),
+            ("group/sub", "project")
+        );
+        assert!(validate_project_path("only-one").is_err());
+        assert!(validate_project_path("group//project").is_err());
+    }
 
     #[test]
     fn encodes_project_and_file_paths() {

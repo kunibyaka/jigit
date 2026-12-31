@@ -2404,7 +2404,7 @@ impl JigitApp {
             .collect();
         let current_name = repo_name.rsplit('/').next().unwrap_or(repo_name);
         let current_owner = repo_name
-            .split_once('/')
+            .rsplit_once('/')
             .map(|(owner, _)| owner)
             .unwrap_or_default();
         let requested_name = self.repository_view.settings_new_name.trim().to_owned();
@@ -6481,7 +6481,7 @@ fn repo_settings_form(
                     .color(p.muted),
             );
             let current_owner = repo_name
-                .split_once('/')
+                .rsplit_once('/')
                 .map(|(owner, _)| owner)
                 .unwrap_or_default();
             ui.add(

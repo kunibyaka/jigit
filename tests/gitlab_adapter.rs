@@ -1437,3 +1437,72 @@ async fn adapters_rename_and_transfer_repositories() {
             && request.contains("\"new_owner\":\"neworg\"")
     }));
 }
+
+#[tokio::test]
+async fn gitlab_nested_groups_encode_full_project_path() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        if method == "GET"
+            && target.starts_with("/api/v4/projects/group%2Fsubgroup%2Fproject/issues")
+        {
+            json_response(
+                r#"[{"id":1,"iid":2,"title":"Nested issue","state":"opened","author":{"id":1,"username":"alice"},"web_url":"http://gitlab.test/group/subgroup/project/-/issues/2"}]"#,
+            )
+        } else if method == "PUT"
+            && target == "/api/v4/projects/group%2Fsubgroup%2Fproject"
+        {
+            json_response(
+                r#"{"id":8,"path_with_namespace":"group/subgroup/project","description":"Nested","topics":[],"archived":false,"web_url":"http://gitlab.test/group/subgroup/project"}"#,
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let account = account_for(&base, "gitlab");
+    let adapter = GitlabAdapter::new();
+
+    let issues = adapter
+        .list_issues(&http, &account, "test-token", "group/subgroup/project")
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].repo_full_name.as_ref(), "group/subgroup/project");
+
+    let update = RepoSettingsUpdate {
+        description: Some("Nested".into()),
+        homepage: None,
+        topics: Vec::new(),
+        archived: Some(false),
+        default_branch: None,
+        new_name: None,
+        new_owner: None,
+    };
+    let repo = adapter
+        .update_repo_settings(
+            &http,
+            &account,
+            "test-token",
+            "group/subgroup/project",
+            &update,
+        )
+        .await
+        .unwrap();
+    assert_eq!(repo.full_name, "group/subgroup/project");
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("GET /api/v4/projects/group%2Fsubgroup%2Fproject/issues")
+    }));
+    assert!(
+        requests.iter().any(|request| {
+            request.starts_with("PUT /api/v4/projects/group%2Fsubgroup%2Fproject")
+        })
+    );
+}
