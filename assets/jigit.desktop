@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Jigit
+GenericName=Git Forge Client
+Comment=Unified desktop client for GitHub, GitLab, Codeberg, Forgejo and Gitea
+Exec=jigit %U
+Icon=jigit
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=git;github;gitlab;codeberg;forgejo;gitea;
+StartupNotify=true
+StartupWMClass=jigit

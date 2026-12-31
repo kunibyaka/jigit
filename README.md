@@ -18,12 +18,18 @@
 - **Issues & pull requests.** Search, status/label filters, progressive loading, detail pages with timelines, CI checks, avatars, comments, labels, assignees, milestones, reviews with inline comments and resolvable review threads in the diff, merge, and pull request Files changed / Commits tabs. Tracked Issues/PR lists support saved searches and bulk close/reopen.
 - **Profiles & repo actions.** Click any owner, commit author or commenter to view their profile and repositories (users and organizations). Track repositories, star/watch/fork, and create or delete repositories. GitHub, Codeberg/Forgejo, generic Gitea and GitLab are supported; token scopes are shown and Forgejo OAuth tokens refresh automatically.
 - **Downloads tab.** Queue with parallel limit and speed cap, live speed, progress, pause/resume, resume after restart, SHA-256 verification, cancellation, source repository/release links, retry and open-file actions.
-- **Made to feel right.** Five themes, **Ctrl+K command palette**, complete English/Russian localization, configurable UI zoom/scroll speed/system theme, remappable shortcuts, optional Vim mode, offline workspace cache, grouped notifications with mentions filter, configurable refresh/cache/proxy/desktop notifications, accessible controls, and secrets stored in the OS keyring.
+- **Made to feel right.** Five themes, **Ctrl+K command palette**, complete English/Russian localization, configurable UI zoom/scroll speed/system theme, remappable shortcuts, optional Vim mode, offline workspace cache, grouped notifications with mentions filter, **system tray** (unread count, show/refresh/downloads/settings/quit, close-to-tray), desktop entry with full icon set, configurable refresh/cache/proxy/desktop notifications, accessible controls, and secrets stored in the OS keyring.
 
 ## Run
 
 ```bash
 cargo run --release
+```
+
+To install Jigit with its desktop entry and icon (Linux, per-user):
+
+```bash
+./scripts/install-desktop.sh
 ```
 
 Set `JIGIT_CONFIG_DIR=/some/folder` to keep configuration and fallback tokens in a custom directory.

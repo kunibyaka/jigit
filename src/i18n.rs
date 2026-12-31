@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("{} unread notifications" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("{} непрочитанных уведомлений" $(, $args)*)
+        } else {
+            format!("{} unread notifications" $(, $args)*)
+        }
+    };
     ("{} selected" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Выбрано: {}" $(, $args)*)
@@ -1902,6 +1909,13 @@ fn russian(text: &str) -> Option<&'static str> {
         "Reopen every selected closed item" => "Переоткрыть все выбранные закрытые элементы",
         "Clear selection" => "Сбросить выбор",
         "Select item" => "Выбрать элемент",
+        "Show Jigit" => "Показать Jigit",
+        "No unread notifications" => "Нет непрочитанных уведомлений",
+        "Quit Jigit" => "Выйти из Jigit",
+        "Close window to tray" => "Закрывать окно в трей",
+        "Keep Jigit running in the system tray when the window is closed" => {
+            "Оставлять Jigit работать в системном трее при закрытии окна"
+        }
         _ => return None,
     })
 }

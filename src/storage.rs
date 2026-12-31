@@ -81,6 +81,9 @@ pub struct AppConfig {
     /// Per-download speed cap in KiB/s (0 = unlimited).
     #[serde(default)]
     pub download_speed_limit_kb: usize,
+    /// Hide the main window into the system tray when closed.
+    #[serde(default = "default_close_to_tray")]
+    pub close_to_tray: bool,
 }
 
 impl Default for AppConfig {
@@ -105,6 +108,7 @@ impl Default for AppConfig {
             follow_system_theme: false,
             max_parallel_downloads: default_parallel_downloads(),
             download_speed_limit_kb: 0,
+            close_to_tray: default_close_to_tray(),
         }
     }
 }
@@ -139,6 +143,10 @@ fn default_ui_zoom() -> f32 {
 
 fn default_parallel_downloads() -> usize {
     2
+}
+
+fn default_close_to_tray() -> bool {
+    true
 }
 
 /// A repository explicitly followed in the top-level Issues / Pull requests views.

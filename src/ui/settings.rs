@@ -289,7 +289,23 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 changed = true;
             }
         });
-        ui.add_space(4.0);
+        if app.tray.is_active() {
+            let mut close_to_tray = app.config.close_to_tray;
+            if ui
+                .checkbox(
+                    &mut close_to_tray,
+                    RichText::new(tr("Close window to tray")).color(p.text),
+                )
+                .on_hover_text(tr(
+                    "Keep Jigit running in the system tray when the window is closed",
+                ))
+                .changed()
+            {
+                app.config.close_to_tray = close_to_tray;
+                changed = true;
+            }
+            ui.add_space(4.0);
+        }
         let mut follow_system = app.config.follow_system_theme;
         if ui
             .checkbox(

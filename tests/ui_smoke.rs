@@ -191,6 +191,7 @@ fn harness() -> egui_kittest::Harness<'static, JigitApp> {
         // variable is set before any application state is created.
         unsafe {
             std::env::set_var("JIGIT_CONFIG_DIR", &dir);
+            std::env::set_var("JIGIT_DISABLE_TRAY", "1");
         }
     }
     HarnessBuilder::default()

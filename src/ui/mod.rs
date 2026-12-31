@@ -185,6 +185,9 @@ pub struct JigitApp {
     pub account_errors: HashMap<String, String>,
     pub onboarding_form_open: bool,
     pub avatars: avatars::AvatarCache,
+    pub tray: crate::tray::TrayHandle,
+    last_tray_unread: Option<usize>,
+    quitting_via_tray: bool,
     pub highlight_cache: highlight::HighlightCache,
     last_refresh: Instant,
 }
@@ -209,6 +212,10 @@ impl JigitApp {
                 Some(config.proxy.clone()),
                 move || ctx.request_repaint(),
             )
+        };
+        let tray = {
+            let ctx = cc.egui_ctx.clone();
+            crate::tray::TrayHandle::start(move || ctx.request_repaint())
         };
         let view = View::from_key(&config.ui.view);
         let repo_filter = config.ui.repo_filter.as_deref().map(ForgeKind::from);
@@ -265,6 +272,9 @@ impl JigitApp {
             account_errors: HashMap::new(),
             onboarding_form_open: false,
             avatars: avatar_cache,
+            tray,
+            last_tray_unread: None,
+            quitting_via_tray: false,
             highlight_cache: highlight::HighlightCache::default(),
             last_refresh: Instant::now(),
         };
@@ -1944,7 +1954,24 @@ impl eframe::App for JigitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.avatars.begin_frame();
         self.drain_events(ui.ctx());
+        for action in self.tray.take_actions() {
+            self.handle_tray_action(ui.ctx(), action);
+        }
+        if ui.ctx().input(|input| input.viewport().close_requested())
+            && !self.quitting_via_tray
+            && self.config.close_to_tray
+            && self.tray.is_active()
+        {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         let unread = self.unread_notification_count();
+        if self.last_tray_unread != Some(unread) {
+            self.tray.set_unread(unread);
+            self.last_tray_unread = Some(unread);
+        }
         let title = if unread > 0 {
             format!("jigit ({unread})")
         } else {
@@ -2000,11 +2027,42 @@ impl eframe::App for JigitApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.tray.shutdown();
         self.persist_ui_prefs();
     }
 }
 
 impl JigitApp {
+    fn handle_tray_action(&mut self, ctx: &egui::Context, action: crate::tray::TrayAction) {
+        use crate::tray::TrayAction;
+        let show_window = |ctx: &egui::Context| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        };
+        match action {
+            TrayAction::Show => show_window(ctx),
+            TrayAction::Refresh => {
+                show_window(ctx);
+                self.refresh_all();
+            }
+            TrayAction::MarkAllRead => {
+                self.mark_all_notifications_read();
+            }
+            TrayAction::OpenDownloads => {
+                show_window(ctx);
+                self.set_view(View::Downloads);
+            }
+            TrayAction::OpenSettings => {
+                show_window(ctx);
+                self.set_view(View::Settings);
+            }
+            TrayAction::Quit => {
+                self.quitting_via_tray = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
     fn render_onboarding(&mut self, ui: &mut egui::Ui, p: &Palette) {
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(p.canvas))

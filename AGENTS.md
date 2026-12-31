@@ -53,6 +53,14 @@ half-finished adapters ahead of the core features.
 cargo run --release
 ```
 
+- `JIGIT_DISABLE_TRAY=1` disables the system tray service (used by the headless
+  UI smoke test and useful in sessions without a StatusNotifier host).
+- `./scripts/install-desktop.sh` installs `target/release/jigit` to
+  `~/.local/bin`, `assets/jigit.desktop` to `~/.local/share/applications` and
+  the hicolor icons to `~/.local/share/icons/hicolor` so Wayland compositors
+  show the Jigit icon and launch entry. The binary also sets
+  `ViewportBuilder::with_app_id("jigit")` and the X11 window icon from
+  `icon::rgba(32)`.
 - `JIGIT_CONFIG_DIR=/some/folder` redirects `accounts.json`, the token
   fallback file (`tokens.local.json`), and workspace snapshots
   (`cache/<account>.json`) to a custom directory. Used by portable installs and
@@ -167,9 +175,14 @@ src/
   demo.rs          offline sample workspace
   worker.rs        async command bridge (UI thread -> Tokio runtime)
   theme.rs         five Fjord palettes and egui Visuals
+  icon.rs          shared application mark (window icon + tray ARGB pixels)
+  tray.rs          Linux StatusNotifierItem system tray (ksni); no-op elsewhere
   imaging.rs       worker-side image decoding (raster + SVG) with pixel cap
   intern.rs        weak Arc<str> interner for repeated model strings
   ui/              views listed above
+
+assets/            jigit.desktop + hicolor icon PNGs/SVG
+scripts/           install-desktop.sh (installs binary, desktop entry and icons)
 ```
 
 ## Behaviours worth preserving
@@ -260,6 +273,15 @@ src/
   hygiene does not hide caller variables. Enum label methods (`ItemStatusFilter`,
   `ItemSort`, `RepoSort`, `NotificationFilter`, etc.) call `tr`. Language is
   stored in `AppConfig.language` and switched from Settings.
+- **System tray:** `tray::TrayHandle` starts a `ksni` blocking StatusNotifierItem
+  service with the 64px mountain icon, unread tooltip/title, click-to-show and a
+  menu (Show, unread status, Mark all read, Refresh all accounts, Downloads,
+  Settings, Quit). Callbacks enqueue `TrayAction` values and call the egui wake
+  callback; `JigitApp::ui` drains them. `AppConfig.close_to_tray` (default true)
+  cancels window close and hides the window while the tray is active; quitting
+  from the tray sets `quitting_via_tray` so the close proceeds. `on_exit` shuts
+  the tray service down. The tray is a no-op outside Linux and when
+  `JIGIT_DISABLE_TRAY` is set.
 - **Notifications:** optional grouping by repository (`UiPrefs.notification_grouped`,
   default on) with unread counts and **Mark group read**; **Mentions** filter
   matches `reason` containing `mention` (Forgejo notifications parse `reason`
