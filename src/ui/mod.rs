@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod downloads;
 pub mod help;
 pub mod highlight;
+pub mod icons;
 pub mod items;
 pub mod local_git;
 pub mod markdown;
