@@ -1,7 +1,9 @@
 //! Local loopback tests for the GitLab adapter (no external credentials).
 
-use jigit::forge::{ForgeAdapter, github::GithubAdapter, gitlab::GitlabAdapter};
-use jigit::model::{Account, CreateRepoRequest, ForgeKind, ItemState};
+use jigit::forge::{
+    ForgeAdapter, codeberg::CodebergAdapter, github::GithubAdapter, gitlab::GitlabAdapter,
+};
+use jigit::model::{Account, CreateRepoRequest, ForgeKind, ItemState, RepoSettingsUpdate};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -976,5 +978,462 @@ async fn github_and_gitlab_create_repositories() {
             && request.contains("\"visibility\":\"private\"")
             && request.contains("\"initialize_with_readme\":true")
             && request.contains("\"namespace_id\":42")
+    }));
+}
+
+#[tokio::test]
+async fn adapters_edit_comments_and_repo_settings() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        match (method, target.as_str()) {
+            ("PATCH", "/api/v3/repos/acme/demo/issues/comments/77") => json_response(
+                r#"{"id":77,"body":"Edited body","user":{"login":"alice"},"created_at":"2026-01-01T00:00:00Z"}"#,
+            ),
+            ("PUT", "/api/v4/projects/group%2Fproject/issues/4/notes/9") => json_response(
+                r#"{"id":9,"body":"Edited body","author":{"id":1,"username":"alice"},"created_at":"2026-01-01T00:00:00Z"}"#,
+            ),
+            ("PATCH", "/api/v1/repos/acme/demo/issues/comments/5") => json_response(
+                r#"{"id":5,"body":"Edited body","user":{"login":"alice"},"created_at":"2026-01-01T00:00:00Z"}"#,
+            ),
+            ("PATCH", "/api/v3/repos/acme/demo") => json_response(
+                r#"{"full_name":"acme/demo","description":"New description","private":false,"fork":false,"default_branch":"trunk","html_url":"https://github.com/acme/demo","homepage":"https://example.org","topics":["rust","cli"],"archived":true}"#,
+            ),
+            ("PUT", "/api/v4/projects/group%2Fproject") => json_response(
+                r#"{"id":7,"path_with_namespace":"group/project","description":"New description","topics":["rust","cli"],"archived":true,"web_url":"http://gitlab.test/group/project"}"#,
+            ),
+            ("PATCH", "/api/v1/repos/acme/demo") => json_response(
+                r#"{"full_name":"acme/demo","description":"New description","private":false,"fork":false,"default_branch":"main","website":"https://example.org","topics":["rust","cli"],"archived":true,"html_url":"https://codeberg.org/acme/demo"}"#,
+            ),
+            _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let update = RepoSettingsUpdate {
+        description: Some("New description".into()),
+        homepage: Some("https://example.org".into()),
+        topics: vec!["rust".into(), "cli".into()],
+        archived: Some(true),
+        default_branch: Some("trunk".into()),
+        new_name: None,
+        new_owner: None,
+    };
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_comment = github
+        .update_comment(
+            &http,
+            &gh_account,
+            "test-token",
+            "acme/demo",
+            4,
+            "77",
+            "Edited body",
+        )
+        .await
+        .unwrap();
+    assert_eq!(gh_comment.body, "Edited body");
+    let gh_repo = github
+        .update_repo_settings(&http, &gh_account, "test-token", "acme/demo", &update)
+        .await
+        .unwrap();
+    assert_eq!(gh_repo.description.as_deref(), Some("New description"));
+    assert_eq!(gh_repo.homepage.as_deref(), Some("https://example.org"));
+    assert_eq!(gh_repo.topics, vec!["rust", "cli"]);
+    assert!(gh_repo.archived);
+    assert_eq!(gh_repo.default_branch, "trunk");
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_comment = gitlab
+        .update_comment(
+            &http,
+            &gl_account,
+            "test-token",
+            "group/project",
+            4,
+            "9",
+            "Edited body",
+        )
+        .await
+        .unwrap();
+    assert_eq!(gl_comment.body, "Edited body");
+    let gl_repo = gitlab
+        .update_repo_settings(&http, &gl_account, "test-token", "group/project", &update)
+        .await
+        .unwrap();
+    assert_eq!(gl_repo.description.as_deref(), Some("New description"));
+    assert_eq!(gl_repo.topics, vec!["rust", "cli"]);
+    assert!(gl_repo.archived);
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_comment = codeberg
+        .update_comment(
+            &http,
+            &cb_account,
+            "test-token",
+            "acme/demo",
+            4,
+            "5",
+            "Edited body",
+        )
+        .await
+        .unwrap();
+    assert_eq!(cb_comment.body, "Edited body");
+    let cb_repo = codeberg
+        .update_repo_settings(&http, &cb_account, "test-token", "acme/demo", &update)
+        .await
+        .unwrap();
+    assert_eq!(cb_repo.description.as_deref(), Some("New description"));
+    assert_eq!(cb_repo.homepage.as_deref(), Some("https://example.org"));
+    assert_eq!(cb_repo.topics, vec!["rust", "cli"]);
+    assert!(cb_repo.archived);
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v3/repos/acme/demo/issues/comments/77")
+            && request.contains("\"body\":\"Edited body\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PUT /api/v4/projects/group%2Fproject/issues/4/notes/9")
+            && request.contains("\"body\":\"Edited body\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v1/repos/acme/demo/issues/comments/5")
+            && request.contains("\"body\":\"Edited body\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v3/repos/acme/demo")
+            && request.contains("\"homepage\":\"https://example.org\"")
+            && request.contains("\"topics\":[\"rust\",\"cli\"]")
+            && request.contains("\"archived\":true")
+            && request.contains("\"default_branch\":\"trunk\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PUT /api/v4/projects/group%2Fproject")
+            && request.contains("\"description\":\"New description\"")
+            && request.contains("\"topics\":[\"rust\",\"cli\"]")
+            && request.contains("\"archived\":true")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v1/repos/acme/demo")
+            && request.contains("\"website\":\"https://example.org\"")
+            && request.contains("\"topics\":[\"rust\",\"cli\"]")
+            && request.contains("\"archived\":true")
+    }));
+}
+
+#[tokio::test]
+async fn gitlab_subscriptions_and_codeberg_threads_subscriptions_and_actions() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        match (method, target.as_str()) {
+            ("GET", "/api/v4/projects/group%2Fproject/issues/4") => {
+                json_response(r#"{"iid":4,"subscribed":true}"#)
+            }
+            ("POST", "/api/v4/projects/group%2Fproject/issues/4/unsubscribe") => {
+                json_response(r#"{}"#)
+            }
+            ("GET", target)
+                if target.starts_with("/api/v4/projects/group%2Fproject/merge_requests?") =>
+            {
+                json_response(
+                    r#"[{"iid":5,"title":"MR","state":"opened","source_branch":"feature","target_branch":"main","author":{"id":1,"username":"alice"},"web_url":"http://gitlab.test/group/project/-/merge_requests/5"}]"#,
+                )
+            }
+            ("GET", "/api/v4/projects/group%2Fproject/merge_requests/5") => {
+                json_response(r#"{"iid":5,"subscribed":false}"#)
+            }
+            ("POST", "/api/v4/projects/group%2Fproject/merge_requests/5/subscribe") => {
+                json_response(r#"{}"#)
+            }
+            ("GET", "/api/v1/repos/acme/demo/issues/4/subscriptions/alice") => {
+                json_response(r#"{}"#)
+            }
+            ("PUT", "/api/v1/repos/acme/demo/issues/4/subscriptions/alice") => {
+                json_response(r#"{}"#)
+            }
+            ("DELETE", "/api/v1/repos/acme/demo/issues/4/subscriptions/alice") => {
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+            ("GET", "/api/v1/repos/acme/demo/pulls/3") => {
+                json_response(r#"{"head":{"sha":"abc123"}}"#)
+            }
+            ("GET", target) if target.starts_with("/api/v1/repos/acme/demo/actions/runs?") => {
+                json_response(
+                    r#"{"workflow_runs":[{"id":100,"name":"CI","status":"completed","conclusion":"failure"},{"id":101,"name":"Lint","status":"running","conclusion":null}]}"#,
+                )
+            }
+            ("GET", "/api/v1/repos/acme/demo/actions/runs/100/jobs?limit=100") => {
+                json_response(
+                    r#"{"jobs":[{"id":1001,"name":"test","status":"completed","conclusion":"failure","html_url":"https://codeberg.org/acme/demo/actions/100/1001"}]}"#,
+                )
+            }
+            ("GET", "/api/v1/repos/acme/demo/actions/runs/101/jobs?limit=100") => {
+                json_response(
+                    r#"{"jobs":[{"id":1011,"name":"lint","status":"running","conclusion":null}]}"#,
+                )
+            }
+            ("GET", "/api/v1/repos/acme/demo/actions/jobs/1001/logs") => {
+                plain_response("test failed\n")
+            }
+            ("POST", "/api/v1/repos/acme/demo/actions/runs/100/rerun") => {
+                json_response(r#"{}"#)
+            }
+            ("POST", "/api/v1/repos/acme/demo/actions/runs/101/cancel") => {
+                json_response(r#"{}"#)
+            }
+            ("GET", "/api/v1/repos/acme/demo/pulls/3/reviews?limit=50") => json_response(
+                r#"[{"id":11,"user":{"login":"bob"},"state":"COMMENTED","body":"","submitted_at":"2026-01-02T00:00:00Z"}]"#,
+            ),
+            ("GET", "/api/v1/repos/acme/demo/pulls/3/reviews/11/comments") => json_response(
+                r#"[{"id":22,"body":"Fix this","path":"src/main.rs","line":10,"user":{"login":"bob"},"created_at":"2026-01-02T00:00:00Z"}]"#,
+            ),
+            ("POST", "/api/v1/repos/acme/demo/pulls/3/reviews/11/comments") => {
+                json_response(r#"{"id":23,"body":"Done","user":{"login":"alice"}}"#)
+            }
+            _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    assert_eq!(
+        gitlab
+            .issue_subscription(&http, &gl_account, "test-token", "group/project", 4)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    gitlab
+        .set_issue_subscription(&http, &gl_account, "test-token", "group/project", 4, false)
+        .await
+        .unwrap();
+    let _ = gitlab
+        .list_pull_requests(&http, &gl_account, "test-token", "group/project")
+        .await
+        .unwrap();
+    assert_eq!(
+        gitlab
+            .issue_subscription(&http, &gl_account, "test-token", "group/project", 5)
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    gitlab
+        .set_issue_subscription(&http, &gl_account, "test-token", "group/project", 5, true)
+        .await
+        .unwrap();
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    assert_eq!(
+        codeberg
+            .issue_subscription(&http, &cb_account, "test-token", "acme/demo", 4)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    codeberg
+        .set_issue_subscription(&http, &cb_account, "test-token", "acme/demo", 4, true)
+        .await
+        .unwrap();
+    codeberg
+        .set_issue_subscription(&http, &cb_account, "test-token", "acme/demo", 4, false)
+        .await
+        .unwrap();
+
+    let threads = codeberg
+        .pull_request_review_threads(&http, &cb_account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].id, "11");
+    assert_eq!(threads[0].path, "src/main.rs");
+    assert_eq!(threads[0].line, Some(10));
+    assert!(!threads[0].resolvable);
+    assert_eq!(threads[0].resolved, None);
+    assert_eq!(threads[0].comments.len(), 1);
+    assert_eq!(threads[0].comments[0].author, "bob");
+    assert_eq!(threads[0].comments[0].body, "Fix this");
+    assert!(threads[0].comments[0].id.is_empty());
+    codeberg
+        .reply_review_thread(
+            &http,
+            &cb_account,
+            "test-token",
+            "acme/demo",
+            3,
+            "11",
+            "Done",
+        )
+        .await
+        .unwrap();
+
+    let jobs = codeberg
+        .pull_request_jobs(&http, &cb_account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].name, "test");
+    assert_eq!(jobs[0].state, "failure");
+    assert_eq!(jobs[0].description, "CI · failure");
+    assert_eq!(jobs[1].name, "lint");
+    assert_eq!(jobs[1].state, "pending");
+    assert_eq!(jobs[1].description, "Lint · running");
+
+    let logs = codeberg
+        .pull_request_check_logs(&http, &cb_account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    assert!(logs.contains("== test [completed failure] =="));
+    assert!(logs.contains("test failed"));
+    codeberg
+        .rerun_failed_checks(&http, &cb_account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+    codeberg
+        .cancel_checks(&http, &cb_account, "test-token", "acme/demo", 3)
+        .await
+        .unwrap();
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v4/projects/group%2Fproject/issues/4/unsubscribe")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v4/projects/group%2Fproject/merge_requests/5/subscribe")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PUT /api/v1/repos/acme/demo/issues/4/subscriptions/alice")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("DELETE /api/v1/repos/acme/demo/issues/4/subscriptions/alice")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v1/repos/acme/demo/pulls/3/reviews/11/comments")
+            && request.contains("\"body\":\"Done\"")
+            && request.contains("\"path\":\"src/main.rs\"")
+            && request.contains("\"new_position\":10")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v1/repos/acme/demo/actions/runs/100/rerun")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v1/repos/acme/demo/actions/runs/101/cancel")
+    }));
+}
+
+#[tokio::test]
+async fn adapters_rename_and_transfer_repositories() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&requests);
+    let base = serve(move |request| {
+        let first = request.lines().next().unwrap_or_default().to_owned();
+        let method = first.split_whitespace().next().unwrap_or_default();
+        let target = first.split_whitespace().nth(1).unwrap_or_default().to_owned();
+        seen.lock().unwrap().push(request.clone());
+        match (method, target.as_str()) {
+            ("PATCH", "/api/v3/repos/acme/demo") => json_response(
+                r#"{"full_name":"acme/renamed","description":"Updated","private":false,"fork":false,"default_branch":"main","html_url":"https://github.com/acme/renamed"}"#,
+            ),
+            ("POST", "/api/v3/repos/acme/renamed/transfer") => {
+                "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+            ("GET", "/api/v3/repos/neworg/renamed") => json_response(
+                r#"{"full_name":"neworg/renamed","description":"Updated","private":false,"fork":false,"default_branch":"main","html_url":"https://github.com/neworg/renamed"}"#,
+            ),
+            ("PUT", "/api/v4/projects/group%2Fproject") => json_response(
+                r#"{"id":7,"path_with_namespace":"neworg/renamed","description":"Updated","topics":[],"archived":false,"web_url":"http://gitlab.test/neworg/renamed"}"#,
+            ),
+            ("GET", target)
+                if target.starts_with("/api/v4/namespaces?search=neworg") =>
+            {
+                json_response(r#"[{"id":55,"full_path":"neworg"}]"#)
+            }
+            ("PATCH", "/api/v1/repos/acme/demo") => json_response(
+                r#"{"full_name":"acme/renamed","description":"Updated","private":false,"fork":false,"default_branch":"main","html_url":"https://codeberg.org/acme/renamed"}"#,
+            ),
+            ("POST", "/api/v1/repos/acme/renamed/transfer") => {
+                "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+            ("GET", "/api/v1/repos/neworg/renamed") => json_response(
+                r#"{"full_name":"neworg/renamed","description":"Updated","private":false,"fork":false,"default_branch":"main","html_url":"https://codeberg.org/neworg/renamed"}"#,
+            ),
+            _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        }
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let update = RepoSettingsUpdate {
+        description: Some("Updated".into()),
+        homepage: Some(String::new()),
+        topics: Vec::new(),
+        archived: Some(false),
+        default_branch: Some("main".into()),
+        new_name: Some("renamed".into()),
+        new_owner: Some("neworg".into()),
+    };
+
+    let github = GithubAdapter::new();
+    let gh_account = account_for(&base, "github");
+    let gh_repo = github
+        .update_repo_settings(&http, &gh_account, "test-token", "acme/demo", &update)
+        .await
+        .unwrap();
+    assert_eq!(gh_repo.full_name, "neworg/renamed");
+
+    let gitlab = GitlabAdapter::new();
+    let gl_account = account_for(&base, "gitlab");
+    let gl_repo = gitlab
+        .update_repo_settings(&http, &gl_account, "test-token", "group/project", &update)
+        .await
+        .unwrap();
+    assert_eq!(gl_repo.full_name, "neworg/renamed");
+
+    let codeberg = CodebergAdapter::new();
+    let cb_account = account_for(&base, "codeberg");
+    let cb_repo = codeberg
+        .update_repo_settings(&http, &cb_account, "test-token", "acme/demo", &update)
+        .await
+        .unwrap();
+    assert_eq!(cb_repo.full_name, "neworg/renamed");
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v3/repos/acme/demo")
+            && request.contains("\"name\":\"renamed\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v3/repos/acme/renamed/transfer")
+            && request.contains("\"new_owner\":\"neworg\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PUT /api/v4/projects/group%2Fproject")
+            && request.contains("\"name\":\"renamed\"")
+            && request.contains("\"path\":\"renamed\"")
+            && request.contains("\"namespace_id\":55")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("PATCH /api/v1/repos/acme/demo")
+            && request.contains("\"name\":\"renamed\"")
+    }));
+    assert!(requests.iter().any(|request| {
+        request.starts_with("POST /api/v1/repos/acme/renamed/transfer")
+            && request.contains("\"new_owner\":\"neworg\"")
     }));
 }
