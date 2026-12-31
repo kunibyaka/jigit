@@ -248,16 +248,24 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   repository images with the account token so private README images work.
 - **Local git & file editing:** `src/ui/local_git.rs` renders a working copy
   panel in the repository Code tab (persisted `UiPrefs.local_git_path`) backed
-  by `git.rs` (`pull --ff-only`, `checkout`, `commit -a` via `add -A`, `push`)
-  and worker `LocalGit*` commands. The file viewer has an inline editor that
-  commits through `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents,
-  GitLab PUT repository file) using `RepoFile.sha` when available.
-- **Global search & CI logs:** Enter in the top search box opens `View::Search`
-  (`src/ui/search.rs`), calling `search_issues`/`search_users` on every live
-  account (GitHub search API, GitLab `/search` + `/users`, Forgejo user search;
-  Forgejo has no global issue search). PR Checks includes **Show check logs**,
-  loaded via `pull_request_check_logs` (GitHub check-run output, GitLab failed
-  job traces) into a scrollable monospace panel.
+  by `git.rs` (`changed_files`, `diff`, `stage`, `unstage`, `create_branch`,
+  `clone`, `pull --ff-only`, `checkout`, commit via `add -A`, `push`) and
+  worker `LocalGit*` commands. The panel lists changed files with stage/unstage
+  and diff controls, creates branches and clones repositories. The file viewer
+  has an inline editor that commits through `ForgeAdapter::update_repo_file`
+  (GitHub/Forgejo PUT contents, GitLab PUT repository file) using
+  `RepoFile.sha` when available.
+- **Global search, CI logs & jobs:** Enter in the top search box opens
+  `View::Search` (`src/ui/search.rs`), calling `search_issues`/`search_users`
+  on every live account (GitHub search API, GitLab `/search` + `/users`,
+  Forgejo user search; Forgejo has no global issue search). PR Overview lists
+  checks and workflow/pipeline jobs (`pull_request_jobs`: GitHub Actions runs
+  for the head SHA, GitLab latest pipeline for the source branch). **Show check
+  logs** loads `pull_request_check_logs` (GitHub check-run output plus failed
+  Actions job logs, GitLab failed job traces) into a scrollable monospace
+  panel. **Rerun failed checks** and **Cancel running checks** call
+  `rerun_failed_checks` / `cancel_checks` (GitHub Actions rerun/cancel, GitLab
+  job retry/pipeline cancel); unsupported forges return an error status.
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
@@ -307,6 +315,14 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   default on) with unread counts and **Mark group read**; **Mentions** filter
   matches `reason` containing `mention` (Forgejo notifications parse `reason`
   when present); the window title shows the unread notification count.
+  Keyboard navigation (when no text field is focused): `j`/`k` or arrow keys
+  select, `Enter` opens and marks read, `m` marks the selection read, `s`
+  snoozes 1 hour (`Shift+S` 1 day), `x` toggles muting the selected repository.
+  The **More** row menu also mutes/unmutes repositories or individual threads
+  and snoozes 1 hour/day/week. Mute lists and snooze expiries persist in
+  `UiPrefs` (`muted_notification_repos`, `muted_notification_threads`,
+  `snoozed_notifications`); hidden items are excluded from unread counts and
+  lists until **Show hidden** is toggled.
   Tracked Issues/Pull requests have pin-able **saved searches**
   (`UiPrefs.saved_searches`) and checkbox selection with bulk close/reopen
   actions (`JigitApp::item_selection`).
