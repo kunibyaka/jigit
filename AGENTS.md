@@ -105,7 +105,8 @@ cargo run --release
 ## UI map
 
 - `src/ui/mod.rs` — shell, icon-only sidebar by default (`UiPrefs.sidebar_expanded`
-  toggles labels, account switcher popup, bottom settings gear), icon top bar
+  toggles labels via the bottom-most arrow button, account switcher popup,
+  settings gear at the bottom), icon top bar
   (`+` create menu, refresh, search), onboarding, view routing, account
   switching, global shortcuts, Vim mode, navigation history.
 - `src/ui/icons.rs` — internal line-icon set painted with egui primitives
@@ -155,7 +156,8 @@ cargo run --release
   (including GitHub `/blob`/`/tree` and Codeberg `/src/branch`) navigate inside
   Jigit. Markdown files opened in the file viewer render as rich text too.
 - `src/ui/users.rs` — dashboard profile slots and activity heatmap.
-- `src/ui/accounts.rs` — account management, PAT/OAuth forms.
+- `src/ui/accounts.rs` — account management with real account avatars/textures
+  (fallback initials), PAT/OAuth forms.
 - `src/ui/compose.rs` — create issue/PR, optional local git branch push.
 - `src/ui/notifications.rs` — unified notification inbox with compact header,
   filter/forge selection in a filter-icon popup, group toggle icon, and row
@@ -205,7 +207,10 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   large directories render without waiting for dozens of per-file commit
   requests. File names open files/directories (no separate Open/View row
   buttons); the language bar spans full width directly above the latest-commit
-  row, whose author opens the profile. Issues/Pull requests fetch 30-item pages
+  row, whose author opens the profile. Forked repositories highlight the
+  `fork` badge and show a clickable `Fork of <upstream>` line under the title
+  with an external link; the upstream item is no longer buried in the `⋯` menu.
+  Issues/Pull requests fetch 30-item pages
   in the background and append as they arrive; Commits fetch 50-item pages with **Load more commits** and load
   compact additions/deletions stats per commit. Releases are loaded lazily only
   when the Releases tab is opened.
