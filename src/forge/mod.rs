@@ -10,11 +10,11 @@ pub mod github;
 pub mod gitlab;
 
 use crate::model::{
-    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
-    ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat,
-    MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo,
-    RepoCommit, RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent,
-    ReviewThread, TimelineEvent, UserOverview,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
+    ForgeCapabilities, ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
+    LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
+    RemoteUser, Repo, RepoCommit, RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput,
+    ReviewEvent, ReviewThread, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1004,13 +1004,21 @@ pub trait ForgeAdapter: Send + Sync {
         _http: &Client,
         _account: &Account,
         _token: &str,
-        _name: &str,
-        _description: &str,
-        _private: bool,
+        _request: &CreateRepoRequest,
     ) -> Result<Repo, ForgeError> {
         Err(ForgeError::Unsupported(
             "creating repositories is not supported by this forge".into(),
         ))
+    }
+
+    /// Organizations/groups where the signed-in account may create repositories.
+    async fn list_repo_owners(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        Ok(Vec::new())
     }
 
     async fn delete_repo(

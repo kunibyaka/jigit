@@ -4,7 +4,7 @@ use super::JigitApp;
 use super::repository::RepositoryTab;
 use super::widgets::{badge, card, clickable_name, forge_dot, link_button, section_title};
 use crate::i18n::tr;
-use crate::model::{ForgeKind, Repo};
+use crate::model::{CreateRepoRequest, ForgeKind, Repo};
 use crate::theme::{Palette, primary_button, subtle_button};
 use crate::tr_fmt;
 use crate::worker::Command;
@@ -53,7 +53,6 @@ impl RepoSort {
 }
 
 /// State of the "New repository" form on the Repositories page.
-#[derive(Default)]
 pub struct NewRepoState {
     pub open: bool,
     pub account_id: String,
@@ -61,11 +60,45 @@ pub struct NewRepoState {
     pub description: String,
     pub private: bool,
     pub busy: bool,
+    pub owner: Option<String>,
+    pub owners: Vec<String>,
+    pub owners_loading: bool,
+    pub owners_account: String,
+    pub init_readme: bool,
+    pub gitignore: String,
+    pub license: String,
+}
+
+impl Default for NewRepoState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            account_id: String::new(),
+            name: String::new(),
+            description: String::new(),
+            private: false,
+            busy: false,
+            owner: None,
+            owners: Vec::new(),
+            owners_loading: false,
+            owners_account: String::new(),
+            init_readme: true,
+            gitignore: String::new(),
+            license: String::new(),
+        }
+    }
 }
 
 impl JigitApp {
     /// Open the Repositories page and reveal the new-repository form for a
     /// connected live account.
+    pub fn apply_repo_owners(&mut self, account_id: String, result: Result<Vec<String>, String>) {
+        if self.new_repo.account_id == account_id {
+            self.new_repo.owners_loading = false;
+            self.new_repo.owners = result.unwrap_or_default();
+        }
+    }
+
     pub fn open_new_repository_form(&mut self) {
         let live_accounts: Vec<_> = self
             .all_accounts()
@@ -77,6 +110,10 @@ impl JigitApp {
             return;
         }
         self.set_view(super::View::Repositories);
+        if !self.new_repo.open {
+            self.new_repo.owner = None;
+            self.new_repo.init_readme = true;
+        }
         self.new_repo.open = true;
         let preferred = self
             .active_account()
@@ -108,6 +145,10 @@ impl JigitApp {
                 self.new_repo.name.clear();
                 self.new_repo.description.clear();
                 self.new_repo.private = false;
+                self.new_repo.owner = None;
+                self.new_repo.init_readme = true;
+                self.new_repo.gitignore.clear();
+                self.new_repo.license.clear();
                 self.set_status(tr_fmt!("Created repository {}.", repo.full_name), false);
                 self.open_repository(&account_id, &repo.full_name);
             }
@@ -492,9 +533,24 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         }
         let mut submit = false;
         let mut cancel = false;
-        let selected_label = live_accounts
+        let selected_account = live_accounts
             .iter()
             .find(|account| account.id == app.new_repo.account_id)
+            .cloned();
+        if let Some(account) = &selected_account
+            && app.new_repo.owners_account != account.id
+            && !app.new_repo.owners_loading
+        {
+            app.new_repo.owners_account = account.id.clone();
+            app.new_repo.owners.clear();
+            app.new_repo.owner = None;
+            app.new_repo.owners_loading = true;
+            app.worker.send(Command::LoadRepoOwners {
+                account: account.clone(),
+            });
+        }
+        let selected_label = selected_account
+            .as_ref()
             .map(|account| account.label())
             .unwrap_or_default();
         card(ui, p, |ui| {
@@ -514,6 +570,36 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     })
                     .response
                     .labelled_by(label.id);
+                let owner_label =
+                    ui.label(RichText::new(tr("Owner")).small().strong().color(p.muted));
+                let owners = app.new_repo.owners.clone();
+                let account_username = selected_account
+                    .as_ref()
+                    .map(|account| account.username.clone())
+                    .unwrap_or_default();
+                let personal = tr_fmt!("Personal (@{})", account_username);
+                let owner_text = app
+                    .new_repo
+                    .owner
+                    .clone()
+                    .unwrap_or_else(|| personal.clone());
+                egui::ComboBox::new("new_repo_owner", "")
+                    .selected_text(owner_text)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut app.new_repo.owner, None, &personal);
+                        for owner in &owners {
+                            ui.selectable_value(
+                                &mut app.new_repo.owner,
+                                Some(owner.clone()),
+                                owner,
+                            );
+                        }
+                    })
+                    .response
+                    .labelled_by(owner_label.id);
+                if app.new_repo.owners_loading {
+                    ui.spinner();
+                }
                 let label = ui.label(RichText::new(tr("Name")).small().strong().color(p.muted));
                 ui.add(
                     egui::TextEdit::singleline(&mut app.new_repo.name)
@@ -539,6 +625,37 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label.id);
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut app.new_repo.init_readme,
+                    RichText::new(tr("Initialize with README")).color(p.text),
+                );
+                if selected_account
+                    .as_ref()
+                    .is_none_or(|account| account.forge != ForgeKind::GITLAB)
+                {
+                    let label = ui.label(
+                        RichText::new(tr("Gitignore template"))
+                            .small()
+                            .color(p.muted),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.new_repo.gitignore)
+                            .hint_text("Rust")
+                            .desired_width(120.0),
+                    )
+                    .labelled_by(label.id);
+                    let label =
+                        ui.label(RichText::new(tr("License template")).small().color(p.muted));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.new_repo.license)
+                            .hint_text("MIT")
+                            .desired_width(120.0),
+                    )
+                    .labelled_by(label.id);
+                }
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
@@ -567,12 +684,18 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 return;
             };
             app.new_repo.busy = true;
-            app.worker.send(Command::CreateRepo {
-                account,
+            let request = CreateRepoRequest {
                 name: name.clone(),
                 description: app.new_repo.description.trim().to_owned(),
                 private: app.new_repo.private,
-            });
+                owner: app.new_repo.owner.clone(),
+                init_readme: app.new_repo.init_readme,
+                gitignore: Some(app.new_repo.gitignore.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+                license: Some(app.new_repo.license.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            };
+            app.worker.send(Command::CreateRepo { account, request });
             app.set_status(tr_fmt!("Creating repository {}...", name), false);
         }
         ui.add_space(10.0);

@@ -11,12 +11,12 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
-    Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
-    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
-    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions, RepoReadme, RepoRelease,
-    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, SubjectType, TimelineEvent,
-    UserOverview, UserProfile,
+    Account, ActivityDay, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile,
+    CreateRepoRequest, ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate,
+    Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
+    ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
+    RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    ReviewThreadComment, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -129,6 +129,87 @@ impl CodebergAdapter {
             .ok()?;
         let raw: Vec<CbCommitEntry> = response.json().await.ok()?;
         raw.into_iter().next().map(merge_commit)
+    }
+    async fn pr_head_sha(
+        &self,
+        http: &Client,
+        _account: &Account,
+        token: &str,
+        repo_url: &str,
+        number: u64,
+    ) -> Result<Option<String>, ForgeError> {
+        let url = format!("{repo_url}/pulls/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await?;
+        Ok(raw
+            .pointer("/head/sha")
+            .and_then(|value| value.as_str())
+            .filter(|sha| !sha.is_empty())
+            .map(str::to_owned))
+    }
+
+    async fn action_runs(
+        &self,
+        http: &Client,
+        _account: &Account,
+        token: &str,
+        repo_url: &str,
+        head_sha: &str,
+    ) -> Result<Vec<serde_json::Value>, ForgeError> {
+        let mut url = reqwest::Url::parse(&format!("{repo_url}/actions/runs"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid actions URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("head_sha", head_sha)
+            .append_pair("limit", "5");
+        let response =
+            match send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await
+            {
+                Ok(response) => response,
+                Err(ForgeError::Api { status: 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+        let raw: serde_json::Value = response.json().await.unwrap_or_default();
+        if let Some(array) = raw.as_array() {
+            Ok(array.clone())
+        } else if let Some(array) = raw
+            .get("workflow_runs")
+            .or_else(|| raw.get("runs"))
+            .and_then(|value| value.as_array())
+        {
+            Ok(array.clone())
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    async fn action_jobs(
+        &self,
+        http: &Client,
+        _account: &Account,
+        token: &str,
+        repo_url: &str,
+        run_id: u64,
+    ) -> Result<Vec<serde_json::Value>, ForgeError> {
+        let url = format!("{repo_url}/actions/runs/{run_id}/jobs?limit=100");
+        let response =
+            match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+                Ok(response) => response,
+                Err(ForgeError::Api { status: 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+        let raw: serde_json::Value = response.json().await.unwrap_or_default();
+        if let Some(array) = raw.as_array() {
+            Ok(array.clone())
+        } else if let Some(array) = raw
+            .get("jobs")
+            .or_else(|| raw.get("tasks"))
+            .and_then(|value| value.as_array())
+        {
+            Ok(array.clone())
+        } else {
+            Ok(Vec::new())
+        }
     }
 }
 
@@ -1377,17 +1458,40 @@ impl ForgeAdapter for CodebergAdapter {
         http: &Client,
         account: &Account,
         token: &str,
-        name: &str,
-        description: &str,
-        private: bool,
+        request: &CreateRepoRequest,
     ) -> Result<Repo, ForgeError> {
-        let url = format!("{}/user/repos", self.api_base(&account.host));
-        let payload = json!({
-            "name": name,
-            "description": description,
-            "private": private,
-            "auto_init": true,
+        let owner =
+            request.owner.as_deref().map(str::trim).filter(|owner| {
+                !owner.is_empty() && !owner.eq_ignore_ascii_case(&account.username)
+            });
+        let url = match owner {
+            Some(owner) => format!("{}/orgs/{owner}/repos", self.api_base(&account.host)),
+            None => format!("{}/user/repos", self.api_base(&account.host)),
+        };
+        let mut payload = json!({
+            "name": request.name,
+            "description": request.description,
+            "private": request.private,
+            "auto_init": request.init_readme,
         });
+        if let Some(object) = payload.as_object_mut() {
+            if let Some(gitignore) = request
+                .gitignore
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                object.insert("gitignores".into(), json!(gitignore));
+            }
+            if let Some(license) = request
+                .license
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                object.insert("license".into(), json!(license));
+            }
+        }
         let response = send_mutation_with_retry(|| {
             self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
@@ -1396,6 +1500,27 @@ impl ForgeAdapter for CodebergAdapter {
         let raw: CbRepo = response.json().await?;
         self.cache.clear();
         Ok(merge_repo(raw, account))
+    }
+
+    async fn list_repo_owners(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!("{}/user/orgs?limit=100", self.api_base(&account.host));
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .filter_map(|org| {
+                org.get("username")
+                    .or_else(|| org.get("name"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
     }
 
     async fn delete_repo(
@@ -1408,6 +1533,440 @@ impl ForgeAdapter for CodebergAdapter {
         let url = self.owned_repo_url(account, repo_full_name)?;
         send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token)).await?;
         self.cache.clear();
+        Ok(())
+    }
+
+    async fn issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Option<bool>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!(
+            "{repo_url}/issues/{number}/subscriptions/{}",
+            account.username
+        );
+        match send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await {
+            Ok(_) => Ok(Some(true)),
+            Err(ForgeError::Api { status: 404, .. }) => Ok(Some(false)),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn set_issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        subscribed: bool,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let url = format!(
+            "{repo_url}/issues/{number}/subscriptions/{}",
+            account.username
+        );
+        if subscribed {
+            send_mutation_with_retry(|| {
+                self.request(http, Method::PUT, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+        } else {
+            send_mutation_with_retry(|| self.request(http, Method::DELETE, url.clone(), token))
+                .await?;
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn pull_request_review_threads(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<ReviewThread>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let reviews_url = format!("{repo_url}/pulls/{number}/reviews?limit=50");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, reviews_url.clone(), token)).await?;
+        let reviews: Vec<CbReview> = response.json().await.unwrap_or_default();
+        let mut threads = Vec::new();
+        for review in reviews {
+            let comments_url = format!("{repo_url}/pulls/{number}/reviews/{}/comments", review.id);
+            let response = match send_with_retry(|| {
+                self.request(http, Method::GET, comments_url.clone(), token)
+            })
+            .await
+            {
+                Ok(response) => response,
+                Err(_) => continue,
+            };
+            let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+            let mut path = String::new();
+            let mut line = None;
+            let mut comments = Vec::new();
+            for item in raw {
+                let body = item
+                    .get("body")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                if body.is_empty() {
+                    continue;
+                }
+                let comment_path = item
+                    .get("path")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                if path.is_empty() {
+                    path = comment_path;
+                }
+                if line.is_none() {
+                    line = item
+                        .get("line")
+                        .or_else(|| item.get("position"))
+                        .or_else(|| item.get("new_position"))
+                        .and_then(|value| value.as_u64());
+                }
+                comments.push(ReviewThreadComment {
+                    id: String::new(),
+                    author: item
+                        .pointer("/user/login")
+                        .or_else(|| item.pointer("/user/username"))
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    avatar_url: item
+                        .pointer("/user/avatar_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                    body,
+                    created_at: item
+                        .get("created_at")
+                        .and_then(|value| value.as_str())
+                        .and_then(|value| value.parse::<DateTime<Utc>>().ok()),
+                });
+            }
+            if !comments.is_empty() {
+                threads.push(ReviewThread {
+                    id: review.id.to_string(),
+                    path,
+                    line,
+                    resolved: None,
+                    resolvable: false,
+                    comments,
+                });
+            }
+        }
+        Ok(threads)
+    }
+
+    async fn reply_review_thread(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let comments_url = format!("{repo_url}/pulls/{number}/reviews/{thread_id}/comments");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, comments_url.clone(), token))
+                .await?;
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        let first = raw.first().ok_or_else(|| {
+            ForgeError::Unsupported("review thread has no comment position".into())
+        })?;
+        let path = first
+            .get("path")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| ForgeError::Unsupported("review comment has no path".into()))?;
+        let position = first
+            .get("new_position")
+            .or_else(|| first.get("position"))
+            .or_else(|| first.get("line"))
+            .and_then(|value| value.as_u64())
+            .unwrap_or(1);
+        let url = format!("{repo_url}/pulls/{number}/reviews/{thread_id}/comments");
+        let payload = json!({ "body": body, "path": path, "new_position": position });
+        send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&payload)
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn pull_request_jobs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CiJob>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let Some(sha) = self
+            .pr_head_sha(http, account, token, &repo_url, number)
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut jobs = Vec::new();
+        for run in self
+            .action_runs(http, account, token, &repo_url, &sha)
+            .await?
+            .into_iter()
+            .take(3)
+        {
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let workflow = run
+                .get("name")
+                .or_else(|| run.get("title"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("workflow");
+            for job in self
+                .action_jobs(http, account, token, &repo_url, run_id)
+                .await?
+            {
+                let status = job
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("waiting");
+                let conclusion = job
+                    .get("conclusion")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let state = if matches!(status, "completed" | "success" | "failure") {
+                    match conclusion {
+                        "success" => "success",
+                        "failure" | "cancelled" | "timed_out" => "failure",
+                        _ if status == "success" => "success",
+                        _ if status == "failure" => "failure",
+                        _ => "neutral",
+                    }
+                } else if matches!(status, "running" | "in_progress" | "queued" | "waiting") {
+                    "pending"
+                } else {
+                    "neutral"
+                };
+                jobs.push(CiJob {
+                    id: job
+                        .get("id")
+                        .and_then(|value| value.as_u64())
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                    name: job
+                        .get("name")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("job")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: if conclusion.is_empty() {
+                        format!("{workflow} · {status}")
+                    } else {
+                        format!("{workflow} · {conclusion}")
+                    },
+                    url: job
+                        .get("html_url")
+                        .or_else(|| job.get("url"))
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                });
+            }
+        }
+        Ok(jobs)
+    }
+
+    async fn pull_request_check_logs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<String, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let Some(sha) = self
+            .pr_head_sha(http, account, token, &repo_url, number)
+            .await?
+        else {
+            return Ok("No check output was provided by this forge for this pull request.".into());
+        };
+        let mut logs = String::new();
+        let mut any = false;
+        for run in self
+            .action_runs(http, account, token, &repo_url, &sha)
+            .await?
+            .into_iter()
+            .take(3)
+        {
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            for job in self
+                .action_jobs(http, account, token, &repo_url, run_id)
+                .await?
+            {
+                let status = job
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let conclusion = job
+                    .get("conclusion")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !matches!(status, "failure" | "failed")
+                    && !matches!(conclusion, "failure" | "cancelled" | "timed_out")
+                {
+                    continue;
+                }
+                let Some(job_id) = job.get("id").and_then(|value| value.as_u64()) else {
+                    continue;
+                };
+                let name = job
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("job");
+                let url = format!("{repo_url}/actions/jobs/{job_id}/logs");
+                let text = async {
+                    let response =
+                        send_with_retry(|| self.request(http, Method::GET, url.clone(), token))
+                            .await?;
+                    Ok::<_, ForgeError>(response.text().await?)
+                }
+                .await;
+                any = true;
+                logs.push_str(&format!("== {name} [{status} {conclusion}] ==\n"));
+                match text {
+                    Ok(text) => {
+                        let tail_start = text.len().saturating_sub(8000);
+                        logs.push_str(&text[tail_start..]);
+                    }
+                    Err(err) => logs.push_str(&format!("Could not load job log: {err}\n")),
+                }
+                logs.push('\n');
+                if logs.len() > 20_000 {
+                    logs.truncate(20_000);
+                    logs.push_str("\n… logs truncated");
+                    break;
+                }
+            }
+        }
+        if !any {
+            logs.push_str("No check output was provided by this forge for this pull request.");
+        }
+        Ok(logs)
+    }
+
+    async fn rerun_failed_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let Some(sha) = self
+            .pr_head_sha(http, account, token, &repo_url, number)
+            .await?
+        else {
+            return Err(ForgeError::Unsupported(
+                "pull request has no head SHA".into(),
+            ));
+        };
+        let mut any = false;
+        for run in self
+            .action_runs(http, account, token, &repo_url, &sha)
+            .await?
+        {
+            let conclusion = run
+                .get("conclusion")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !matches!(conclusion, "failure" | "cancelled" | "timed_out") {
+                continue;
+            }
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let url = format!("{repo_url}/actions/runs/{run_id}/rerun");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported(
+                "no failed workflow runs to re-run".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn cancel_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let Some(sha) = self
+            .pr_head_sha(http, account, token, &repo_url, number)
+            .await?
+        else {
+            return Err(ForgeError::Unsupported(
+                "pull request has no head SHA".into(),
+            ));
+        };
+        let mut any = false;
+        for run in self
+            .action_runs(http, account, token, &repo_url, &sha)
+            .await?
+        {
+            let status = run
+                .get("status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !matches!(status, "running" | "in_progress" | "queued" | "waiting") {
+                continue;
+            }
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let url = format!("{repo_url}/actions/runs/{run_id}/cancel");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported(
+                "no running workflow runs to cancel".into(),
+            ));
+        }
         Ok(())
     }
 

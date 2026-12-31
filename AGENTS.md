@@ -355,6 +355,18 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   contains Labels/Assignees/Milestone with edit toggles and inline editors,
   Participants avatars, Notifications subscribe button, Reference copy/open and
   Edit/Close-Reopen actions. Falls back to a stacked layout below ~720px.
+- **Pull request page layout:** `show_pull_detail` mirrors the issue page with
+  a large title/status header, two-column layout, icon tabs (Overview / Files
+  changed / Commits), comment-style PR description with reactions, merged
+  timeline+comment feed, composer and review section in the main column. The
+  right sidebar card contains Reviewers (add/remove), Labels/Assignees/Milestone
+  editors, Checks/Jobs (with logs and auto-refresh), Notifications subscription,
+  Reference copy/open, Edit/Close/Reopen plus draft-toggle and merge controls.
+- **Forge parity additions:** GitLab `issue_subscription` /
+  `set_issue_subscription` and Forgejo subscription endpoints, read-only
+  review threads from Forgejo pull reviews/comments with best-effort thread
+  replies, and Forgejo Actions runs/jobs/logs/rerun/cancel implemented via
+  `/actions/runs` endpoints with graceful degradation when unavailable.
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
@@ -368,7 +380,7 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   listed on the file and submitted from the review composer.
 - **Repo actions & offline cache:** star/watch/fork and repository
   create/delete are adapter methods callable from the Repositories/Repository
-  pages; `JigitApp::open_new_repository_form` also exposes creation from the top
+  pages (`CreateRepoRequest` carries owner namespace + README/.gitignore/license options; `list_repo_owners` fills the organization/group picker); `JigitApp::open_new_repository_form` also exposes creation from the top
   `+` menu and command palette. Demo mode mutates local state instead of network. Successful
   workspaces are saved to `cache/<account>.json` and loaded on the next launch
   before the background refresh finishes.

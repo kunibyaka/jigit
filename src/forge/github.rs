@@ -8,8 +8,8 @@ use crate::forge::{
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
     Account, ActivityDay, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile,
-    ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
-    LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
+    CreateRepoRequest, ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate,
+    Label, LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
     ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
     RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
     ReviewThreadComment, SubjectType, TimelineEvent, UserOverview, UserProfile,
@@ -1417,17 +1417,40 @@ impl ForgeAdapter for GithubAdapter {
         http: &Client,
         account: &Account,
         token: &str,
-        name: &str,
-        description: &str,
-        private: bool,
+        request: &CreateRepoRequest,
     ) -> Result<Repo, ForgeError> {
-        let url = format!("{}/user/repos", self.api_base(&account.host));
-        let payload = json!({
-            "name": name,
-            "description": description,
-            "private": private,
-            "auto_init": true,
+        let owner =
+            request.owner.as_deref().map(str::trim).filter(|owner| {
+                !owner.is_empty() && !owner.eq_ignore_ascii_case(&account.username)
+            });
+        let url = match owner {
+            Some(owner) => format!("{}/orgs/{owner}/repos", self.api_base(&account.host)),
+            None => format!("{}/user/repos", self.api_base(&account.host)),
+        };
+        let mut payload = json!({
+            "name": request.name,
+            "description": request.description,
+            "private": request.private,
+            "auto_init": request.init_readme,
         });
+        if let Some(object) = payload.as_object_mut() {
+            if let Some(gitignore) = request
+                .gitignore
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                object.insert("gitignore_template".into(), json!(gitignore));
+            }
+            if let Some(license) = request
+                .license
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                object.insert("license_template".into(), json!(license));
+            }
+        }
         let response = send_mutation_with_retry(|| {
             self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
@@ -1436,6 +1459,26 @@ impl ForgeAdapter for GithubAdapter {
         let raw: GhRepo = response.json().await?;
         self.cache.clear();
         Ok(merge_repo(raw, account))
+    }
+
+    async fn list_repo_owners(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!("{}/user/orgs?per_page=100", self.api_base(&account.host));
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .filter_map(|org| {
+                org.get("login")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
     }
 
     async fn delete_repo(

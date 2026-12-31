@@ -445,6 +445,20 @@ pub struct RepoUpstream {
     pub html_url: String,
 }
 
+/// Options for creating a repository on a forge.
+#[derive(Clone, Debug)]
+pub struct CreateRepoRequest {
+    pub name: String,
+    pub description: String,
+    pub private: bool,
+    /// Optional organization/group namespace; `None` or the account's own
+    /// username means the personal namespace.
+    pub owner: Option<String>,
+    pub init_readme: bool,
+    pub gitignore: Option<String>,
+    pub license: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct RepoPermissions {
     #[serde(default)]

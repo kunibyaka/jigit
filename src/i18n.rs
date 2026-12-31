@@ -58,6 +58,13 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Personal (@{})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Личный (@{})" $(, $args)*)
+        } else {
+            format!("Personal (@{})" $(, $args)*)
+        }
+    };
     ("Copied {}" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Скопировано {}" $(, $args)*)
@@ -2554,6 +2561,14 @@ fn russian(text: &str) -> Option<&'static str> {
         "· {} comments" => "· комментариев: {}",
         "Issue" => "Issue",
         "Pull request" => "Pull request",
+        "Files changed" => "Изменённые файлы",
+        "Gitignore template" => "Шаблон .gitignore",
+        "Initialize with README" => "Инициализировать с README",
+        "License template" => "Шаблон лицензии",
+        "No releases published yet." => "Релизов пока нет.",
+        "Overview" => "Обзор",
+        "Owner" => "Владелец",
+        "Personal (@{})" => "Личный (@{})",
         _ => return None,
     })
 }

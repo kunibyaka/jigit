@@ -9,10 +9,11 @@ use crate::forge::{
 };
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeKind, GlobalSearchHit,
-    Issue, ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile,
-    PullRequest, Reaction, Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease,
-    Review, ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
+    ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod,
+    Milestone, OwnerProfile, PullRequest, Reaction, Repo, RepoCommit, RepoFile, RepoFlags,
+    RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -518,9 +519,10 @@ pub enum Command {
     },
     CreateRepo {
         account: Account,
-        name: String,
-        description: String,
-        private: bool,
+        request: CreateRepoRequest,
+    },
+    LoadRepoOwners {
+        account: Account,
     },
     DeleteRepo {
         account: Account,
@@ -934,6 +936,10 @@ pub enum Event {
     RepoCreated {
         account_id: String,
         result: Result<Repo, String>,
+    },
+    RepoOwnersLoaded {
+        account_id: String,
+        result: Result<Vec<String>, String>,
     },
     RepoDeleted {
         account_id: String,
@@ -3237,12 +3243,7 @@ async fn handle_command(
                 result,
             }
         }
-        Command::CreateRepo {
-            account,
-            name,
-            description,
-            private,
-        } => {
+        Command::CreateRepo { account, request } => {
             let result = async {
                 let token = token_for(tokens, &account.id)
                     .await
@@ -3251,12 +3252,31 @@ async fn handle_command(
                     .adapter_for(&account.forge)
                     .map_err(|e| e.to_string())?;
                 adapter
-                    .create_repo(http, &account, &token, &name, &description, private)
+                    .create_repo(http, &account, &token, &request)
                     .await
                     .map_err(|e| e.to_string())
             }
             .await;
             Event::RepoCreated {
+                account_id: account.id,
+                result,
+            }
+        }
+        Command::LoadRepoOwners { account } => {
+            let result = async {
+                let token = token_for(tokens, &account.id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let adapter = registry
+                    .adapter_for(&account.forge)
+                    .map_err(|e| e.to_string())?;
+                adapter
+                    .list_repo_owners(http, &account, &token)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            .await;
+            Event::RepoOwnersLoaded {
                 account_id: account.id,
                 result,
             }

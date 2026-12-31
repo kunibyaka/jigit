@@ -11,12 +11,12 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string};
 use crate::model::{
-    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
-    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
-    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions, RepoReadme, RepoRelease,
-    RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment,
-    TimelineEvent, UserOverview, UserProfile,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, CreateRepoRequest,
+    ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
+    LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
+    ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoPermissions,
+    RepoReadme, RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    ReviewThreadComment, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1485,6 +1485,61 @@ impl ForgeAdapter for GitlabAdapter {
         Ok(())
     }
 
+    async fn issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Option<bool>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let url = format!("{base}/{kind}/{number}");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: serde_json::Value = response.json().await.unwrap_or_default();
+        Ok(Some(
+            raw.get("subscribed")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+        ))
+    }
+
+    async fn set_issue_subscription(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+        subscribed: bool,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let kind = if self.is_mr(account, repo_full_name, number) {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let action = if subscribed {
+            "subscribe"
+        } else {
+            "unsubscribe"
+        };
+        let url = format!("{base}/{kind}/{number}/{action}");
+        send_mutation_with_retry(|| {
+            self.request(http, Method::POST, url.clone(), token)
+                .json(&json!({}))
+        })
+        .await?;
+        self.cache.clear();
+        Ok(())
+    }
+
     async fn pull_request_review_threads(
         &self,
         http: &Client,
@@ -2737,17 +2792,47 @@ impl ForgeAdapter for GitlabAdapter {
         http: &Client,
         account: &Account,
         token: &str,
-        name: &str,
-        description: &str,
-        private: bool,
+        request: &CreateRepoRequest,
     ) -> Result<Repo, ForgeError> {
-        let url = format!("{}/projects", self.api_base(&account.host));
-        let payload = json!({
-            "name": name,
-            "description": description,
-            "visibility": if private { "private" } else { "public" },
-            "initialize_with_readme": true,
+        let api_base = self.api_base(&account.host);
+        let mut payload = json!({
+            "name": request.name,
+            "description": request.description,
+            "visibility": if request.private { "private" } else { "public" },
+            "initialize_with_readme": request.init_readme,
         });
+        let owner =
+            request.owner.as_deref().map(str::trim).filter(|owner| {
+                !owner.is_empty() && !owner.eq_ignore_ascii_case(&account.username)
+            });
+        if let Some(owner) = owner {
+            let mut url = reqwest::Url::parse(&format!("{api_base}/namespaces"))
+                .map_err(|err| ForgeError::Unsupported(format!("invalid namespaces URL: {err}")))?;
+            url.query_pairs_mut()
+                .append_pair("search", owner)
+                .append_pair("per_page", "100");
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+            let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+            let namespace_id = raw
+                .iter()
+                .find(|namespace| {
+                    namespace
+                        .get("full_path")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|path| path.eq_ignore_ascii_case(owner))
+                })
+                .and_then(|namespace| namespace.get("id").and_then(|value| value.as_u64()));
+            let Some(namespace_id) = namespace_id else {
+                return Err(ForgeError::Unsupported(format!(
+                    "GitLab namespace not found: {owner}"
+                )));
+            };
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("namespace_id".into(), json!(namespace_id));
+            }
+        }
+        let url = format!("{api_base}/projects");
         let response = send_mutation_with_retry(|| {
             self.request(http, Method::POST, url.clone(), token)
                 .json(&payload)
@@ -2756,6 +2841,31 @@ impl ForgeAdapter for GitlabAdapter {
         let raw: GlProject = response.json().await?;
         self.cache.clear();
         Ok(merge_repo(raw, account))
+    }
+
+    async fn list_repo_owners(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+    ) -> Result<Vec<String>, ForgeError> {
+        let url = format!(
+            "{}/groups?min_access_level=30&per_page=100",
+            self.api_base(&account.host)
+        );
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .filter_map(|group| {
+                group
+                    .get("full_path")
+                    .or_else(|| group.get("path"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect())
     }
 
     async fn delete_repo(

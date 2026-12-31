@@ -1,7 +1,7 @@
 //! Local loopback tests for the GitLab adapter (no external credentials).
 
 use jigit::forge::{ForgeAdapter, github::GithubAdapter, gitlab::GitlabAdapter};
-use jigit::model::{Account, ForgeKind, ItemState};
+use jigit::model::{Account, CreateRepoRequest, ForgeKind, ItemState};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -918,13 +918,15 @@ async fn github_and_gitlab_create_repositories() {
     let base = serve(move |request| {
         let first = request.lines().next().unwrap_or_default().to_owned();
         seen.lock().unwrap().push(request.clone());
-        if first.starts_with("POST /api/v3/user/repos") {
+        if first.starts_with("POST /api/v3/orgs/acme/repos") {
             json_response(
-                r#"{"full_name":"alice/new-repo","description":"Demo","private":true,"fork":false,"default_branch":"main","html_url":"https://github.com/alice/new-repo"}"#,
+                r#"{"full_name":"acme/new-repo","description":"Demo","private":true,"fork":false,"default_branch":"main","html_url":"https://github.com/acme/new-repo"}"#,
             )
+        } else if first.starts_with("GET /api/v4/namespaces") {
+            json_response(r#"[{"id":42,"full_path":"acme"}]"#)
         } else if first.starts_with("POST /api/v4/projects") {
             json_response(
-                r#"{"id":9,"path_with_namespace":"alice/new-repo","description":"Demo","visibility":"private","default_branch":"main","web_url":"http://gitlab.test/alice/new-repo"}"#,
+                r#"{"id":9,"path_with_namespace":"acme/new-repo","description":"Demo","visibility":"private","default_branch":"main","web_url":"http://gitlab.test/acme/new-repo"}"#,
             )
         } else {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into()
@@ -934,33 +936,45 @@ async fn github_and_gitlab_create_repositories() {
     let http = reqwest::Client::new();
     let github = GithubAdapter::new();
     let gh_account = account_for(&base, "github");
+    let request = CreateRepoRequest {
+        name: "new-repo".into(),
+        description: "Demo".into(),
+        private: true,
+        owner: Some("acme".into()),
+        init_readme: true,
+        gitignore: Some("Rust".into()),
+        license: Some("MIT".into()),
+    };
     let gh_repo = github
-        .create_repo(&http, &gh_account, "test-token", "new-repo", "Demo", true)
+        .create_repo(&http, &gh_account, "test-token", &request)
         .await
         .unwrap();
-    assert_eq!(gh_repo.full_name, "alice/new-repo");
+    assert_eq!(gh_repo.full_name, "acme/new-repo");
     assert!(gh_repo.private);
 
     let gitlab = GitlabAdapter::new();
     let gl_account = account_for(&base, "gitlab");
     let gl_repo = gitlab
-        .create_repo(&http, &gl_account, "test-token", "new-repo", "Demo", true)
+        .create_repo(&http, &gl_account, "test-token", &request)
         .await
         .unwrap();
-    assert_eq!(gl_repo.full_name, "alice/new-repo");
+    assert_eq!(gl_repo.full_name, "acme/new-repo");
     assert!(gl_repo.private);
 
     let requests = requests.lock().unwrap();
     assert!(requests.iter().any(|request| {
-        request.starts_with("POST /api/v3/user/repos")
+        request.starts_with("POST /api/v3/orgs/acme/repos")
             && request.contains("\"name\":\"new-repo\"")
             && request.contains("\"private\":true")
             && request.contains("\"auto_init\":true")
+            && request.contains("\"gitignore_template\":\"Rust\"")
+            && request.contains("\"license_template\":\"MIT\"")
     }));
     assert!(requests.iter().any(|request| {
         request.starts_with("POST /api/v4/projects")
             && request.contains("\"name\":\"new-repo\"")
             && request.contains("\"visibility\":\"private\"")
             && request.contains("\"initialize_with_readme\":true")
+            && request.contains("\"namespace_id\":42")
     }));
 }

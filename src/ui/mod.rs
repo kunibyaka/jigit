@@ -2286,6 +2286,9 @@ impl JigitApp {
                 Event::RepoCreated { account_id, result } => {
                     self.apply_repo_created(account_id, result);
                 }
+                Event::RepoOwnersLoaded { account_id, result } => {
+                    self.apply_repo_owners(account_id, result);
+                }
                 Event::RepoDeleted {
                     account_id,
                     repo,
