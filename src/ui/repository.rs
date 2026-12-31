@@ -4865,7 +4865,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 badge(ui, p, tr("private"), p.canvas, p.muted);
             }
             if repo.fork {
-                badge(ui, p, tr("fork"), p.canvas, p.muted);
+                badge(ui, p, tr("fork"), p.brand_soft, p.brand_strong);
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4882,17 +4882,6 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                         app.set_status(tr_fmt!("Repository link copied: {}", url), false);
                         ui.close();
                     }
-                }
-                if let Some(upstream) = &upstream
-                    && icons::menu_item(
-                        ui,
-                        p,
-                        icons::Icon::Repository,
-                        &tr_fmt!("Open upstream: {}", upstream.full_name),
-                    )
-                {
-                    app.open_repository(&selection.account_id, &upstream.full_name);
-                    ui.close();
                 }
                 if app.repository_view.repo_flags.contains_key(&key) {
                     ui.separator();
@@ -4985,6 +4974,22 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
             }
         });
     });
+    if let Some(upstream) = &upstream {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Fork of")).small().color(p.muted));
+            if clickable_name(ui, p, &upstream.full_name, true)
+                .on_hover_text(tr("Open the upstream repository inside Jigit"))
+                .clicked()
+            {
+                app.open_repository(&selection.account_id, &upstream.full_name);
+            }
+            if icons::icon_button(ui, p, icons::Icon::External, tr("Open upstream on forge"))
+                .clicked()
+            {
+                let _ = open::that(&upstream.html_url);
+            }
+        });
+    }
     if let Some(description) = repo.as_ref().and_then(|r| r.description.as_deref()) {
         ui.label(RichText::new(description).color(p.muted));
     }

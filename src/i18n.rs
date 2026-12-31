@@ -2467,6 +2467,8 @@ fn russian(text: &str) -> Option<&'static str> {
         "Expand sidebar" => "Развернуть панель",
         "Collapse sidebar" => "Свернуть панель",
         "Could not load file commits: {}" => "Не удалось загрузить коммиты файлов: {}",
+        "Fork of" => "Форк от",
+        "Open upstream on forge" => "Открыть upstream на forge",
         _ => return None,
     })
 }
