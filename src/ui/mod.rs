@@ -2551,8 +2551,8 @@ impl JigitApp {
             .iter()
             .find(|account| Some(account.id.as_str()) == active_account.as_deref());
         let expanded = self.config.ui.sidebar_expanded;
-        let width = if expanded { 208.0 } else { 58.0 };
-        let margin = if expanded { 10 } else { 6 };
+        let width = if expanded { 212.0 } else { 64.0 };
+        let margin = if expanded { 12 } else { 8 };
 
         egui::Panel::left("jigit_sidebar")
             .resizable(false)
@@ -2681,21 +2681,15 @@ impl JigitApp {
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    nav_item_with_icon(
-                        ui,
-                        p,
-                        icons::Icon::Settings,
-                        "Settings",
-                        self.view == View::Settings,
-                        None,
-                        expanded,
-                        || self.set_view(View::Settings),
-                    );
                     let expanded_now = self.config.ui.sidebar_expanded;
                     nav_item_with_icon(
                         ui,
                         p,
-                        icons::Icon::Menu,
+                        if expanded_now {
+                            icons::Icon::ChevronLeft
+                        } else {
+                            icons::Icon::ChevronRight
+                        },
                         if expanded_now {
                             "Collapse sidebar"
                         } else {
@@ -2708,6 +2702,16 @@ impl JigitApp {
                             self.config.ui.sidebar_expanded = !self.config.ui.sidebar_expanded;
                             self.persist_ui_prefs();
                         },
+                    );
+                    nav_item_with_icon(
+                        ui,
+                        p,
+                        icons::Icon::Settings,
+                        "Settings",
+                        self.view == View::Settings,
+                        None,
+                        expanded,
+                        || self.set_view(View::Settings),
                     );
                     let active_downloads = self
                         .downloads
@@ -3114,7 +3118,7 @@ fn nav_item_with_icon(
         };
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(icon_x, rect.center().y),
-            egui::vec2(16.0, 16.0),
+            egui::vec2(20.0, 20.0),
         );
         icons::paint(
             painter,

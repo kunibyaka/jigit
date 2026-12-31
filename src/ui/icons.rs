@@ -45,6 +45,8 @@ pub enum Icon {
     Commit,
     Sync,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     Keyboard,
     Menu,
     Info,
@@ -341,6 +343,12 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::ChevronDown => {
             polyline(&[(0.28, 0.4), (0.5, 0.62), (0.72, 0.4)]);
         }
+        Icon::ChevronLeft => {
+            polyline(&[(0.62, 0.28), (0.4, 0.5), (0.62, 0.72)]);
+        }
+        Icon::ChevronRight => {
+            polyline(&[(0.38, 0.28), (0.6, 0.5), (0.38, 0.72)]);
+        }
         Icon::ArrowDown => {
             line((0.5, 0.22), (0.5, 0.76));
             polyline(&[(0.32, 0.58), (0.5, 0.76), (0.68, 0.58)]);
@@ -381,14 +389,14 @@ fn button_ex(
     active: bool,
     color: Option<Color32>,
 ) -> Response {
-    let size = 28.0;
+    let size = 32.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let hovered = response.hovered();
     if hovered || active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(7), p.brand_soft);
+            .rect_filled(rect, CornerRadius::same(8), p.brand_soft);
     }
-    let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
+    let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
     let icon_color = if active || hovered {
         p.brand_strong
     } else {
@@ -449,8 +457,8 @@ pub fn labeled_button(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text);
-    let width = 30.0 + galley.size().x + 10.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let width = 36.0 + galley.size().x + 12.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     let (bg, fg) = if hovered {
         (p.brand_soft, p.brand_strong)
@@ -494,8 +502,8 @@ pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: b
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text);
-    let width = 32.0 + galley.size().x + 12.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let width = 38.0 + galley.size().x + 14.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
     let hovered = response.hovered();
     let fill = if selected {
         p.brand
@@ -519,12 +527,12 @@ pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: b
         StrokeKind::Inside,
     );
     let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 17.0, rect.center().y),
-        Vec2::splat(15.0),
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Vec2::splat(18.0),
     );
     paint(ui.painter(), icon_rect, icon, fg);
     ui.painter().text(
-        egui::pos2(rect.left() + 31.0, rect.center().y),
+        egui::pos2(rect.left() + 36.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font,
@@ -538,7 +546,7 @@ pub fn tab_button(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, selected: b
 /// Menu row with an icon and label. Returns true when clicked.
 pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
     let width = ui.available_width().max(170.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     if hovered {
         ui.painter().rect_filled(
@@ -548,8 +556,8 @@ pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
         );
     }
     let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        Vec2::splat(15.0),
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Vec2::splat(18.0),
     );
     paint(
         ui.painter(),
@@ -558,7 +566,7 @@ pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
         if hovered { p.brand_strong } else { p.muted },
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::pos2(rect.left() + 38.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.0),
@@ -572,7 +580,7 @@ pub fn menu_item(ui: &mut Ui, p: &Palette, icon: Icon, label: &str) -> bool {
 /// Menu row with a custom right-side shortcut hint.
 pub fn menu_item_with_hint(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, hint: &str) -> bool {
     let width = ui.available_width().max(170.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hovered = response.hovered();
     if hovered {
         ui.painter().rect_filled(
@@ -582,8 +590,8 @@ pub fn menu_item_with_hint(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, hi
         );
     }
     let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        Vec2::splat(15.0),
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Vec2::splat(18.0),
     );
     paint(
         ui.painter(),
@@ -592,7 +600,7 @@ pub fn menu_item_with_hint(ui: &mut Ui, p: &Palette, icon: Icon, label: &str, hi
         if hovered { p.brand_strong } else { p.muted },
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::pos2(rect.left() + 38.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.0),
@@ -616,15 +624,15 @@ pub fn inline(ui: &mut Ui, _p: &Palette, icon: Icon, text: &str, color: Color32)
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), color);
-    let desired = Vec2::new(20.0 + galley.size().x, galley.size().y.max(18.0));
+    let desired = Vec2::new(23.0 + galley.size().x, galley.size().y.max(20.0));
     let (rect, response) = ui.allocate_exact_size(desired, Sense::hover());
     let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 8.0, rect.center().y),
-        Vec2::splat(14.0),
+        egui::pos2(rect.left() + 9.0, rect.center().y),
+        Vec2::splat(17.0),
     );
     paint(ui.painter(), icon_rect, icon, color);
     ui.painter().text(
-        egui::pos2(rect.left() + 20.0, rect.center().y),
+        egui::pos2(rect.left() + 23.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         text,
         font,

@@ -1,7 +1,7 @@
 //! Account management and registered forge adapters.
 
 use super::JigitApp;
-use super::widgets::{avatar, badge, card};
+use super::widgets::{badge, card};
 use crate::i18n::tr;
 use crate::model::ForgeKind;
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -67,7 +67,20 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.separator();
             }
             ui.horizontal(|ui| {
-                avatar(ui, p, &account.initials(), &account.forge);
+                app.ensure_avatar(account.avatar_url.as_deref());
+                let texture = app.avatar_texture(account.avatar_url.as_deref());
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+                super::avatars::paint_avatar(
+                    ui,
+                    rect,
+                    p,
+                    &account.initials(),
+                    &account.forge,
+                    texture.as_ref(),
+                    7.0,
+                    13.0,
+                );
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(account.label()).strong().color(p.text));
