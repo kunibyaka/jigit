@@ -209,29 +209,33 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
     }
 
     if notes.iter().any(|n| n.unread) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = if has_custom_filter {
-                "Mark shown read"
-            } else {
-                "Mark all read"
-            };
-            if ui
-                .button(RichText::new(label).small().color(p.brand_strong))
-                .clicked()
-            {
-                if has_custom_filter {
-                    let ids: Vec<(std::sync::Arc<str>, String)> = notes
-                        .iter()
-                        .filter(|n| n.unread)
-                        .map(|n| (n.account_id.clone(), n.id.clone()))
-                        .collect();
-                    for (account_id, id) in ids {
-                        app.mark_notification_read(&account_id, &id);
-                    }
+        // Right-to-left layouts must live inside a horizontal row; placing one
+        // directly in the vertical page would stretch it to all remaining height.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if has_custom_filter {
+                    tr("Mark shown read")
                 } else {
-                    app.mark_all_notifications_read();
+                    tr("Mark all read")
+                };
+                if ui
+                    .button(RichText::new(label).small().color(p.brand_strong))
+                    .clicked()
+                {
+                    if has_custom_filter {
+                        let ids: Vec<(std::sync::Arc<str>, String)> = notes
+                            .iter()
+                            .filter(|n| n.unread)
+                            .map(|n| (n.account_id.clone(), n.id.clone()))
+                            .collect();
+                        for (account_id, id) in ids {
+                            app.mark_notification_read(&account_id, &id);
+                        }
+                    } else {
+                        app.mark_all_notifications_read();
+                    }
                 }
-            }
+            });
         });
         ui.add_space(6.0);
     }
