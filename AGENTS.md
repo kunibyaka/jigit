@@ -221,6 +221,11 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   in the background and append as they arrive; Commits fetch 50-item pages with **Load more commits** and load
   compact additions/deletions stats per commit. Releases are loaded lazily only
   when the Releases tab is opened.
+- **Top bar search:** normally collapsed to the magnifier toggle; clicking it
+  or pressing `Ctrl+F` expands the input (`search_open` + animated width via
+  `Context::animate_value_with_time`, 0.18 s) and requests focus. `Esc`
+  collapses an empty search; an empty field also collapses on focus loss.
+  Non-empty searches stay visible.
 - **Dashboard & themes:** five themes (`Fjord Light`, `Fjord Dark`, `Midnight`,
   `Nord`, `Orchid`) stored in config; dark theme default. Dashboard profile
   avatar is an edge-to-edge cover without outline; All accounts mode aggregates
@@ -252,9 +257,16 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;
   author names link to profiles; Commits list shows `+additions -deletions`
   only (no inline patch).
-- **Releases & downloads:** release notes render Markdown; assets and source
-  ZIP/TAR are full-width clickable rows. Releases can be created, edited, and
-  deleted, and local assets up to 64 MB uploaded. Downloads stream to a `.part`
+- **Releases, tags & downloads:** release notes render Markdown; assets and
+  source ZIP/TAR are full-width clickable rows. The Releases tab loads tags
+  independently via `repo_tags` (`LoadTags` / `TagsLoaded`, state in
+  `RepositoryState.tags`/`tag_loading`/`tag_errors`) and renders a **Tags**
+  section above releases even when no release exists for a tag: tag name,
+  short commit SHA, commit title/date when the forge provides them, Open tag
+  link, and ZIP/TAR source downloads. GitHub uses `/repos/{owner}/{repo}/tags`,
+  GitLab `/projects/:id/repository/tags`, Forgejo `/repos/{owner}/{repo}/tags`;
+  demo mode derives tags from demo releases. Releases can be created, edited,
+  and deleted, and local assets up to 64 MB uploaded. Downloads stream to a `.part`
   file in the system Downloads folder, support pause/resume via HTTP `Range`
   (server must answer `206 Partial Content`), unique final filenames,
   progress/speed events, cancellation (partial file removed), retry, and size
