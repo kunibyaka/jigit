@@ -5,7 +5,7 @@ use super::icons;
 use super::widgets::{badge, card, section_title, status_line};
 use crate::i18n::{self, Language, tr};
 use crate::shortcuts::{self, ShortcutAction};
-use crate::theme::{Palette, ThemeMode, primary_button, subtle_button};
+use crate::theme::{Accent, Density, Palette, ThemeMode, primary_button, subtle_button};
 use crate::tr_fmt;
 use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
 
@@ -91,6 +91,107 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         section_title(
             ui,
             p,
+            tr("Accent color"),
+            Some(tr(
+                "override the theme accent across buttons, links and highlights",
+            )),
+        );
+        ui.add_space(8.0);
+        card(ui, p, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                for accent in Accent::ALL {
+                    if accent_chip(ui, p, app.config.theme, accent, app.config.accent == accent) {
+                        app.config.accent = accent;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Text size")).color(p.text));
+                let mut font_scale = app.config.font_scale;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut font_scale, 0.85..=1.25)
+                            .step_by(0.05)
+                            .custom_formatter(|value, _| tr_fmt!("{:.0}%", value * 100.0)),
+                    )
+                    .on_hover_text(tr("Scale interface text independently of overall zoom"))
+                    .changed()
+                {
+                    app.config.font_scale = font_scale.clamp(0.85, 1.25);
+                    changed = true;
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("Density")).color(p.text));
+                for density in Density::ALL {
+                    if ui
+                        .selectable_label(
+                            app.config.density == density,
+                            RichText::new(tr(density.label())).color(p.text),
+                        )
+                        .clicked()
+                    {
+                        app.config.density = density;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Sidebar background")).color(p.text));
+                let mut custom = app.config.ui.sidebar_color.unwrap_or_else(|| {
+                    let sidebar = p.sidebar;
+                    [sidebar.r(), sidebar.g(), sidebar.b()]
+                });
+                if app.config.ui.sidebar_color.is_some()
+                    && ui
+                        .add(subtle_button(p, tr("Reset to theme")))
+                        .on_hover_text(tr("Use the sidebar color from the active theme"))
+                        .clicked()
+                {
+                    app.config.ui.sidebar_color = None;
+                    changed = true;
+                }
+                let response = ui
+                    .color_edit_button_srgb(&mut custom)
+                    .on_hover_text(tr("Pick a custom sidebar background color"));
+                if response.changed() {
+                    app.config.ui.sidebar_color = Some(custom);
+                    changed = true;
+                }
+                if app.config.ui.sidebar_color.is_some() {
+                    ui.label(
+                        RichText::new(tr_fmt!(
+                            "#{:02X}{:02X}{:02X}",
+                            custom[0],
+                            custom[1],
+                            custom[2]
+                        ))
+                        .small()
+                        .monospace()
+                        .color(p.muted),
+                    );
+                } else {
+                    ui.label(RichText::new(tr("Theme default")).small().color(p.muted));
+                }
+            });
+            if changed {
+                app.highlight_cache.clear();
+                app.save_config();
+            }
+        });
+
+        ui.add_space(18.0);
+        section_title(
+            ui,
+            p,
             "Current palette",
             Some(&tr_fmt!(
                 "{} · saved automatically",
@@ -100,7 +201,11 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(8.0);
         card(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
-            let preview = Palette::for_mode(app.config.theme);
+            let mut preview = Palette::for_mode(app.config.theme);
+            preview.apply_accent(app.config.theme, app.config.accent);
+            if let Some(rgb) = app.config.ui.sidebar_color {
+                preview.apply_sidebar_rgb(rgb);
+            }
             ui.horizontal(|ui| {
                 theme_swatch(ui, &preview, 76.0, 52.0);
                 ui.add_space(6.0);
@@ -610,6 +715,44 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                 });
         });
     }
+}
+
+fn accent_chip(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    mode: ThemeMode,
+    accent: Accent,
+    selected: bool,
+) -> bool {
+    let frame = egui::Frame::default()
+        .fill(if selected { p.brand_soft } else { p.panel })
+        .stroke(Stroke::new(
+            if selected { 1.5 } else { 1.0 },
+            if selected { p.brand } else { p.border },
+        ))
+        .corner_radius(18.0)
+        .inner_margin(egui::Margin::symmetric(10, 6));
+    let response = frame
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(rect.center(), 7.0, accent.swatch(mode));
+                ui.painter()
+                    .circle_stroke(rect.center(), 7.0, Stroke::new(1.0, p.border));
+                ui.label(
+                    RichText::new(tr(accent.label()))
+                        .small()
+                        .color(if selected { p.brand_strong } else { p.text }),
+                );
+            });
+        })
+        .response
+        .interact(Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 fn theme_card(

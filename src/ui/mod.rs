@@ -231,6 +231,9 @@ pub struct JigitApp {
     pub worker: Worker,
     pub view: View,
     pub applied_theme: ThemeMode,
+    applied_accent: theme::Accent,
+    applied_font_scale: f32,
+    applied_density: theme::Density,
     applied_zoom: f32,
     applied_scroll_speed: f32,
     last_scroll_time: Option<Instant>,
@@ -293,7 +296,13 @@ impl JigitApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         crate::i18n::set_language(config.language);
-        theme::install(&cc.egui_ctx, config.theme);
+        theme::install(
+            &cc.egui_ctx,
+            config.theme,
+            config.accent,
+            config.font_scale,
+            config.density,
+        );
         let registry = ForgeRegistry::with_cache_limits(
             config.cache_max_entries,
             config.cache_max_mb.saturating_mul(1024 * 1024),
@@ -330,6 +339,9 @@ impl JigitApp {
             worker,
             view,
             applied_theme: ThemeMode::Light,
+            applied_accent: theme::Accent::default(),
+            applied_font_scale: 1.0,
+            applied_density: theme::Density::default(),
             applied_zoom: 0.0,
             applied_scroll_speed: 0.0,
             last_scroll_time: None,
@@ -388,6 +400,9 @@ impl JigitApp {
             last_refresh: Instant::now(),
         };
         app.applied_theme = app.config.theme;
+        app.applied_accent = app.config.accent;
+        app.applied_font_scale = app.config.font_scale;
+        app.applied_density = app.config.density;
         if let Some(draft) = app.config.ui.compose_draft.clone() {
             app.compose.mode = if draft.mode == "pull" {
                 compose::ComposeMode::PullRequest
@@ -2491,11 +2506,25 @@ impl eframe::App for JigitApp {
         } else {
             self.config.theme
         };
-        if self.applied_theme != effective_theme {
-            theme::install(ui.ctx(), effective_theme);
+        let accent = self.config.accent;
+        let font_scale = self.config.font_scale.clamp(0.8, 1.3);
+        let density = self.config.density;
+        if self.applied_theme != effective_theme
+            || self.applied_accent != accent
+            || (self.applied_font_scale - font_scale).abs() > 0.001
+            || self.applied_density != density
+        {
+            theme::install(ui.ctx(), effective_theme, accent, font_scale, density);
             self.applied_theme = effective_theme;
+            self.applied_accent = accent;
+            self.applied_font_scale = font_scale;
+            self.applied_density = density;
         }
-        let p = Palette::for_mode(effective_theme);
+        let mut p = Palette::for_mode(effective_theme);
+        p.apply_accent(effective_theme, accent);
+        if let Some(rgb) = self.config.ui.sidebar_color {
+            p.apply_sidebar_rgb(rgb);
+        }
 
         // First launch: no connected accounts and no demo workspace yet.
         if self.config.accounts.is_empty() && !self.config.demo_enabled {

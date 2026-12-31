@@ -7,7 +7,7 @@
 use crate::i18n::Language;
 use crate::model::{Account, Workspace};
 use crate::shortcuts::KeyBindings;
-use crate::theme::ThemeMode;
+use crate::theme::{Accent, Density, ThemeMode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -78,6 +78,15 @@ pub struct AppConfig {
     /// Follow the operating system's light/dark theme preference.
     #[serde(default)]
     pub follow_system_theme: bool,
+    /// Accent color override applied on top of the active theme.
+    #[serde(default)]
+    pub accent: Accent,
+    /// Relative font size multiplier for interface text (0.8–1.3).
+    #[serde(default = "default_font_scale")]
+    pub font_scale: f32,
+    /// Control spacing density.
+    #[serde(default)]
+    pub density: Density,
     /// Maximum number of release asset downloads running at the same time.
     #[serde(default = "default_parallel_downloads")]
     pub max_parallel_downloads: usize,
@@ -110,6 +119,9 @@ impl Default for AppConfig {
             scroll_acceleration: default_scroll_acceleration(),
             ui_zoom: default_ui_zoom(),
             follow_system_theme: false,
+            accent: Accent::default(),
+            font_scale: default_font_scale(),
+            density: Density::default(),
             max_parallel_downloads: default_parallel_downloads(),
             download_speed_limit_kb: 0,
             close_to_tray: default_close_to_tray(),
@@ -147,6 +159,10 @@ fn default_scroll_speed() -> f32 {
 
 fn default_scroll_acceleration() -> bool {
     true
+}
+
+fn default_font_scale() -> f32 {
+    1.0
 }
 
 fn default_ui_zoom() -> f32 {
@@ -253,6 +269,9 @@ pub struct UiPrefs {
     /// Persisted unfinished comment drafts keyed by item key.
     #[serde(default)]
     pub comment_drafts: HashMap<String, String>,
+    /// Optional custom sidebar background color as RGB bytes.
+    #[serde(default)]
+    pub sidebar_color: Option<[u8; 3]>,
     /// Persisted unfinished issue/pull request composer draft.
     #[serde(default)]
     pub compose_draft: Option<ComposeDraft>,
@@ -285,6 +304,7 @@ impl Default for UiPrefs {
             side_by_side_diff: false,
             sidebar_width: default_sidebar_width(),
             comment_drafts: HashMap::new(),
+            sidebar_color: None,
             compose_draft: None,
         }
     }

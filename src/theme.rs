@@ -71,6 +71,107 @@ impl ThemeMode {
     }
 }
 
+/// Optional accent override applied on top of a theme palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Accent {
+    #[default]
+    Default,
+    Teal,
+    Blue,
+    Violet,
+    Rose,
+    Amber,
+    Green,
+}
+
+impl Accent {
+    pub const ALL: [Self; 7] = [
+        Self::Default,
+        Self::Teal,
+        Self::Blue,
+        Self::Violet,
+        Self::Rose,
+        Self::Amber,
+        Self::Green,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Theme default",
+            Self::Teal => "Teal",
+            Self::Blue => "Blue",
+            Self::Violet => "Violet",
+            Self::Rose => "Rose",
+            Self::Amber => "Amber",
+            Self::Green => "Green",
+        }
+    }
+
+    fn triplet(self, dark: bool) -> (u32, u32, u32) {
+        match (self, dark) {
+            (Self::Teal, false) => (0x148A7A, 0x0F6E61, 0xDDF3EE),
+            (Self::Teal, true) => (0x4CC9B0, 0x7DDEC9, 0x1B3D37),
+            (Self::Blue, false) => (0x2563EB, 0x1D4ED8, 0xDCE7FD),
+            (Self::Blue, true) => (0x6EA1FF, 0x9BBFFF, 0x1D2C4D),
+            (Self::Violet, false) => (0x6D47D9, 0x5634B8, 0xE9E1FB),
+            (Self::Violet, true) => (0xB18CFF, 0xCCB1FF, 0x32244F),
+            (Self::Rose, false) => (0xC23A66, 0x9F2C51, 0xFADFE8),
+            (Self::Rose, true) => (0xF28BA8, 0xF7B0C4, 0x4A2431),
+            (Self::Amber, false) => (0xB56A12, 0x95540D, 0xFAE8CF),
+            (Self::Amber, true) => (0xF2B25C, 0xF7CA8A, 0x46341A),
+            (Self::Green, false) => (0x23855C, 0x1B6B49, 0xDDF2E7),
+            (Self::Green, true) => (0x62CC99, 0x8ADDB3, 0x1C3D2E),
+            _ => (0, 0, 0),
+        }
+    }
+
+    pub fn swatch(self, mode: ThemeMode) -> Color32 {
+        if self == Self::Default {
+            Palette::for_mode(mode).brand
+        } else {
+            hex(self.triplet(mode.is_dark()).0)
+        }
+    }
+}
+
+/// Vertical density of controls and lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+impl Density {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Spacious];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Comfortable => "Comfortable",
+            Self::Spacious => "Spacious",
+        }
+    }
+
+    fn metrics(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Compact => (6.0, 5.0, 8.0, 4.0),
+            Self::Comfortable => (8.0, 7.0, 11.0, 7.0),
+            Self::Spacious => (10.0, 9.0, 14.0, 9.0),
+        }
+    }
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let lerp = |x: u8, y: u8| {
+        (f32::from(x) + (f32::from(y) - f32::from(x)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
+}
+
 /// Semantic colors. Every UI color comes from here.
 #[derive(Clone, Debug)]
 pub struct Palette {
@@ -218,6 +319,39 @@ impl Palette {
         }
     }
 
+    /// Override the accent trio while keeping surfaces and status colors.
+    pub fn apply_accent(&mut self, mode: ThemeMode, accent: Accent) {
+        if accent == Accent::Default {
+            return;
+        }
+        let (brand, strong, soft) = accent.triplet(mode.is_dark());
+        self.brand = hex(brand);
+        self.brand_strong = hex(strong);
+        self.brand_soft = hex(soft);
+        self.on_brand = if mode.is_dark() {
+            hex(0x07161C)
+        } else {
+            hex(0xFFFFFF)
+        };
+    }
+
+    /// Paint the sidebar with a custom background and keep legible contrast.
+    pub fn apply_sidebar_rgb(&mut self, rgb: [u8; 3]) {
+        let sidebar = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let luminance =
+            (0.2126 * f32::from(rgb[0]) + 0.7152 * f32::from(rgb[1]) + 0.0722 * f32::from(rgb[2]))
+                / 255.0;
+        let (text, muted) = if luminance > 0.58 {
+            (hex(0x16242D), hex(0x556672))
+        } else {
+            (hex(0xE8EEF3), hex(0x93A3B0))
+        };
+        self.sidebar = sidebar;
+        self.sidebar_hover = mix(sidebar, text, 0.12);
+        self.sidebar_text = text;
+        self.sidebar_muted = muted;
+    }
+
     /// Deterministic accent color for a programming language bar segment.
     /// Every returned color comes from the active palette.
     pub fn language_color(&self, language: &str) -> Color32 {
@@ -257,7 +391,13 @@ pub const fn hex(rgb: u32) -> Color32 {
 }
 
 /// Install Fjord visuals for both egui themes and activate `mode`.
-pub fn install(ctx: &egui::Context, mode: ThemeMode) {
+pub fn install(
+    ctx: &egui::Context,
+    mode: ThemeMode,
+    accent: Accent,
+    font_scale: f32,
+    density: Density,
+) {
     for egui_theme in [egui::Theme::Light, egui::Theme::Dark] {
         let theme = if egui_theme == mode.egui_theme() {
             mode
@@ -266,7 +406,10 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
         } else {
             ThemeMode::Light
         };
-        let p = Palette::for_mode(theme);
+        let mut p = Palette::for_mode(theme);
+        p.apply_accent(theme, accent);
+        let font_scale = font_scale.clamp(0.8, 1.3);
+        let (item_x, item_y, button_x, button_y) = density.metrics();
         let mut visuals = match egui_theme {
             egui::Theme::Dark => Visuals::dark(),
             egui::Theme::Light => Visuals::light(),
@@ -329,13 +472,13 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
 
         let style = Style {
             spacing: egui::Spacing {
-                item_spacing: egui::vec2(8.0, 7.0),
+                item_spacing: egui::vec2(item_x, item_y),
                 window_margin: egui::Margin::same(0),
-                button_padding: egui::vec2(11.0, 7.0),
+                button_padding: egui::vec2(button_x, button_y),
                 ..Default::default()
             },
-            override_font_id: Some(FontId::new(13.0, FontFamily::Proportional)),
-            text_styles: text_styles(),
+            override_font_id: Some(FontId::new(13.0 * font_scale, FontFamily::Proportional)),
+            text_styles: text_styles(font_scale),
             visuals,
             ..ctx.style_of(egui_theme).as_ref().clone()
         };
@@ -344,16 +487,17 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
     ctx.set_theme(mode.egui_theme());
 }
 
-fn text_styles() -> BTreeMap<TextStyle, FontId> {
+fn text_styles(scale: f32) -> BTreeMap<TextStyle, FontId> {
     let prop = || FontFamily::Proportional;
+    let size = |base: f32| base * scale;
     [
-        (TextStyle::Heading, FontId::new(21.0, prop())),
-        (TextStyle::Body, FontId::new(13.0, prop())),
-        (TextStyle::Button, FontId::new(13.0, prop())),
-        (TextStyle::Small, FontId::new(11.5, prop())),
+        (TextStyle::Heading, FontId::new(size(21.0), prop())),
+        (TextStyle::Body, FontId::new(size(13.0), prop())),
+        (TextStyle::Button, FontId::new(size(13.0), prop())),
+        (TextStyle::Small, FontId::new(size(11.5), prop())),
         (
             TextStyle::Monospace,
-            FontId::new(12.0, FontFamily::Monospace),
+            FontId::new(size(12.0), FontFamily::Monospace),
         ),
     ]
     .into_iter()
@@ -435,5 +579,29 @@ mod tests {
             serde_json::from_str::<ThemeMode>(r#""Light""#).unwrap(),
             ThemeMode::Light
         );
+    }
+
+    #[test]
+    fn accent_and_sidebar_overrides_preserve_surfaces() {
+        let base = Palette::for_mode(ThemeMode::Dark);
+        let mut accent = Palette::for_mode(ThemeMode::Dark);
+        accent.apply_accent(ThemeMode::Dark, Accent::Rose);
+        assert_ne!(accent.brand, base.brand);
+        assert_eq!(accent.canvas, base.canvas);
+        assert_eq!(accent.sidebar, base.sidebar);
+
+        let mut light_sidebar = Palette::for_mode(ThemeMode::Dark);
+        light_sidebar.apply_sidebar_rgb([245, 245, 245]);
+        assert_eq!(light_sidebar.sidebar.r(), 245);
+        assert_eq!(light_sidebar.sidebar_text, hex(0x16242D));
+        assert_ne!(light_sidebar.sidebar_hover, light_sidebar.sidebar);
+
+        for theme in ThemeMode::ALL {
+            for accent in Accent::ALL {
+                let mut palette = Palette::for_mode(theme);
+                palette.apply_accent(theme, accent);
+                assert_ne!(palette.brand, palette.canvas);
+            }
+        }
     }
 }
