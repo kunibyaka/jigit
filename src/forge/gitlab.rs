@@ -11,7 +11,7 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string};
 use crate::model::{
-    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
     GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
     Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
     RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
@@ -1351,6 +1351,181 @@ impl ForgeAdapter for GitlabAdapter {
             }
         }
         Ok(logs)
+    }
+
+    async fn pull_request_jobs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CiJob>, ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let mr_url = format!("{base}/merge_requests/{number}");
+        let mr_response =
+            send_with_retry(|| self.request(http, Method::GET, mr_url.clone(), token)).await?;
+        let mr: serde_json::Value = mr_response.json().await?;
+        let source_branch = mr
+            .get("source_branch")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if source_branch.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut url = reqwest::Url::parse(&format!("{base}/pipelines"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid pipelines URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("ref", &source_branch)
+            .append_pair("per_page", "1");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let pipelines: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        let Some(pipeline_id) = pipelines
+            .first()
+            .and_then(|pipeline| pipeline.get("id"))
+            .and_then(|value| value.as_u64())
+        else {
+            return Ok(Vec::new());
+        };
+        let jobs_url = format!("{base}/pipelines/{pipeline_id}/jobs?per_page=100");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, jobs_url.clone(), token)).await?;
+        let raw: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        Ok(raw
+            .into_iter()
+            .map(|job| {
+                let status = job
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                let state = match status {
+                    "success" => "success",
+                    "failed" => "failure",
+                    "canceled" => "cancelled",
+                    "skipped" | "manual" => "neutral",
+                    "running"
+                    | "pending"
+                    | "created"
+                    | "waiting_for_resource"
+                    | "preparing"
+                    | "scheduled" => "pending",
+                    _ => "neutral",
+                };
+                CiJob {
+                    id: job
+                        .get("id")
+                        .and_then(|value| value.as_u64())
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                    name: job
+                        .get("name")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("job")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: status.to_owned(),
+                    url: job
+                        .get("web_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                }
+            })
+            .collect())
+    }
+
+    async fn rerun_failed_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let jobs = self
+            .pull_request_jobs(http, account, token, repo_full_name, number)
+            .await?;
+        let base = self.project_url(account, repo_full_name)?;
+        let mut any = false;
+        for job in jobs.iter().filter(|job| job.state == "failure") {
+            if job.id.is_empty() {
+                continue;
+            }
+            let url = format!("{base}/jobs/{}/retry", job.id);
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported("no failed jobs to retry".into()));
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn cancel_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let base = self.project_url(account, repo_full_name)?;
+        let mr_url = format!("{base}/merge_requests/{number}");
+        let mr_response =
+            send_with_retry(|| self.request(http, Method::GET, mr_url.clone(), token)).await?;
+        let mr: serde_json::Value = mr_response.json().await?;
+        let source_branch = mr
+            .get("source_branch")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if source_branch.is_empty() {
+            return Ok(());
+        }
+        let mut url = reqwest::Url::parse(&format!("{base}/pipelines"))
+            .map_err(|err| ForgeError::Unsupported(format!("invalid pipelines URL: {err}")))?;
+        url.query_pairs_mut()
+            .append_pair("ref", &source_branch)
+            .append_pair("per_page", "5");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, url.to_string(), token)).await?;
+        let pipelines: Vec<serde_json::Value> = response.json().await.unwrap_or_default();
+        let mut any = false;
+        for pipeline in pipelines {
+            let status = pipeline
+                .get("status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !matches!(
+                status,
+                "running" | "pending" | "created" | "waiting_for_resource" | "preparing"
+            ) {
+                continue;
+            }
+            let Some(pipeline_id) = pipeline.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let cancel_url = format!("{base}/pipelines/{pipeline_id}/cancel");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, cancel_url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported(
+                "no running pipelines to cancel".into(),
+            ));
+        }
+        self.cache.clear();
+        Ok(())
     }
 
     async fn pull_request_checks(

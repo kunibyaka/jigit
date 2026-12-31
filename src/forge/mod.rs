@@ -10,11 +10,11 @@ pub mod github;
 pub mod gitlab;
 
 use crate::model::{
-    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities, ForgeKind,
-    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo, RepoCommit,
-    RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
-    TimelineEvent, UserOverview,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
+    ForgeKind, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat,
+    MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction, RemoteUser, Repo,
+    RepoCommit, RepoFile, RepoOverview, RepoRelease, Review, ReviewCommentInput, ReviewEvent,
+    ReviewThread, TimelineEvent, UserOverview,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -640,6 +640,46 @@ pub trait ForgeAdapter: Send + Sync {
     ) -> Result<String, ForgeError> {
         Err(ForgeError::Unsupported(
             "CI logs are not supported by this forge".into(),
+        ))
+    }
+
+    /// CI jobs belonging to the latest workflow run or pipeline of a pull request.
+    async fn pull_request_jobs(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<Vec<CiJob>, ForgeError> {
+        Ok(Vec::new())
+    }
+
+    /// Re-run failed CI jobs / workflow runs for a pull request.
+    async fn rerun_failed_checks(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "re-running CI checks is not supported by this forge".into(),
+        ))
+    }
+
+    /// Cancel running CI work for a pull request.
+    async fn cancel_checks(
+        &self,
+        _http: &Client,
+        _account: &Account,
+        _token: &str,
+        _repo_full_name: &str,
+        _number: u64,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::Unsupported(
+            "cancelling CI checks is not supported by this forge".into(),
         ))
     }
 

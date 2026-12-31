@@ -239,6 +239,19 @@ pub struct ReviewThreadComment {
     pub created_at: Option<DateTime<Utc>>,
 }
 
+/// One CI job from a workflow run or pipeline.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CiJob {
+    pub id: String,
+    pub name: String,
+    /// Normalized state: success, failure, pending, neutral, cancelled.
+    pub state: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
 /// One hit from forge-wide search (issue, pull request, user or repository).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GlobalSearchHit {

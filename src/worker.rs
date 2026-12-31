@@ -9,10 +9,10 @@ use crate::forge::{
 };
 use crate::git::LocalRepoInfo;
 use crate::model::{
-    Account, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, GlobalSearchHit, Issue,
-    ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile, PullRequest,
-    Reaction, Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review,
-    ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
+    Account, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeKind, GlobalSearchHit,
+    Issue, ItemPage, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, OwnerProfile,
+    PullRequest, Reaction, Repo, RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease,
+    Review, ReviewCommentInput, ReviewEvent, ReviewThread, TimelineEvent, UserOverview, Workspace,
 };
 use crate::storage::TokenStore;
 use reqwest::Client;
@@ -400,6 +400,21 @@ pub enum Command {
         repo: String,
         number: u64,
     },
+    LoadPullJobs {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    RerunChecks {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
+    CancelChecks {
+        account: Account,
+        repo: String,
+        number: u64,
+    },
     LoadRepoFlags {
         account: Account,
         repo: String,
@@ -688,6 +703,14 @@ pub enum Event {
     CheckLogsLoaded {
         key: String,
         result: Result<String, String>,
+    },
+    PullJobsLoaded {
+        key: String,
+        result: Result<Vec<CiJob>, String>,
+    },
+    CiActionDone {
+        key: String,
+        result: Result<(), String>,
     },
     RepoFileRawLoaded {
         key: String,
@@ -2629,6 +2652,63 @@ async fn handle_command(
             }
             .await;
             Event::CheckLogsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::LoadPullJobs {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .pull_request_jobs(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::PullJobsLoaded {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::RerunChecks {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .rerun_failed_checks(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::CiActionDone {
+                key,
+                result: result.map_err(|e| e.to_string()),
+            }
+        }
+        Command::CancelChecks {
+            account,
+            repo,
+            number,
+        } => {
+            let key = comments_key(&account.id, &repo, number);
+            let result = async {
+                let token = token_for(tokens, &account.id).await?;
+                let adapter = registry.adapter_for(&account.forge)?;
+                adapter
+                    .cancel_checks(http, &account, &token, &repo, number)
+                    .await
+            }
+            .await;
+            Event::CiActionDone {
                 key,
                 result: result.map_err(|e| e.to_string()),
             }

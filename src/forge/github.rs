@@ -7,12 +7,12 @@ use crate::forge::{
 };
 use crate::intern::{intern, intern_opt_string, intern_string};
 use crate::model::{
-    Account, ActivityDay, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeCapabilities,
-    GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label, LanguageStat, MergeMethod,
-    Milestone, Notification, OwnerProfile, PullRequest, Reaction, ReleaseAsset, RemoteUser, Repo,
-    RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme, RepoRelease, RepoUpstream, Review,
-    ReviewCommentInput, ReviewEvent, ReviewThread, ReviewThreadComment, SubjectType, TimelineEvent,
-    UserOverview, UserProfile,
+    Account, ActivityDay, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile,
+    ForgeCapabilities, GlobalSearchHit, Issue, ItemPage, ItemState, ItemUpdate, Label,
+    LanguageStat, MergeMethod, Milestone, Notification, OwnerProfile, PullRequest, Reaction,
+    ReleaseAsset, RemoteUser, Repo, RepoCommit, RepoEntry, RepoFile, RepoOverview, RepoReadme,
+    RepoRelease, RepoUpstream, Review, ReviewCommentInput, ReviewEvent, ReviewThread,
+    ReviewThreadComment, SubjectType, TimelineEvent, UserOverview, UserProfile,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -1819,10 +1819,346 @@ impl ForgeAdapter for GithubAdapter {
                 break;
             }
         }
+        if let Some(head_sha) = pr
+            .pointer("/head/sha")
+            .and_then(|value| value.as_str())
+            .filter(|sha| !sha.is_empty())
+        {
+            let runs_url = format!("{repo_url}/actions/runs?head_sha={head_sha}&per_page=3");
+            if let Ok(response) =
+                send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token)).await
+                && let Ok(raw) = response.json::<serde_json::Value>().await
+            {
+                for run in raw
+                    .get("workflow_runs")
+                    .and_then(|value| value.as_array())
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                        continue;
+                    };
+                    let jobs_url = format!("{repo_url}/actions/runs/{run_id}/jobs?per_page=100");
+                    let Ok(response) = send_with_retry(|| {
+                        self.request(http, Method::GET, jobs_url.clone(), token)
+                    })
+                    .await
+                    else {
+                        continue;
+                    };
+                    let Ok(jobs) = response.json::<serde_json::Value>().await else {
+                        continue;
+                    };
+                    for job in jobs
+                        .get("jobs")
+                        .and_then(|value| value.as_array())
+                        .into_iter()
+                        .flatten()
+                    {
+                        let Some(job_id) = job.get("id").and_then(|value| value.as_u64()) else {
+                            continue;
+                        };
+                        let name = job
+                            .get("name")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("job");
+                        let conclusion = job
+                            .get("conclusion")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("");
+                        if !matches!(
+                            conclusion,
+                            "failure"
+                                | "timed_out"
+                                | "action_required"
+                                | "cancelled"
+                                | "startup_failure"
+                        ) {
+                            continue;
+                        }
+                        let log_url = format!("{repo_url}/actions/jobs/{job_id}/logs");
+                        let log_text = async {
+                            let response = send_with_retry(|| {
+                                with_auth(http.request(Method::GET, log_url.clone()), token, self)
+                                    .header(header::ACCEPT, "application/vnd.github+json")
+                            })
+                            .await?;
+                            let bytes = response.bytes().await?;
+                            if bytes.starts_with(b"PK") {
+                                return Ok::<_, ForgeError>(
+                                    "(log archive not expanded)".to_owned(),
+                                );
+                            }
+                            Ok(String::from_utf8_lossy(&bytes).into_owned())
+                        }
+                        .await;
+                        any = true;
+                        logs.push_str(&format!("== {name} [{conclusion}] ==\n"));
+                        match log_text {
+                            Ok(text) => {
+                                let tail_start = text.len().saturating_sub(8000);
+                                logs.push_str(&text[tail_start..]);
+                            }
+                            Err(err) => logs.push_str(&format!("Could not load job log: {err}\n")),
+                        }
+                        logs.push('\n');
+                        if logs.len() > 20_000 {
+                            logs.truncate(20_000);
+                            logs.push_str("\n… logs truncated");
+                            break;
+                        }
+                    }
+                    if logs.len() > 20_000 {
+                        break;
+                    }
+                }
+            }
+        }
         if !any {
             logs.push_str("No check output was provided by GitHub for this pull request.");
         }
         Ok(logs)
+    }
+
+    async fn pull_request_jobs(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<Vec<CiJob>, ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_response = send_with_retry(|| {
+            self.request(
+                http,
+                Method::GET,
+                format!("{repo_url}/pulls/{number}"),
+                token,
+            )
+        })
+        .await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let Some(head_sha) = pr
+            .pointer("/head/sha")
+            .and_then(|value| value.as_str())
+            .filter(|sha| !sha.is_empty())
+            .map(str::to_owned)
+        else {
+            return Ok(Vec::new());
+        };
+        let runs_url = format!("{repo_url}/actions/runs?head_sha={head_sha}&per_page=5");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token)).await?;
+        let runs: serde_json::Value = response.json().await?;
+        let mut jobs = Vec::new();
+        for run in runs
+            .get("workflow_runs")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .take(3)
+        {
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let workflow = run
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let jobs_url = format!("{repo_url}/actions/runs/{run_id}/jobs?per_page=100");
+            let response =
+                send_with_retry(|| self.request(http, Method::GET, jobs_url.clone(), token))
+                    .await?;
+            let raw: serde_json::Value = response.json().await?;
+            for job in raw
+                .get("jobs")
+                .and_then(|value| value.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let status = job
+                    .get("status")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("queued");
+                let conclusion = job
+                    .get("conclusion")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let state = if status != "completed" {
+                    "pending"
+                } else {
+                    match conclusion {
+                        "success" => "success",
+                        "failure" | "timed_out" | "action_required" | "startup_failure" => {
+                            "failure"
+                        }
+                        "cancelled" => "cancelled",
+                        "neutral" | "skipped" | "stale" => "neutral",
+                        _ => "pending",
+                    }
+                };
+                jobs.push(CiJob {
+                    id: job
+                        .get("id")
+                        .and_then(|value| value.as_u64())
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                    name: job
+                        .get("name")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("job")
+                        .to_owned(),
+                    state: state.to_owned(),
+                    description: if workflow.is_empty() {
+                        conclusion.to_owned()
+                    } else {
+                        format!("{workflow} · {conclusion}")
+                    },
+                    url: job
+                        .get("html_url")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                });
+            }
+        }
+        Ok(jobs)
+    }
+
+    async fn rerun_failed_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_response = send_with_retry(|| {
+            self.request(
+                http,
+                Method::GET,
+                format!("{repo_url}/pulls/{number}"),
+                token,
+            )
+        })
+        .await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let Some(head_sha) = pr
+            .pointer("/head/sha")
+            .and_then(|value| value.as_str())
+            .filter(|sha| !sha.is_empty())
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let runs_url = format!("{repo_url}/actions/runs?head_sha={head_sha}&per_page=10");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token)).await?;
+        let runs: serde_json::Value = response.json().await?;
+        let mut any = false;
+        for run in runs
+            .get("workflow_runs")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let conclusion = run
+                .get("conclusion")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !matches!(
+                conclusion,
+                "failure" | "timed_out" | "cancelled" | "action_required" | "startup_failure"
+            ) {
+                continue;
+            }
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let url = format!("{repo_url}/actions/runs/{run_id}/rerun-failed-jobs");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported(
+                "no failed workflow runs to re-run".into(),
+            ));
+        }
+        self.cache.clear();
+        Ok(())
+    }
+
+    async fn cancel_checks(
+        &self,
+        http: &Client,
+        account: &Account,
+        token: &str,
+        repo_full_name: &str,
+        number: u64,
+    ) -> Result<(), ForgeError> {
+        let repo_url = self.owned_repo_url(account, repo_full_name)?;
+        let pr_response = send_with_retry(|| {
+            self.request(
+                http,
+                Method::GET,
+                format!("{repo_url}/pulls/{number}"),
+                token,
+            )
+        })
+        .await?;
+        let pr: serde_json::Value = pr_response.json().await?;
+        let Some(head_sha) = pr
+            .pointer("/head/sha")
+            .and_then(|value| value.as_str())
+            .filter(|sha| !sha.is_empty())
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
+        let runs_url = format!("{repo_url}/actions/runs?head_sha={head_sha}&per_page=10");
+        let response =
+            send_with_retry(|| self.request(http, Method::GET, runs_url.clone(), token)).await?;
+        let runs: serde_json::Value = response.json().await?;
+        let mut any = false;
+        for run in runs
+            .get("workflow_runs")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let status = run
+                .get("status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            if !matches!(
+                status,
+                "queued" | "in_progress" | "waiting" | "requested" | "pending"
+            ) {
+                continue;
+            }
+            let Some(run_id) = run.get("id").and_then(|value| value.as_u64()) else {
+                continue;
+            };
+            let url = format!("{repo_url}/actions/runs/{run_id}/cancel");
+            send_mutation_with_retry(|| {
+                self.request(http, Method::POST, url.clone(), token)
+                    .json(&json!({}))
+            })
+            .await?;
+            any = true;
+        }
+        if !any {
+            return Err(ForgeError::Unsupported(
+                "no running workflow runs to cancel".into(),
+            ));
+        }
+        self.cache.clear();
+        Ok(())
     }
 
     async fn pull_request_checks(

@@ -1830,6 +1830,12 @@ impl JigitApp {
                 Event::CheckLogsLoaded { key, result } => {
                     self.apply_check_logs(key, result);
                 }
+                Event::PullJobsLoaded { key, result } => {
+                    self.apply_pull_jobs(key, result);
+                }
+                Event::CiActionDone { key, result } => {
+                    self.apply_ci_action(key, result);
+                }
                 Event::DownloadCancelled { id } => {
                     if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
                         && matches!(

@@ -8,7 +8,7 @@ use super::widgets::{
 use crate::demo;
 use crate::i18n::tr;
 use crate::model::{
-    COMMITS_PER_PAGE, CheckStatus, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
+    COMMITS_PER_PAGE, CheckStatus, CiJob, Comment, CommitDetail, CommitDiffFile, ForgeKind, Issue,
     ItemState, ItemUpdate, Label, LanguageStat, MergeMethod, Milestone, PullRequest, Reaction,
     RepoCommit, RepoFile, RepoFlags, RepoOverview, RepoRelease, Review, ReviewCommentInput,
     ReviewEvent, ReviewThread, ReviewThreadComment, TimelineEvent,
@@ -295,6 +295,10 @@ pub struct RepositoryState {
     pub check_logs: HashMap<String, String>,
     pub check_logs_loading: Vec<String>,
     pub check_logs_errors: HashMap<String, String>,
+    pub pull_jobs: HashMap<String, Vec<CiJob>>,
+    pub pull_jobs_loading: Vec<String>,
+    pub pull_jobs_errors: HashMap<String, String>,
+    pub ci_action_busy: bool,
     pub review_threads: HashMap<String, Vec<ReviewThread>>,
     pub review_threads_loading: Vec<String>,
     pub review_threads_errors: HashMap<String, String>,
@@ -392,6 +396,10 @@ impl RepositoryState {
         self.check_logs.clear();
         self.check_logs_loading.clear();
         self.check_logs_errors.clear();
+        self.pull_jobs.clear();
+        self.pull_jobs_loading.clear();
+        self.pull_jobs_errors.clear();
+        self.ci_action_busy = false;
         self.review_threads.clear();
         self.review_threads_loading.clear();
         self.review_threads_errors.clear();
@@ -1646,6 +1654,146 @@ impl JigitApp {
             repo: repo.to_owned(),
             number,
         });
+    }
+
+    fn ensure_pull_jobs(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        if self.repository_view.pull_jobs.contains_key(&key)
+            || self.repository_view.pull_jobs_loading.contains(&key)
+            || self.repository_view.pull_jobs_errors.contains_key(&key)
+        {
+            return;
+        }
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            self.repository_view.pull_jobs.insert(
+                key,
+                vec![
+                    CiJob {
+                        id: "demo-build".into(),
+                        name: "build".into(),
+                        state: "success".into(),
+                        description: "completed · success".into(),
+                        url: None,
+                    },
+                    CiJob {
+                        id: "demo-lint".into(),
+                        name: "lint".into(),
+                        state: "pending".into(),
+                        description: "in_progress".into(),
+                        url: None,
+                    },
+                ],
+            );
+            return;
+        }
+        self.repository_view.pull_jobs_loading.push(key);
+        self.worker.send(Command::LoadPullJobs {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+    }
+
+    pub fn apply_pull_jobs(&mut self, key: String, result: Result<Vec<CiJob>, String>) {
+        self.repository_view
+            .pull_jobs_loading
+            .retain(|id| id != &key);
+        match result {
+            Ok(jobs) => {
+                self.repository_view.pull_jobs_errors.remove(&key);
+                self.repository_view.pull_jobs.insert(key, jobs);
+            }
+            Err(err) => {
+                self.repository_view.pull_jobs_errors.insert(key, err);
+            }
+        }
+    }
+
+    pub fn rerun_checks(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(jobs) = self.repository_view.pull_jobs.get_mut(&key) {
+                for job in jobs {
+                    if job.state == "failure" {
+                        job.state = "pending".into();
+                    }
+                }
+            }
+            self.set_status("Demo: failed jobs re-run locally.", false);
+            return;
+        }
+        self.repository_view.ci_action_busy = true;
+        self.worker.send(Command::RerunChecks {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+        self.set_status(tr("Re-running failed checks..."), false);
+    }
+
+    pub fn cancel_checks(&mut self, account_id: &str, repo: &str, number: u64) {
+        let key = comments_key(account_id, repo, number);
+        let Some(account) = self
+            .all_accounts()
+            .into_iter()
+            .find(|account| account.id == account_id)
+        else {
+            return;
+        };
+        if self.is_demo(&account.id) {
+            if let Some(jobs) = self.repository_view.pull_jobs.get_mut(&key) {
+                for job in jobs {
+                    if job.state == "pending" {
+                        job.state = "cancelled".into();
+                    }
+                }
+            }
+            self.set_status("Demo: running jobs cancelled locally.", false);
+            return;
+        }
+        self.repository_view.ci_action_busy = true;
+        self.worker.send(Command::CancelChecks {
+            account,
+            repo: repo.to_owned(),
+            number,
+        });
+        self.set_status(tr("Cancelling running checks..."), false);
+    }
+
+    pub fn apply_ci_action(&mut self, key: String, result: Result<(), String>) {
+        self.repository_view.ci_action_busy = false;
+        match result {
+            Ok(()) => {
+                self.repository_view.pull_checks.remove(&key);
+                self.repository_view.pull_checks_errors.remove(&key);
+                self.repository_view
+                    .pull_checks_loading
+                    .retain(|id| id != &key);
+                self.repository_view.pull_jobs.remove(&key);
+                self.repository_view.pull_jobs_errors.remove(&key);
+                self.repository_view
+                    .pull_jobs_loading
+                    .retain(|id| id != &key);
+                self.repository_view.check_logs.remove(&key);
+                self.repository_view.check_logs_errors.remove(&key);
+                self.set_status(tr("CI action triggered."), false);
+            }
+            Err(err) => self.set_status(format!("CI action failed: {err}"), true),
+        }
     }
 
     pub fn apply_check_logs(&mut self, key: String, result: Result<String, String>) {
@@ -8027,6 +8175,7 @@ fn show_pull_detail(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette, pull: &P
                     body_view(app, ui, p, pull.body.as_deref());
                 }
                 app.ensure_pull_checks(&pull.account_id, &pull.repo_full_name, pull.number);
+                app.ensure_pull_jobs(&pull.account_id, &pull.repo_full_name, pull.number);
                 pull_checks_section(
                     app,
                     ui,
@@ -8111,38 +8260,47 @@ fn pull_checks_section(
     number: u64,
 ) {
     let key = comments_key(account_id, repo, number);
-    if app
+    let checks_loading = app
         .repository_view
         .pull_checks_loading
         .iter()
-        .any(|id| id == &key)
-    {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.spinner();
+        .any(|id| id == &key);
+    let jobs_loading = app
+        .repository_view
+        .pull_jobs_loading
+        .iter()
+        .any(|id| id == &key);
+    let checks = app.repository_view.pull_checks.get(&key).cloned();
+    let jobs = app.repository_view.pull_jobs.get(&key).cloned();
+    if checks.is_none() && jobs.is_none() {
+        if checks_loading || jobs_loading {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(tr("Loading checks..."))
+                        .small()
+                        .color(p.muted),
+                );
+            });
+        } else if let Some(error) = app
+            .repository_view
+            .pull_checks_errors
+            .get(&key)
+            .or_else(|| app.repository_view.pull_jobs_errors.get(&key))
+            .cloned()
+        {
+            ui.add_space(6.0);
             ui.label(
-                RichText::new(tr("Loading checks..."))
+                RichText::new(tr_fmt!("Checks unavailable: {}", error))
                     .small()
                     .color(p.muted),
             );
-        });
+        }
         return;
     }
-    if let Some(error) = app.repository_view.pull_checks_errors.get(&key).cloned() {
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(tr_fmt!("Checks unavailable: {}", error))
-                .small()
-                .color(p.muted),
-        );
-        return;
-    }
-    let Some(checks) = app.repository_view.pull_checks.get(&key).cloned() else {
-        return;
-    };
-    if checks.is_empty() {
-        return;
-    }
+    let checks = checks.unwrap_or_default();
+    let jobs = jobs.unwrap_or_default();
     let passed = checks
         .iter()
         .filter(|check| check.state == "success")
@@ -8150,38 +8308,102 @@ fn pull_checks_section(
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
-    ui.label(
-        RichText::new(tr_fmt!("Checks · {}/{} passing", passed, checks.len()))
-            .small()
-            .strong()
-            .color(p.muted),
-    );
-    ui.add_space(2.0);
-    for check in &checks {
-        let (bg, fg) = match check.state.as_str() {
-            "success" => (p.success_soft, p.success),
-            "failure" => (p.danger_soft, p.danger),
-            "pending" => (p.gold_soft, p.warning),
-            "cancelled" => (p.canvas, p.muted),
-            _ => (p.brand_soft, p.brand_strong),
-        };
-        ui.horizontal_wrapped(|ui| {
-            badge(ui, p, &check.state, bg, fg);
-            ui.label(RichText::new(&check.name).strong().color(p.text));
-            if !check.description.is_empty() {
-                ui.label(RichText::new(&check.description).small().color(p.muted));
-            }
-            if let Some(url) = &check.url
-                && ui
-                    .add(subtle_button(p, tr("Details")))
-                    .on_hover_text(url)
-                    .clicked()
-            {
-                let _ = open::that(url);
-            }
-        });
+    if !checks.is_empty() {
+        ui.label(
+            RichText::new(tr_fmt!("Checks · {}/{} passing", passed, checks.len()))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        for check in &checks {
+            let (bg, fg) = match check.state.as_str() {
+                "success" => (p.success_soft, p.success),
+                "failure" => (p.danger_soft, p.danger),
+                "pending" => (p.gold_soft, p.warning),
+                "cancelled" => (p.canvas, p.muted),
+                _ => (p.brand_soft, p.brand_strong),
+            };
+            ui.horizontal_wrapped(|ui| {
+                badge(ui, p, &check.state, bg, fg);
+                ui.label(RichText::new(&check.name).strong().color(p.text));
+                if !check.description.is_empty() {
+                    ui.label(RichText::new(&check.description).small().color(p.muted));
+                }
+                if let Some(url) = &check.url
+                    && ui
+                        .add(subtle_button(p, tr("Details")))
+                        .on_hover_text(url)
+                        .clicked()
+                {
+                    let _ = open::that(url);
+                }
+            });
+        }
+    }
+    if !jobs.is_empty() {
+        if !checks.is_empty() {
+            ui.add_space(6.0);
+        }
+        ui.label(
+            RichText::new(tr_fmt!("Jobs ({})", jobs.len()))
+                .small()
+                .strong()
+                .color(p.muted),
+        );
+        for job in &jobs {
+            let (bg, fg) = match job.state.as_str() {
+                "success" => (p.success_soft, p.success),
+                "failure" => (p.danger_soft, p.danger),
+                "pending" => (p.gold_soft, p.warning),
+                "cancelled" => (p.canvas, p.muted),
+                _ => (p.brand_soft, p.brand_strong),
+            };
+            ui.horizontal_wrapped(|ui| {
+                badge(ui, p, &job.state, bg, fg);
+                ui.label(RichText::new(&job.name).strong().color(p.text));
+                if !job.description.is_empty() {
+                    ui.label(RichText::new(&job.description).small().color(p.muted));
+                }
+                if let Some(url) = &job.url
+                    && ui
+                        .add(subtle_button(p, tr("Details")))
+                        .on_hover_text(url)
+                        .clicked()
+                {
+                    let _ = open::that(url);
+                }
+            });
+        }
     }
     ui.add_space(6.0);
+    let busy = app.repository_view.ci_action_busy;
+    ui.horizontal_wrapped(|ui| {
+        if app.repository_view.check_logs.contains_key(&key) {
+            if ui.add(subtle_button(p, tr("Hide check logs"))).clicked() {
+                app.repository_view.check_logs.remove(&key);
+            }
+        } else if ui
+            .add(subtle_button(p, tr("Show check logs")))
+            .on_hover_text(tr("Load output for the pull request checks"))
+            .clicked()
+        {
+            app.load_check_logs(account_id, repo, number);
+        }
+        if ui
+            .add_enabled(!busy, subtle_button(p, tr("Rerun failed checks")))
+            .on_hover_text(tr("Re-run failed workflow jobs or pipeline jobs"))
+            .clicked()
+        {
+            app.rerun_checks(account_id, repo, number);
+        }
+        if ui
+            .add_enabled(!busy, subtle_button(p, tr("Cancel running checks")))
+            .on_hover_text(tr("Cancel in-progress workflow runs or pipelines"))
+            .clicked()
+        {
+            app.cancel_checks(account_id, repo, number);
+        }
+    });
     if app
         .repository_view
         .check_logs_loading
@@ -8197,6 +8419,7 @@ fn pull_checks_section(
             );
         });
     } else if let Some(logs) = app.repository_view.check_logs.get(&key).cloned() {
+        ui.add_space(4.0);
         egui::Frame::default()
             .fill(p.field_bg)
             .stroke(egui::Stroke::new(1.0, p.border))
@@ -8221,12 +8444,6 @@ fn pull_checks_section(
                 .small()
                 .color(p.muted),
         );
-    } else if ui
-        .add(subtle_button(p, tr("Show check logs")))
-        .on_hover_text(tr("Load output for the pull request checks"))
-        .clicked()
-    {
-        app.load_check_logs(account_id, repo, number);
     }
 }
 

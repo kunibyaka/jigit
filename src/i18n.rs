@@ -58,6 +58,20 @@ pub fn tr(text: &str) -> &str {
 /// known templates; everything else falls back to `format!`.
 #[macro_export]
 macro_rules! tr_fmt {
+    ("Jobs ({})" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Задачи ({})" $(, $args)*)
+        } else {
+            format!("Jobs ({})" $(, $args)*)
+        }
+    };
+    ("CI action failed: {}" $(, $args:expr)* $(,)?) => {
+        if $crate::i18n::language() == $crate::i18n::Language::Russian {
+            format!("Ошибка действия с CI: {}" $(, $args)*)
+        } else {
+            format!("CI action failed: {}" $(, $args)*)
+        }
+    };
     ("Changed files ({})" $(, $args:expr)* $(,)?) => {
         if $crate::i18n::language() == $crate::i18n::Language::Russian {
             format!("Изменённые файлы ({})" $(, $args)*)
@@ -2089,6 +2103,20 @@ fn russian(text: &str) -> Option<&'static str> {
         "Show diff for this file" => "Показать diff файла",
         "Could not run git" => "Не удалось запустить git",
         "git clone: {}" => "git clone: {}",
+        "Jobs ({})" => "Задачи ({})",
+        "Hide check logs" => "Скрыть логи проверок",
+        "Rerun failed checks" => "Перезапустить упавшие проверки",
+        "Re-run failed workflow jobs or pipeline jobs" => {
+            "Перезапустить упавшие workflow-задачи или job’ы pipeline"
+        }
+        "Cancel running checks" => "Отменить выполняющиеся проверки",
+        "Cancel in-progress workflow runs or pipelines" => {
+            "Отменить выполняющиеся workflow-запуски или pipeline"
+        }
+        "Re-running failed checks..." => "Перезапуск упавших проверок...",
+        "Cancelling running checks..." => "Отмена выполняющихся проверок...",
+        "CI action triggered." => "Действие с CI выполнено.",
+        "CI action failed: {}" => "Ошибка действия с CI: {}",
         _ => return None,
     })
 }
