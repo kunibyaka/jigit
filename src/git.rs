@@ -127,6 +127,15 @@ impl LocalChangedFile {
     }
 }
 
+/// One recent commit from the local repository history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author: String,
+    pub date: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 /// One local branch reported by `git for-each-ref`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalBranch {
@@ -175,6 +184,68 @@ pub async fn branches(path: &str) -> Result<Vec<LocalBranch>, GitError> {
             current: name == info.branch,
         })
         .collect())
+}
+
+/// List recent commits from the local repository history.
+pub async fn log(path: &str, limit: usize) -> Result<Vec<LocalCommit>, GitError> {
+    probe(path).await?;
+    let count = limit.clamp(1, 50).to_string();
+    let output = match run_git(
+        path,
+        &[
+            "log",
+            &format!("-n{count}"),
+            "--format=%h%x1f%s%x1f%an%x1f%aI",
+        ],
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(err)
+            if err.0.contains("does not have any commits yet")
+                || err
+                    .0
+                    .contains("unknown revision or path not in the working tree") =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(err) => return Err(err),
+    };
+    Ok(output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(4, '\u{1f}');
+            let sha = parts.next()?.trim().to_owned();
+            let summary = parts.next()?.trim().to_owned();
+            let author = parts.next()?.trim().to_owned();
+            let date = parts
+                .next()
+                .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw.trim()).ok())
+                .map(|date| date.with_timezone(&chrono::Utc));
+            (!sha.is_empty()).then_some(LocalCommit {
+                sha,
+                summary,
+                author,
+                date,
+            })
+        })
+        .collect())
+}
+
+/// Delete a local branch that is not currently checked out (`git branch -d`).
+pub async fn delete_branch(path: &str, branch: &str) -> Result<String, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(GitError::new("branch name is empty"));
+    }
+    let info = probe(path).await?;
+    if info.branch == branch {
+        return Err(GitError::new(format!(
+            "cannot delete the checked-out branch '{branch}'"
+        )));
+    }
+    run_git(path, &["branch", "-d", branch]).await?;
+    Ok(format!("Deleted branch {branch}."))
 }
 
 /// Fetch all remotes and prune stale remote-tracking branches.

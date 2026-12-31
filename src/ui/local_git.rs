@@ -3,7 +3,7 @@
 
 use super::JigitApp;
 use super::widgets::{card, section_title, status_line};
-use crate::git::{LocalBranch, LocalChangedFile, LocalRepoInfo, PullMode};
+use crate::git::{LocalBranch, LocalChangedFile, LocalCommit, LocalRepoInfo, PullMode};
 use crate::i18n::tr;
 use crate::storage::RepoLocalLink;
 use crate::theme::{Palette, primary_button, subtle_button};
@@ -28,6 +28,9 @@ pub struct LocalGitState {
     pub changes_loading: bool,
     pub branches: Vec<LocalBranch>,
     pub branches_loading: bool,
+    pub commits: Vec<LocalCommit>,
+    pub commits_loading: bool,
+    pub confirm_delete_branch: Option<String>,
     pub diff: Option<(String, String)>,
     pub diff_loading: bool,
     pub confirm_discard: Option<String>,
@@ -82,6 +85,7 @@ impl JigitApp {
         if self.local_git.info.is_some() {
             self.request_local_git_status();
             self.request_local_git_branches();
+            self.request_local_git_log();
         }
     }
 
@@ -132,6 +136,20 @@ impl JigitApp {
                 self.local_git.branches = branches;
             }
             Err(err) => self.local_git.result = Some(Err(err)),
+        }
+    }
+
+    pub fn apply_local_git_log(&mut self, path: String, result: Result<Vec<LocalCommit>, String>) {
+        if path.trim() != self.local_git.path.trim() {
+            return;
+        }
+        self.local_git.commits_loading = false;
+        match result {
+            Ok(commits) => self.local_git.commits = commits,
+            Err(err) => {
+                self.local_git.commits.clear();
+                self.local_git.result = Some(Err(err));
+            }
         }
     }
 
@@ -186,6 +204,15 @@ impl JigitApp {
         self.worker.send(Command::LocalGitBranches { path });
     }
 
+    fn request_local_git_log(&mut self) {
+        let path = self.local_git.path.trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        self.local_git.commits_loading = true;
+        self.worker.send(Command::LocalGitLog { path });
+    }
+
     fn local_git_command(&mut self, command: impl FnOnce(&str) -> Command) {
         let path = self.local_git.path.trim().to_owned();
         if path.is_empty() {
@@ -196,6 +223,7 @@ impl JigitApp {
         self.local_git.busy = true;
         self.local_git.result = None;
         self.local_git.confirm_discard = None;
+        self.local_git.confirm_delete_branch = None;
         self.config.ui.local_git_path = path.clone();
         self.remember_local_repo_link();
         self.save_config();
@@ -352,6 +380,15 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     remote: remote.clone(),
                 });
             }
+            let local_path = app.local_git.path.trim().to_owned();
+            if ui
+                .add_enabled(!local_path.is_empty(), subtle_button(p, tr("Open folder")))
+                .on_hover_text(tr("Open the local repository folder"))
+                .clicked()
+                && let Err(err) = open::that(&local_path)
+            {
+                app.set_status(tr_fmt!("Could not open folder: {}", err), true);
+            }
             if app.local_git.busy {
                 ui.spinner();
             }
@@ -411,6 +448,39 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                     path: path.to_owned(),
                     branch: branch.clone(),
                 });
+            }
+            let branch = app.local_git.branch.trim().to_owned();
+            let is_current = app
+                .local_git
+                .info
+                .as_ref()
+                .is_some_and(|info| info.branch == branch);
+            if !branch.is_empty() && !is_current {
+                let confirming =
+                    app.local_git.confirm_delete_branch.as_deref() == Some(branch.as_str());
+                let label = if confirming {
+                    tr("Confirm delete")
+                } else {
+                    tr("Delete branch")
+                };
+                if ui
+                    .add_enabled(
+                        !app.local_git.busy,
+                        subtle_button(p, RichText::new(label).small().color(p.danger)),
+                    )
+                    .on_hover_text(tr("Delete this local branch (git branch -d)"))
+                    .clicked()
+                {
+                    if confirming {
+                        app.local_git.confirm_delete_branch = None;
+                        app.local_git_command(|path| Command::LocalGitDeleteBranch {
+                            path: path.to_owned(),
+                            branch: branch.clone(),
+                        });
+                    } else {
+                        app.local_git.confirm_delete_branch = Some(branch.clone());
+                    }
+                }
             }
             let label = ui.label(RichText::new(tr("Remote")).small().strong().color(p.muted));
             ui.add(
@@ -742,6 +812,57 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             );
                         });
                 });
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(tr("Recent commits"))
+                    .small()
+                    .strong()
+                    .color(p.muted),
+            );
+            if app.local_git.commits_loading {
+                ui.spinner();
+            }
+            if ui
+                .add_enabled(!app.local_git.busy, subtle_button(p, tr("Refresh")))
+                .clicked()
+            {
+                app.request_local_git_log();
+            }
+        });
+        let commits = app.local_git.commits.clone();
+        if commits.is_empty() {
+            ui.label(
+                RichText::new(tr("No commits in this repository yet."))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+        for commit in &commits {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(&commit.sha)
+                        .monospace()
+                        .small()
+                        .color(p.brand_strong),
+                );
+                ui.label(RichText::new(&commit.summary).small().color(p.text));
+                ui.label(
+                    RichText::new(tr_fmt!("by {}", commit.author))
+                        .small()
+                        .color(p.muted),
+                );
+                if let Some(date) = commit.date {
+                    ui.label(
+                        RichText::new(date.format("%Y-%m-%d").to_string())
+                            .small()
+                            .color(p.muted),
+                    );
+                }
+            });
         }
     });
 }

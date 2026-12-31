@@ -423,6 +423,13 @@ pub enum Command {
     LocalGitBranches {
         path: String,
     },
+    LocalGitLog {
+        path: String,
+    },
+    LocalGitDeleteBranch {
+        path: String,
+        branch: String,
+    },
     LocalGitFetch {
         path: String,
     },
@@ -773,6 +780,10 @@ pub enum Event {
     LocalGitBranchesLoaded {
         path: String,
         result: Result<Vec<crate::git::LocalBranch>, String>,
+    },
+    LocalGitLogLoaded {
+        path: String,
+        result: Result<Vec<crate::git::LocalCommit>, String>,
     },
     RepoFileUpdated {
         key: String,
@@ -2483,6 +2494,25 @@ async fn handle_command(
             Event::LocalGitBranchesLoaded {
                 path,
                 result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitLog { path } => {
+            let result = crate::git::log(&path, 10).await;
+            Event::LocalGitLogLoaded {
+                path,
+                result: result.map_err(|err| err.to_string()),
+            }
+        }
+        Command::LocalGitDeleteBranch { path, branch } => {
+            let result = crate::git::delete_branch(&path, &branch).await;
+            let info = if result.is_ok() {
+                crate::git::probe(&path).await.ok()
+            } else {
+                None
+            };
+            Event::LocalGitDone {
+                result: result.map_err(|err| err.to_string()),
+                info,
             }
         }
         Command::LocalGitFetch { path } => {

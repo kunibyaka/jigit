@@ -232,10 +232,30 @@ async fn branches_fetch_pull_and_discard_workflow() {
     );
 
     jigit::git::checkout(&work_path, "main").await.unwrap();
+    let err = jigit::git::delete_branch(&work_path, "main")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("checked-out"));
+    jigit::git::delete_branch(&work_path, "feature/x")
+        .await
+        .unwrap();
+    assert!(
+        !jigit::git::branches(&work_path)
+            .await
+            .unwrap()
+            .iter()
+            .any(|branch| branch.name == "feature/x")
+    );
     std::fs::write(work.join("new.txt"), "new\n").unwrap();
     run_ok(&work, &["add", "new.txt"]);
     run_ok(&work, &["commit", "-m", "add new"]);
     run_ok(&work, &["push", "origin", "main"]);
+
+    let commits = jigit::git::log(&work_path, 5).await.unwrap();
+    assert_eq!(commits.len(), 2);
+    assert_eq!(commits[0].summary, "add new");
+    assert_eq!(commits[0].author, "Test");
+    assert!(commits[0].date.is_some());
 
     jigit::git::fetch(&other_path).await.unwrap();
     jigit::git::pull_with_mode(&other_path, jigit::git::PullMode::FfOnly)

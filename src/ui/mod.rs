@@ -2016,6 +2016,9 @@ impl JigitApp {
                 Event::LocalGitBranchesLoaded { path, result } => {
                     self.apply_local_git_branches(path, result);
                 }
+                Event::LocalGitLogLoaded { path, result } => {
+                    self.apply_local_git_log(path, result);
+                }
                 Event::RepoFileUpdated { key, path, result } => {
                     self.apply_repo_file_updated(key, path, result);
                 }
