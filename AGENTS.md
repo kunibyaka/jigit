@@ -271,8 +271,9 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   header actions are icon toggles (track, watch, star) plus an overflow menu
   (Fork and Copy link are always present, using an `account.web_base()/full_name`
   fallback when repo metadata is unavailable; admin Settings/Delete are gated)
-  and a red confirmation trash icon. Local git starts collapsed as a one-line summary
-  and expands on click.
+  and a red confirmation trash icon. Local git is a dedicated repository tab
+  (`RepoPageTab::LocalGit`, `local_git::show_tab`) alongside Code / Issues /
+  Pull requests / Releases / Commits instead of a collapsible footer in Code.
 - **Commits:** commit viewer supports metadata, stats, per-file unified diffs
   with colored `+`/`-`/`@@` lines, binary notice, truncation for huge diffs;
   author names link to profiles; Commits list shows `+additions -deletions`
@@ -347,7 +348,7 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   such as `> [!NOTE]`) and footnotes, renders raw `<img>` tags, and loads
   repository images with the account token so private README images work.
 - **Local git & file editing:** `src/ui/local_git.rs` renders a working copy
-  panel in the repository Code tab backed by `git.rs` (`changed_files`, `diff`,
+  panel in its own repository **Local git** tab backed by `git.rs` (`changed_files`, `diff`,
   `stage`, `unstage`, `discard`, `branches`, `delete_branch`, `log`, `fetch`,
   `pull_with_mode`, `create_branch`, `clone`, `checkout`, commit via `add -A`,
   `push`) and worker `LocalGit*` commands. Clones are linked per repository in
