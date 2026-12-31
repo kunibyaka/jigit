@@ -144,8 +144,10 @@ cargo run --release
 - `src/ui/owner.rs` — user/organization profile page with public repositories;
   opened from repository owner, commit authors, issue/PR authors and commenters.
 - `src/ui/settings.rs` — tabbed settings (Appearance, Behaviour, Shortcuts):
-  themes, remappable shortcuts, Vim mode, refresh interval, live HTTP/image
-  cache entry/size limits, proxy URL, desktop notifications.
+  themes, accent presets, text size, density (compact/comfortable/spacious),
+  custom sidebar background color, remappable shortcuts, Vim mode, refresh
+  interval, live HTTP/image cache entry/size limits, proxy URL, desktop
+  notifications.
 - `src/ui/avatars.rs` — frame-aware LRU cache for avatars/Markdown images
   (raster + SVG via `resvg`/`usvg` with embedded Ubuntu/Hack fonts). Images
   used in the current frame are protected from eviction. Cache limits: 64
@@ -233,7 +235,13 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   (labels/assignees/milestone) live in the `⋯` menu; edit/close stay visible as
   an icon + compact button. Reactions render as compact count chips with a
   smile-icon picker popup; comments load reactions lazily and use trash/close
-  icons for two-click deletion. PR check actions (refresh, logs, rerun, cancel)
+  icons for two-click deletion. Own comments can be edited inline (GitHub
+  PATCH issue comment, GitLab PUT note, Forgejo PATCH issue comment), the
+  comment composer and issue/PR compose body offer Write/Preview Markdown
+  tabs, `@mention` typing shows candidate suggestions from repository assignees
+  (`mention_token`/`mention_suggestions` in `repository.rs`), and unfinished
+  comment/composer drafts persist in `UiPrefs.comment_drafts` /
+  `UiPrefs.compose_draft`. PR check actions (refresh, logs, rerun, cancel)
   are icon buttons; repository header actions are icon toggles (track, watch,
   star) plus an overflow menu (fork, copy link, upstream, delete) and a red
   confirmation trash icon. Local git starts collapsed as a one-line summary
@@ -298,8 +306,14 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   tracked and untracked files, branch deletion (`git branch -d` with a two-click
   confirmation), a recent-commits list (`git log` via `LocalGitLog`), and an
   **Open folder** action, **Commit & push**, **Discard all** (two-click) and
-  clickable recent commits showing `git show` local diffs. `UiPrefs.local_git_path`
-  remains the last-used path. The file viewer has an inline editor that commits through
+  clickable recent commits showing `git show` local diffs. `git.rs` also
+  provides `merge_branch`/`rebase_branch` with `merge_abort`/`rebase_abort`/
+  `rebase_continue`, conflict actions in the panel, per-hunk `stage_hunk`
+  (unified diff hunks applied via `git apply --cached`) and paginated commit
+  history (`LocalGitState.log_limit` default 20; **Load more commits** adds 20).
+  `probe` resolves the branch being rebased from `.git/rebase-{merge,apply}/
+  head-name` while HEAD is detached. `UiPrefs.local_git_path` remains the
+  last-used path. The file viewer has an inline editor that commits through
   `ForgeAdapter::update_repo_file` (GitHub/Forgejo PUT contents, GitLab PUT
   repository file) using `RepoFile.sha` when available.
 - **Global search, CI logs & jobs:** Enter in the top search box opens
@@ -365,8 +379,11 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
 - **Forge parity additions:** GitLab `issue_subscription` /
   `set_issue_subscription` and Forgejo subscription endpoints, read-only
   review threads from Forgejo pull reviews/comments with best-effort thread
-  replies, and Forgejo Actions runs/jobs/logs/rerun/cancel implemented via
-  `/actions/runs` endpoints with graceful degradation when unavailable.
+  replies, Forgejo Actions runs/jobs/logs/rerun/cancel via `/actions/runs`
+  with graceful degradation, `update_comment` on all adapters, and
+  `update_repo_settings` on all adapters (metadata, archive, default branch,
+  rename via PATCH name/path, transfer via GitHub/Forgejo `/transfer` +
+  GitLab `namespace_id` lookup).
 - **Issue/PR depth:** detail pages load timelines lazily (GitLab builds its
   timeline from issue/MR notes); pull requests have Overview, Files changed and
   Commits tabs; draft pull requests show a Draft badge. Review threads are
@@ -379,17 +396,28 @@ scripts/           install-desktop.sh (installs binary, desktop entry and icons)
   reviewers add inline comments per file/line to the pending review; they are
   listed on the file and submitted from the review composer.
 - **Repo actions & offline cache:** star/watch/fork and repository
-  create/delete are adapter methods callable from the Repositories/Repository
-  pages (`CreateRepoRequest` carries owner namespace + README/.gitignore/license options; `list_repo_owners` fills the organization/group picker); `JigitApp::open_new_repository_form` also exposes creation from the top
-  `+` menu and command palette. Demo mode mutates local state instead of network. Successful
-  workspaces are saved to `cache/<account>.json` and loaded on the next launch
-  before the background refresh finishes.
+  create/update-settings/delete are adapter methods callable from the
+  Repositories/Repository pages (`CreateRepoRequest` carries owner namespace +
+  README/.gitignore/license options; `list_repo_owners` fills the
+  organization/group picker; `RepoSettingsUpdate` carries description,
+  homepage, topics, archive, default branch, new name and new owner);
+  `JigitApp::open_new_repository_form` exposes creation from the top `+` menu
+  and command palette, and the repository overflow menu opens the inline
+  settings form with rename/transfer fields. Renaming updates selection,
+  tracked repo config/cache and local clone links. Demo mode mutates local
+  state instead of network. Successful workspaces are saved to
+  `cache/<account>.json` and loaded on the next launch before the background
+  refresh finishes.
 - **Scrolling & appearance:** `AppConfig.scroll_speed` (default 64, range
   30–200 pt per wheel notch), `scroll_acceleration` (default on; accelerates
   repeated wheel notches up to 2.5× and touchpad flick velocity up to 2×),
-  `ui_zoom` (0.8–1.4 via `Context::set_zoom_factor`) and
-  `follow_system_theme` (uses `Context::system_theme`) are applied in
-  `JigitApp::ui` / `raw_input_hook`. `raw_input_hook` scales touchpad
+  `ui_zoom` (0.8–1.4 via `Context::set_zoom_factor`),
+  `follow_system_theme` (uses `Context::system_theme`), `accent`
+  (`theme::Accent` presets applied on top of any palette), `font_scale`
+  (0.85–1.25 text multiplier) and `density` (`theme::Density` spacing) are
+  applied in `JigitApp::ui` / `raw_input_hook` / `theme::install`.
+  `UiPrefs.sidebar_color` optionally repaints the sidebar with automatic
+  contrasting text. `raw_input_hook` scales touchpad
   `MouseWheelUnit::Point` events by `scroll_speed / 64`, while egui scales
   `Line` events via `InputOptions::line_scroll_speed`; both receive the
   acceleration multiplier. Settings exposes sliders/checkboxes for all of them.
