@@ -135,6 +135,42 @@ pub fn expected_sha256(checksums: &str, asset_name: &str) -> Option<String> {
     first_hash
 }
 
+/// Pick the release asset matching the current OS/architecture.
+pub fn select_platform_asset(assets: &[UpdateAsset], os: &str, arch: &str) -> Option<UpdateAsset> {
+    let arch_names: Vec<&str> = match arch {
+        "x86_64" | "amd64" => vec!["x86_64", "amd64"],
+        "aarch64" | "arm64" => vec!["aarch64", "arm64"],
+        other => vec![other],
+    };
+    let mut matching: Vec<UpdateAsset> = assets
+        .iter()
+        .filter(|asset| {
+            let name = asset.name.to_ascii_lowercase();
+            match os {
+                "linux" => name.ends_with(".appimage"),
+                "windows" => name.ends_with(".zip") && name.contains("windows"),
+                "macos" => {
+                    name.ends_with(".dmg")
+                        && arch_names
+                            .iter()
+                            .any(|arch_name| name.contains(&format!("-{arch_name}.dmg")))
+                }
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect();
+    matching.sort_by_key(|asset| {
+        let name = asset.name.to_ascii_lowercase();
+        if arch_names.iter().any(|arch_name| name.contains(arch_name)) {
+            0
+        } else {
+            1
+        }
+    });
+    matching.into_iter().next()
+}
+
 pub async fn check_for_update(
     http: &Client,
     api_url: &str,
@@ -197,30 +233,18 @@ pub async fn check_for_update(
             })
         })
         .collect();
-    let mut appimages: Vec<UpdateAsset> = assets
-        .iter()
-        .filter(|asset| asset.name.to_ascii_lowercase().ends_with(".appimage"))
-        .cloned()
-        .collect();
-    appimages.sort_by_key(|asset| {
-        let name = asset.name.to_ascii_lowercase();
-        if name.contains("x86_64") || name.contains("amd64") {
-            0
-        } else if name.contains("aarch64") || name.contains("arm64") {
-            1
-        } else {
-            2
-        }
-    });
-    let asset = appimages.into_iter().next();
+    let asset = select_platform_asset(&assets, std::env::consts::OS, std::env::consts::ARCH);
     let checksum_asset = assets.iter().find(|asset| {
         let name = asset.name.to_ascii_lowercase();
         name == "sha256sums" || name == "sha256sums.txt" || name.ends_with(".sha256")
     });
     let available = is_newer_version(&latest_version, current_version);
     let appimage_path = appimage_path.filter(|path| path.is_file());
-    let can_self_update =
-        available && asset.is_some() && checksum_asset.is_some() && appimage_path.is_some();
+    let can_self_update = available
+        && std::env::consts::OS == "linux"
+        && asset.is_some()
+        && checksum_asset.is_some()
+        && appimage_path.is_some();
     Ok(UpdateInfo {
         current_version: current_version.to_owned(),
         latest_version,
@@ -365,6 +389,56 @@ mod tests {
             Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         );
         assert_eq!(expected_sha256(checksums, "missing"), None);
+    }
+
+    #[test]
+    fn selects_asset_for_each_platform() {
+        let assets = vec![
+            UpdateAsset {
+                name: "Jigit-0.2.0-x86_64.AppImage".into(),
+                download_url: "a".into(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "Jigit-0.2.0-x86_64-windows.zip".into(),
+                download_url: "b".into(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "Jigit-0.2.0-aarch64.dmg".into(),
+                download_url: "c".into(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "Jigit-0.2.0-x86_64.dmg".into(),
+                download_url: "d".into(),
+                size: 1,
+            },
+        ];
+        assert_eq!(
+            select_platform_asset(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "Jigit-0.2.0-x86_64.AppImage"
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "Jigit-0.2.0-x86_64-windows.zip"
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "Jigit-0.2.0-aarch64.dmg"
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "Jigit-0.2.0-x86_64.dmg"
+        );
     }
 
     #[test]

@@ -407,7 +407,7 @@ pub fn show(app: &mut JigitApp, ui: &mut egui::Ui, p: &Palette) {
                             } else {
                                 ui.label(
                                     RichText::new(tr(
-                                        "Automatic replacement is available when running the AppImage.",
+                                        "Automatic replacement is available for the Linux AppImage; download this platform package from the release page.",
                                     ))
                                     .small()
                                     .color(p.muted),

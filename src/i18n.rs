@@ -2816,6 +2816,9 @@ fn russian(text: &str) -> Option<&'static str> {
         }
         "Update installation failed: {}" => "Установка обновления не удалась: {}",
         "Could not restart Jigit: {}" => "Не удалось перезапустить Jigit: {}",
+        "Automatic replacement is available for the Linux AppImage; download this platform package from the release page." => {
+            "Автоматическая замена доступна для Linux AppImage; скачайте пакет для вашей платформы со страницы релиза."
+        }
         _ => return None,
     })
 }
